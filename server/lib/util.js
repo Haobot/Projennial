@@ -3,6 +3,7 @@
  */
 const crypto = require('crypto');
 const path = require('path');
+const { spawn } = require('child_process');
 
 /** 生成 32 位十六进制 id */
 function newId() {
@@ -128,7 +129,110 @@ function inTimeWindow(startHHMM, endHHMM, now = new Date()) {
   return cur >= a || cur < b;          // 跨零点，如 23:00 - 07:00
 }
 
+/**
+ * 把命令行字符串拆成 argv 数组（尊重双引号）。
+ * 用于内联传参时绕开 shell —— 避免 cmd.exe 对嵌套引号的破坏性解析。
+ */
+function parseCmdLine(str) {
+  const out = [];
+  let cur = '', q = false, has = false;
+  for (let i = 0; i < String(str).length; i++) {
+    const c = str[i];
+    if (c === '"') { q = !q; has = true; continue; }
+    if (!q && /\s/.test(c)) { if (cur || has) { out.push(cur); cur = ''; has = false; } continue; }
+    cur += c;
+  }
+  if (cur || has) out.push(cur);
+  return out;
+}
+
+/**
+ * 统一的子进程执行器，两种模式：
+ *  - stdinMode=true ：命令行保持干净（如 `claude -p`），提示词经管道写入。
+ *                     规避引号解析、命令行长度限制、中文编码问题。首选。
+ *  - stdinMode=false：提示词已内联进命令（如 kimi -p "..."），
+ *                     按 argv 数组 spawn，不走 shell，同样绕开引号问题。
+ *
+ * 返回 { ok, output, error }
+ */
+function spawnCli(cmd, stdinText, opts) {
+  const o = opts || {};
+  const cwd = o.cwd || process.cwd();
+  const timeoutMs = o.timeoutMs || 20 * 60 * 1000;
+  const hasPlaceholder = /\{prompt\}|\{promptFile\}/.test(cmd);
+  const stdinMode = !!o.stdinMode && !hasPlaceholder;
+
+  return new Promise((resolve) => {
+    let child;
+    const argv = stdinMode ? null : parseCmdLine(cmd);
+    const trySpawn = (useShell, target, args) => {
+      try {
+        return spawn(target, args, {
+          shell: useShell, cwd, windowsHide: true,
+          stdio: ['pipe', 'pipe', 'pipe']
+        });
+      } catch (e) { return null; }
+    };
+
+    if (stdinMode) child = trySpawn(true, cmd, []);
+    else child = trySpawn(false, argv[0], argv.slice(1));
+
+    if (!child) { resolve({ ok: false, output: '', error: '无法启动子进程' }); return; }
+
+    let so = '', se = '', killed = false, fallbackTried = false;
+    const MAX = 16 * 1024 * 1024;
+    const timer = setTimeout(() => { killed = true; try { child.kill('SIGKILL'); } catch (e) { } }, timeoutMs);
+
+    const finish = (code) => {
+      clearTimeout(timer);
+      resolve({
+        ok: code === 0 && !killed,
+        output: so,
+        error: killed
+          ? `执行超时（${Math.round(timeoutMs / 60000)} 分钟）已终止`
+          : (code === 0 ? '' : (se || `退出码 ${code}`)).slice(0, 4000)
+      });
+    };
+
+    child.stdout.on('data', (c) => { if (so.length < MAX) so += c.toString(); });
+    child.stderr.on('data', (c) => { if (se.length < MAX) se += c.toString(); });
+
+    child.on('error', (e) => {
+      // npm 的 .cmd 包装在 shell:false 下无法执行，自动回退到 shell 模式
+      const msg = String((e && e.message) || e);
+      if (!stdinMode && !fallbackTried && /ENOENT|not found/i.test(msg)) {
+        fallbackTried = true;
+        clearTimeout(timer);
+        child = trySpawn(true, cmd, []);
+        if (!child) { resolve({ ok: false, output: '', error: msg }); return; }
+        attach(child, true);
+        return;
+      }
+      clearTimeout(timer);
+      resolve({ ok: false, output: so, error: (se + ' ' + msg).slice(0, 4000) });
+    });
+    child.on('close', finish);
+
+    function attach(c, needStdin) {
+      c.stdout.on('data', (x) => { if (so.length < MAX) so += x.toString(); });
+      c.stderr.on('data', (x) => { if (se.length < MAX) se += x.toString(); });
+      c.on('error', (e) => { clearTimeout(timer); resolve({ ok: false, output: so, error: (se + ' ' + String(e && e.message || e)).slice(0, 4000) }); });
+      c.on('close', finish);
+      if (needStdin && c.stdin) {
+        c.stdin.on('error', () => { });
+        try { c.stdin.write(stdinText || ''); c.stdin.end(); } catch (e) { }
+      }
+    }
+
+    if (stdinMode && child.stdin) {
+      child.stdin.on('error', () => { });
+      try { child.stdin.write(stdinText || ''); child.stdin.end(); } catch (e) { }
+    }
+  });
+}
+
 module.exports = {
   newId, nowStr, fmtDate, fmtDateTime, todayStr, parseDate, daysBetween, relTime,
-  safeJson, toInt, toBool, trunc, normPath, mapLimit, sleep, inTimeWindow, pad2
+  safeJson, toInt, toBool, trunc, normPath, mapLimit, sleep, inTimeWindow, pad2,
+  parseCmdLine, spawnCli
 };

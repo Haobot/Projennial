@@ -62,13 +62,15 @@ New-NetFirewallRule -DisplayName "ProjectMonitor 8787" -Direction Inbound -Local
 
 ### 3. 管理与调度
 - 任务看板（待办 / 进行中 / 已完成 / 阻塞），支持优先级 P0-P2、到期日、验收标准。
+- **AI Harness 探测器**（v1.2 核心）：自动探测本机已安装的 AI 编码 CLI（Claude Code / CodeBuddy / Kimi Code / Codex / Gemini / Qwen / Aider），列出每个 Harness 的预设命令模板，一键选用并自动切到 CLI 派发通道。**ProjectMonitor 不自己写代码** —— 它负责编排、上下文组装、提示词生成，然后把执行交给本机最强的 Harness，让 Agent 循环、上下文压缩、代码库索引与错误恢复都跑在最好的实现上。
 - **提示词自动生成**：把「任务 + 项目上下文（路径、分支、最近提交、下一步计划、最近改动文件）+ 验收标准」拼成可直接粘贴给任意 AI 编码工具的提示词。三种风格：续作型 / 实现型 / 巡检型。
 - **派发执行**：三种通道
   | 通道 | 说明 | 默认 |
   |---|---|---|
   | `manual` | 只生成提示词，不做任何外部调用 | ✅ 默认 |
-  | `cli` | 调用本机 AI 命令行工具（如 `claude`、`codex`） | 需配置 |
+  | `cli` | 调用本机 AI 命令行工具（首选 stdin 管道模式 —— 规避 Windows 引号解析异常与命令行长度限制） | 一键选用 Harness |
   | `api` | 直连 OpenAI 兼容接口（含 DeepSeek 等） | 需配置 |
+- **Windows 兼容**：CLI 通道用 Node 的 `spawn + stdin 管道`，命令行保持干净（如 `claude -p`），提示词经管道写入 —— 规避 cmd.exe 对带引号绝对路径的解析异常、中文编码问题与命令行长度限制。不支持 stdin 的工具（kimi）走 argv 数组 spawn，同样绕开 shell。
 - **夜间调度**：设置时间窗口（默认 23:00-07:00），在窗口内自动扫描并按优先级派发任务，结果写入 `data/night_runs.csv`。有并发上限与单任务超时保护。提供「立即模拟夜间执行」按钮，不必等到半夜就能验证。
 
 ### 4. 远期规划（本期未实现）

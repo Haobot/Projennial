@@ -12,12 +12,12 @@
  *  - API Key 只从 config.local.json 读取，不写 CSV、不返回给前端明文
  */
 
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const fs = require('fs');
 const fsp = require('fs/promises');
 const os = require('os');
 const path = require('path');
-const { nowStr, trunc } = require('./util');
+const { nowStr, trunc, spawnCli } = require('./util');
 
 const MAX_PROMPT_FILE = 1024 * 1024; // 1MB
 
@@ -62,12 +62,21 @@ async function runCli(ctx, t0) {
   const cfg = (ctx.config && ctx.config.dispatch) || {};
   const tpl = String(ctx.cliCommand || cfg.cliCommand || '').trim();
   if (!tpl) {
-    return { ok: false, finishedAt: nowStr(), durationMs: Date.now() - t0, error: '未配置 CLI 命令模板。请在「设置 → AI 派发」中填写，例如：claude -p "$(cat {promptFile})"' };
-  }
-  if (!/{promptFile}|\{prompt\}/.test(tpl)) {
-    return { ok: false, finishedAt: nowStr(), durationMs: Date.now() - t0, error: 'CLI 命令模板必须包含 {promptFile} 或 {prompt} 占位符。' };
+    return { ok: false, finishedAt: nowStr(), durationMs: Date.now() - t0, error: '未配置 CLI 命令模板。请在「设置 → AI Harness 探测器」中选一个已安装的工具。' };
   }
 
+  // stdin 管道模式（推荐）：命令里不含任何占位符，提示词直接写进子进程 stdin。
+  // 规避 Windows 下引号解析异常、命令行长度限制与中文编码问题。
+  const useStdin = !/\{promptFile\}|\{prompt\}/.test(tpl);
+  if (useStdin) return runCliStdin(ctx, tpl, t0);
+
+  // 兼容旧模板：{prompt} 内联 / {promptFile} 重定向
+  if (tpl.includes('{prompt}')) return runCliInline(ctx, tpl, t0);
+  return runCliFile(ctx, tpl, t0);
+}
+
+/** 旧版 {promptFile} 重定向模式（保留兼容） */
+async function runCliFile(ctx, tpl, t0) {
   // 写临时提示词文件
   const tmpName = '.prompt-' + Date.now() + '-' + Math.random().toString(16).slice(2, 8) + '.txt';
   const serverDir = path.join(__dirname, '..');
@@ -109,6 +118,37 @@ async function runCli(ctx, t0) {
   } finally {
     await fsp.unlink(tmpPath).catch(() => { });
   }
+}
+
+/**
+ * stdin 管道模式：spawn 起子进程，提示词经管道写入。
+ * 命令行保持干净（如 `claude -p`），不受路径、引号、长度、编码影响。
+ */
+function runCliStdin(ctx, tpl, t0) {
+  const cfg = (ctx.config && ctx.config.dispatch) || {};
+  const timeoutMs = Math.max(1, (ctx.timeoutMin || cfg.cliTimeoutMin || 20)) * 60 * 1000;
+  const serverDir = path.join(__dirname, '..');
+  const cwd = ctx.cwd && fs.existsSync(ctx.cwd) ? ctx.cwd : serverDir;
+  return spawnCli(tpl, ctx.prompt || '', { cwd, timeoutMs, stdinMode: true })
+    .then((r) => Object.assign({ finishedAt: nowStr(), durationMs: Date.now() - t0 }, r));
+}
+
+/** 内联模式（如 kimi -p "..."）：替换占位符后按 argv spawn，不走 shell */
+function runCliInline(ctx, tpl, t0) {
+  const cfg = (ctx.config && ctx.config.dispatch) || {};
+  const timeoutMs = Math.max(1, (ctx.timeoutMin || cfg.cliTimeoutMin || 20)) * 60 * 1000;
+  const serverDir = path.join(__dirname, '..');
+  const cwd = ctx.cwd && fs.existsSync(ctx.cwd) ? ctx.cwd : serverDir;
+  const inline = String(ctx.prompt || '').replace(/\r?\n/g, ' ');
+  if (inline.length > 8000) {
+    return Promise.resolve({
+      ok: false, finishedAt: nowStr(), durationMs: Date.now() - t0,
+      error: '提示词过长（>8000 字符）。该 Harness 不支持 stdin 管道，请缩短任务描述或改用支持 stdin 的工具。'
+    });
+  }
+  const cmd = tpl.split('{prompt}').join('"' + inline.replace(/"/g, '') + '"');
+  return spawnCli(cmd, '', { cwd, timeoutMs, stdinMode: false })
+    .then((r) => Object.assign({ finishedAt: nowStr(), durationMs: Date.now() - t0 }, r));
 }
 
 /**

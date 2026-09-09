@@ -13,6 +13,7 @@ const git = require('../lib/git');
 const scanner = require('../lib/scanner');
 const promptLib = require('../lib/prompt');
 const dispatcher = require('../lib/dispatcher');
+const harness = require('../lib/harness');
 const { newId, nowStr, fmtDate, todayStr, toInt, toBool, safeJson, trunc, normPath, daysBetween, relTime } = require('../lib/util');
 
 // ---------------- 默认设置（扁平键，与 docs/02-数据字典.md 一致）----------------
@@ -269,6 +270,42 @@ async function handle(req, res, app, urlObj) {
         if (s.api_key) s.api_key = maskKey(s.api_key);
         return ok(res, s);
       }
+    }
+
+    // ============ AI Harness 探测与适配 ============
+    if (pathname === '/api/harness' && method === 'GET') {
+      const list = await harness.detectAll();
+      const s = await getSettings(app);
+      return ok(res, {
+        items: list,
+        installedCount: list.filter(x => x.installed).length,
+        current: {
+          channel: s.dispatch_channel || 'manual',
+          harness: s.dispatch_harness || '',
+          cliCommand: s.dispatch_cli_command || ''
+        }
+      });
+    }
+    if (pathname === '/api/harness/test' && method === 'POST') {
+      const b = await readBody(req);
+      const r = await harness.testConnect(String(b.harness || '').trim(), String(b.cmd || '').trim());
+      return ok(res, r);
+    }
+    if (pathname === '/api/harness/select' && method === 'POST') {
+      const b = await readBody(req);
+      const tpl = String(b.cmd || '').trim();
+      if (!tpl) return fail(res, '命令模板不能为空');
+      // 不含占位符 = stdin 管道模式（提示词经管道写入），合法；
+      // 含 {prompt} = 内联模式，合法；含 {promptFile} = 旧版重定向模式，合法。
+      // 三者之外的写法（既无占位符又期待内联）不存在，故此处不再强制校验。
+      const s = await saveSettings(app, {
+        dispatch_channel: 'cli',
+        dispatch_harness: String(b.harness || '').trim(),
+        dispatch_cli_command: tpl
+      });
+      await syncConfig(app);
+      if (s.api_key) s.api_key = maskKey(s.api_key);
+      return ok(res, s);
     }
 
     // ============ 项目 ============

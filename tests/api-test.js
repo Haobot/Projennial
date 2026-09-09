@@ -232,6 +232,32 @@ function section(t) { console.log(`\n── ${t} ──`); }
   r = await req('POST', '/api/tasks', { title: 'x' });
   check('缺 project_id 被拒绝', r.body.ok === false);
 
+  // 15 AI Harness 探测（只探测，不做连通性实测——实测会消耗 token）
+  section('15. AI Harness 探测');
+  r = await req('GET', '/api/harness');
+  check('GET /api/harness 成功', r.body.ok, JSON.stringify(r.body).slice(0, 150));
+  const hs = (r.body.data && r.body.data.items) || [];
+  check('返回 Harness 列表', Array.isArray(hs) && hs.length > 0, hs.length + ' 个定义');
+  check('installedCount 与实际一致', r.body.data.installedCount === hs.filter(x => x.installed).length,
+    'declared=' + r.body.data.installedCount + ' actual=' + hs.filter(x => x.installed).length);
+  check('每个 Harness 都有命令模板', hs.every(x => Array.isArray(x.templates) && x.templates.length > 0));
+  check('已安装项都探测到版本号', hs.filter(x => x.installed).every(x => !!x.version),
+    hs.filter(x => x.installed).map(x => x.name + ':' + x.version).join(' | '));
+  check('返回当前派发配置', !!(r.body.data && r.body.data.current), JSON.stringify(r.body.data.current));
+  console.log('    已安装：' + (hs.filter(x => x.installed).map(x => x.name + ' ' + x.version).join(' | ') || '（无）'));
+
+  // 16 Harness 选用（只校验参数校验，不真正派发）
+  section('16. Harness 选用');
+  r = await req('POST', '/api/harness/select', { harness: 'claude', cmd: '' });
+  check('空命令模板被拒绝', r.body.ok === false);
+  r = await req('POST', '/api/harness/select', { harness: 'claude', cmd: 'claude -p' });
+  check('合法 stdin 模板被接受', r.body.ok, JSON.stringify(r.body.data || {}).slice(0, 120));
+  check('派发通道自动切到 cli', (r.body.data || {}).dispatch_channel === 'cli');
+  r = await req('POST', '/api/harness/select', { harness: 'kimi', cmd: 'kimi -p {prompt}' });
+  check('合法内联模板被接受', r.body.ok);
+  // 还原，避免影响其它用例
+  await req('POST', '/api/settings', { dispatch_channel: 'manual' });
+
   // 汇总
   console.log(`\n${'='.repeat(46)}`);
   console.log(`通过 ${pass} 项，失败 ${fail} 项`);

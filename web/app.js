@@ -218,6 +218,7 @@
       refresh: '<path d="M3 12a9 9 0 0 1 15.5-6.2M21 12a9 9 0 0 1-15.5 6.2"/><path d="M18.5 2.5v4h-4M5.5 21.5v-4h4"/>',
       alert: '<path d="M12 3l9.5 16.5H2.5L12 3z"/><path d="M12 9v4M12 16.5v.01"/>',
       code: '<path d="M8 6l-5 6 5 6M16 6l5 6-5 6"/>',
+      chip: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M10 2v4M14 2v4M10 18v4M14 18v4M2 10h4M2 14h4M18 10h4M18 14h4"/>',
       wand: '<path d="M15 4V2M15 22v-2M4 15h2M22 15h-2M6.3 6.3l1.4 1.4M18.7 18.7l-1.4-1.4M6.3 17.7l1.4-1.4M18.7 7.3l-1.4-1.4"/><path d="M15 9l-6 6"/>',
       save: '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/>',
       filter: '<path d="M3 4h18l-7 8v7l-4-2v-5L3 4z"/>'
@@ -673,6 +674,12 @@
     }
     html += '</div>';
 
+    // AI Harness 探测器（异步填充）
+    html += '<div class="glass set-group"><div class="set-title">' + icon('chip', 17) + 'AI Harness 探测器</div>' +
+      '<div class="set-desc"><b>ProjectMonitor 不自己写代码。</b>它负责决定做什么、组装上下文、生成提示词，然后把执行交给本机最强的 AI 编码 Harness —— 这些工具内置的 Agent 循环、上下文压缩、代码库索引与错误恢复远强于自建执行器。下面列出本机已探测到的 Harness，点「选用」即可一键接入。</div>' +
+      '<div id="harnessBox"><div class="empty">正在探测本机已安装的 AI 编码工具…</div></div>' +
+      '</div>';
+
     // AI 派发
     html += '<div class="glass set-group"><div class="set-title">' + icon('wand', 17) + 'AI 派发</div>' +
       '<div class="set-desc">把任务自动组织成提示词并派发执行。<b>默认「仅生成」——不做任何外部调用</b>；命令行与 API 通道需自行配置后才会真正执行。</div>' +
@@ -718,6 +725,57 @@
 
     host.innerHTML = html;
     loadSvcInfo();
+    loadHarnessPanel();
+  }
+
+  /** 异步探测本机 AI Harness 并渲染面板（探测要跑 where/--version，不能阻塞首屏） */
+  async function loadHarnessPanel() {
+    const box = $('#harnessBox');
+    if (!box) return;
+    let data = null;
+    try { data = await api('/api/harness'); } catch (e) {
+      box.innerHTML = '<div class="empty">探测失败：' + esc(e.message) + '</div>';
+      return;
+    }
+    const items = data.items || [];
+    const installed = items.filter(x => x.installed);
+    const missing = items.filter(x => !x.installed);
+
+    let h = '';
+    if (!installed.length) {
+      h += '<div class="empty">未检测到已安装的 AI 编码 CLI。可安装其一后点上方刷新：' +
+        '<div class="mono" style="margin-top:8px;font-size:12px">npm i -g @anthropic-ai/claude-code</div></div>';
+    }
+    for (const it of installed) {
+      const cur = data.current && data.current.cliCommand;
+      h += '<div class="harness-item" style="border:1px solid var(--stroke);border-radius:12px;padding:12px 14px;margin-bottom:10px">' +
+        '<div class="row" style="justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">' +
+        '<div>' +
+        '<div style="font-weight:600;font-size:14px">' + esc(it.name) + ' <span class="muted" style="font-weight:400;font-size:12px">· ' + esc(it.vendor) + '</span></div>' +
+        '<div class="muted" style="font-size:12px;margin-top:3px">' + esc(it.version || '版本未知') + '</div>' +
+        '<div class="muted" style="font-size:11.5px;margin-top:2px;word-break:break-all">' + esc(it.binPath || '') + '</div>' +
+        '</div>' +
+        '<div class="harness-status" style="font-size:12px;color:var(--ok)">已安装</div>' +
+        '</div>';
+      for (const t of (it.templates || [])) {
+        const isCur = cur && cur === t.cmd;
+        h += '<div style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--stroke)">' +
+          '<div style="font-size:12.5px;font-weight:500">' + esc(t.label) + (isCur ? ' <span style="color:var(--ok)">·当前</span>' : '') + '</div>' +
+          '<div class="mono" style="font-size:11.5px;margin:5px 0;padding:6px 8px;background:var(--surface-2);border-radius:6px;word-break:break-all">' +
+          esc(t.cmd) + (t.stdin ? ' <span style="color:var(--accent)">&lt;&lt; 提示词经管道传入</span>' : '') + '</div>' +
+          '<div class="muted" style="font-size:11.5px;margin-bottom:7px">' + esc(t.note || '') + '</div>' +
+          '<div class="row" style="gap:8px">' +
+          '<button class="btn btn-sm btn-primary" data-harness-use="' + esc(t.cmd) + '" data-harness-id="' + esc(it.id) + '">选用</button>' +
+          '<button class="btn btn-sm" data-harness-test="' + esc(t.cmd) + '" data-harness-id="' + esc(it.id) + '">测试连通</button>' +
+          '</div></div>';
+      }
+      h += '</div>';
+    }
+    if (missing.length) {
+      h += '<div class="muted" style="font-size:12px;margin-top:12px">未安装：' +
+        missing.map(m => esc(m.name)).join(' · ') + '</div>';
+    }
+    box.innerHTML = h;
   }
 
   function chanOpts(cur) {
@@ -1176,6 +1234,41 @@
           });
           toast('夜间设置已保存', 'ok'); refreshAll('settings');
         } catch (err) { toast(err.message, 'err'); }
+        return;
+      }
+      const hUse = e.target.closest && e.target.closest('[data-harness-use]');
+      if (hUse) {
+        const cmd = hUse.getAttribute('data-harness-use');
+        const hid = hUse.getAttribute('data-harness-id') || '';
+        try {
+          await api('/api/harness/select', { method: 'POST', body: { harness: hid, cmd } });
+          toast('已接入该 Harness，派发通道已切到 CLI', 'ok');
+          refreshAll('settings');
+        } catch (err) { toast(err.message, 'err'); }
+        return;
+      }
+      const hTest = e.target.closest && e.target.closest('[data-harness-test]');
+      if (hTest) {
+        const cmd = hTest.getAttribute('data-harness-test');
+        const hid = hTest.getAttribute('data-harness-id') || '';
+        hTest.disabled = true;
+        const old = hTest.innerHTML;
+        hTest.innerHTML = '测试中…';
+        try {
+          const r = await api('/api/harness/test', { method: 'POST', body: { harness: hid, cmd } });
+          if (r.ok) toast('连通正常（' + Math.round((r.durationMs || 0) / 1000) + 's）', 'ok');
+          else toast('不可用：' + (r.reason || '未知原因'), 'err');
+          const box = hTest.closest('.harness-item');
+          if (box) {
+            const st = box.querySelector('.harness-status');
+            if (st) {
+              st.textContent = r.ok ? '连通正常' : ('不可用 · ' + (r.reason || '失败'));
+              st.style.color = r.ok ? 'var(--ok)' : 'var(--danger)';
+            }
+          }
+        } catch (err) { toast('测试失败：' + err.message, 'err'); }
+        hTest.innerHTML = old;
+        hTest.disabled = false;
         return;
       }
       if (el('#btnSaveDispatch')) {
