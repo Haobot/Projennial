@@ -81,6 +81,12 @@
         body: opts.body ? JSON.stringify(opts.body) : undefined
       });
       const j = await res.json().catch(() => ({ ok: false, error: '响应解析失败' }));
+      // 局域网口令校验：输一次拿到 cookie 后自动重试
+      if (res.status === 401 && j.needToken) {
+        const passed = await requestLanToken();
+        if (passed) return api(path, options);
+        throw new Error('需要局域网访问口令');
+      }
       if (!j.ok) throw new Error(j.error || ('HTTP ' + res.status));
       setOnline(true);
       return j.data;
@@ -88,6 +94,28 @@
       if (String(e.message).includes('Failed to fetch') || String(e.message).includes('NetworkError')) setOnline(false);
       throw e;
     }
+  }
+
+  /** 局域网访问口令：弹窗输入 → POST /api/lan-login → 服务端下发 HttpOnly cookie */
+  let lanTokenPromise = null;
+  function requestLanToken() {
+    if (lanTokenPromise) return lanTokenPromise;
+    lanTokenPromise = (async () => {
+      const t = window.prompt('本机以局域网模式运行，请输入访问口令\n（在服务启动日志中查看，或读取 config.local.json 的 lanToken）');
+      if (!t) return false;
+      try {
+        const res = await fetch('/api/lan-login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: String(t).trim().toUpperCase() })
+        });
+        const j = await res.json().catch(() => ({ ok: false }));
+        if (j.ok) { toast('口令已通过', 'ok'); return true; }
+        toast('口令不正确', 'err');
+      } catch (e) { toast('校验失败：' + e.message, 'err'); }
+      return false;
+    })().then((v) => { lanTokenPromise = null; return v; }, (e) => { lanTokenPromise = null; throw e; });
+    return lanTokenPromise;
   }
   function setOnline(v) {
     state.online = v;

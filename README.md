@@ -7,14 +7,40 @@
 ## 快速开始
 
 ```bash
-# 方式一：直接启动（默认 8787 端口，自动打开浏览器）
+# 方式一：直接启动（默认 8787 端口，自动打开浏览器，仅本机访问）
 node server/server.js
 
 # 方式二：指定端口 / 不自动开浏览器
 node server/server.js --port 9000 --no-browser
+
+# 方式三：局域网模式 —— 手机 / 平板同 WiFi 可访问，强制启用访问口令
+node server/server.js --lan
 ```
 
-启动后浏览器访问 `http://127.0.0.1:8787`。
+启动后浏览器访问 `http://127.0.0.1:8787`。`?view=projects` 直跳视图，`?theme=cyber` 直切主题。
+
+### 📱 手机 / 平板访问（局域网模式）
+
+```bash
+node server/server.js --lan
+```
+
+启动日志会打印 **8 位访问口令** 和所有可用 IP，例如：
+
+```
+局域网访问口令：66EC6F4A  →  手机首次打开时输入一次即可
+手机/平板访问：http://192.168.3.172:8787
+```
+
+手机与电脑**连同一个 WiFi**，浏览器访问上面的地址 → 首次弹输入框 → 输口令 → 进控制台。口令存到 `config.local.json` 的 `lanToken`，重启后自动复用。
+
+**像 App 一样用**：手机浏览器打开 → 「分享/菜单 → 添加到主屏幕」 → 下次启动全屏运行（iOS Safari 完全无地址栏；Android Chrome 取决于浏览器版本）。
+
+**首次访问时**：Windows 防火墙会弹窗询问是否允许，勾选「专用/家庭网络」→允许。也可提前在管理员 PowerShell 执行：
+
+```powershell
+New-NetFirewallRule -DisplayName "ProjectMonitor 8787" -Direction Inbound -LocalPort 8787 -Protocol TCP -Action Allow -Profile Private
+```
 
 > 零第三方依赖，无需 `npm install`，Node 18+ 即可运行。
 
@@ -55,6 +81,7 @@ node server/server.js --port 9000 --no-browser
 - **液态玻璃**风格：半透明卡片 + 背景模糊 + 细高光描边 + 缓慢漂移的彩色光斑。
 - **6 套主题**：纯黑（默认，OLED 省电）、护眼、赛博朋克、深空蓝、极简浅色、纸质暖色。
 - 响应式：PC 侧边栏，移动端（<768px）自动切底部 Tab、单列、按钮 ≥44px、适配 iPhone 安全区。
+- **PWA 支持**：manifest.webmanifest + icon-192/512 + apple-touch-icon，可"添加到主屏幕"全屏运行。
 - 全部图标与图表为**内联 SVG**，零 CDN、零外部字体、零图表库，断网可用。
 
 ---
@@ -113,7 +140,8 @@ ProjectMonitor/
 
 ## 安全边界
 
-- 服务**只监听 127.0.0.1**，局域网无法访问。
+- 服务默认**只监听 127.0.0.1**，局域网无法访问。
+- `--lan` 模式强制启用一次性访问口令，HttpOnly Cookie 30 天有效，避免被同 WiFi 蹭看。
 - 扫描器对被扫描项目**只读**，没有写操作。
 - 派发通道默认 `manual`，不会发起任何外部调用；`cli` / `api` 需显式配置才生效。
 - API Key 只存 `config.local.json`，不写入 CSV、不出现在导出备份中、返回前端时打码。

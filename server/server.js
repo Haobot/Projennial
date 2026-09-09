@@ -17,6 +17,7 @@ const fsp = require('fs/promises');
 const path = require('path');
 const { spawn } = require('child_process');
 const { URL } = require('url');
+const os = require('os');
 
 const { Store } = require('./lib/store');
 const git = require('./lib/git');
@@ -42,6 +43,77 @@ function argVal(name, def) {
 }
 const WANT_PORT = toInt(argVal('port', 8787), 8787);
 const NO_BROWSER = argv.includes('--no-browser');
+// 局域网模式：--lan 或 --host 0.0.0.0。开启后手机/平板同 WiFi 可访问。
+const LAN_MODE = argv.includes('--lan') || argv.includes('--expose');
+const HOST = (argVal('host', '') || (LAN_MODE ? '0.0.0.0' : '127.0.0.1')).trim() || (LAN_MODE ? '0.0.0.0' : '127.0.0.1');
+
+/** 收集本机局域网 IPv4 地址（仅用于启动提示） */
+function lanAddresses() {
+  const out = [];
+  try {
+    const ifaces = os.networkInterfaces();
+    for (const name of Object.keys(ifaces || {})) {
+      for (const ni of ifaces[name] || []) {
+        // 排除回环与 APIPA（169.254.*，虚拟网卡/未获取到 DHCP 时的无效地址）
+        if (ni.family === 'IPv4' && !ni.internal && !/^169\.254\./.test(ni.address)) out.push(ni.address);
+      }
+    }
+  } catch (e) { }
+  return out;
+}
+
+// ---------------- 局域网访问口令 ----------------
+// 说明：--lan 会把控制台暴露到整个 WiFi 网段，任何连上同一网络的设备都能看到
+// 项目路径、提交记录，并能触发扫描与任务派发。因此强制启用一次性口令保护。
+const crypto = require('crypto');
+const LAN_LOGIN_PATH = '/api/lan-login';
+const LAN_COOKIE = 'pm_lan';
+const ASSET_EXT = new Set(['.css', '.js', '.png', '.svg', '.ico', '.jpg', '.jpeg', '.gif', '.woff2', '.webmanifest']);
+let LAN_TOKEN = '';
+
+function loadLanToken() {
+  const cfgPath = path.join(ROOT, 'config.local.json');
+  let cfg = {};
+  try { cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')); } catch (e) { cfg = {}; }
+  if (cfg.lanToken && String(cfg.lanToken).length >= 4) return String(cfg.lanToken);
+  const t = crypto.randomBytes(4).toString('hex').toUpperCase();
+  cfg.lanToken = t;
+  try { fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2), 'utf8'); } catch (e) { }
+  return t;
+}
+if (LAN_MODE) LAN_TOKEN = loadLanToken();
+
+function isLoopbackIp(ip) {
+  if (!ip) return false;
+  const s = String(ip);
+  return s === '127.0.0.1' || s === '::1' || s === '::ffff:127.0.0.1' || s === 'localhost';
+}
+
+function parseCookies(str) {
+  const out = {};
+  for (const kv of String(str || '').split(';')) {
+    const i = kv.indexOf('=');
+    if (i > 0) out[kv.slice(0, i).trim()] = decodeURIComponent(kv.slice(i + 1).trim());
+  }
+  return out;
+}
+
+function isLanAuthorized(req) {
+  if (!LAN_TOKEN) return true;
+  const ck = parseCookies(req.headers.cookie);
+  const want = crypto.createHash('sha256').update(LAN_TOKEN).digest('hex');
+  return ck[LAN_COOKIE] === want;
+}
+
+function isAllowedOrigin(origin, host) {
+  if (!origin) return false;
+  try {
+    const h = new URL(origin).hostname;
+    if (h === '127.0.0.1' || h === 'localhost') return true;
+    if (/^192\.168\./.test(h) || /^10\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
+    return !!host && h === host;
+  } catch (e) { return false; }
+}
 
 // ---------------- 日志 ----------------
 fs.mkdirSync(LOG_DIR, { recursive: true });
@@ -155,6 +227,35 @@ async function main() {
     '.woff2': 'font/woff2'
   };
 
+  /** 局域网口令登录：POST {token} → 下发 HttpOnly cookie */
+  async function handleLanLogin(req, res) {
+    if (!LAN_MODE) {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: true, data: { ok: true, required: false } }));
+      return;
+    }
+    if (req.method !== 'POST') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: true, data: { ok: isLanAuthorized(req), required: true } }));
+      return;
+    }
+    let body = '';
+    try { for await (const c of req) body += c; } catch (e) { }
+    let token = '';
+    try { token = String((JSON.parse(body || '{}').token) || '').trim().toUpperCase(); } catch (e) { }
+    if (token && token === LAN_TOKEN) {
+      const hv = crypto.createHash('sha256').update(LAN_TOKEN).digest('hex');
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Set-Cookie': `${LAN_COOKIE}=${hv}; Path=/; Max-Age=${60 * 60 * 24 * 30}; HttpOnly; SameSite=Lax`
+      });
+      res.end(JSON.stringify({ ok: true, data: { ok: true } }));
+    } else {
+      res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: '口令不正确' }));
+    }
+  }
+
   const server = http.createServer(async (req, res) => {
     const t0 = Date.now();
     try {
@@ -162,11 +263,42 @@ async function main() {
       const urlObj = new URL(req.url, `http://${host || '127.0.0.1'}:${WANT_PORT}`);
       const pathname = urlObj.pathname || '/';
 
-      // CORS：仅允许本机页面
-      res.setHeader('Access-Control-Allow-Origin', `http://127.0.0.1:${server.address() ? server.address().port : WANT_PORT}`);
+      // CORS：仅允许本机 / 同网段页面
+      const origin = req.headers.origin || '';
+      res.setHeader('Access-Control-Allow-Origin', isAllowedOrigin(origin, host) ? origin : `http://127.0.0.1:${WANT_PORT}`);
+      res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
       if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
+
+      // 局域网访问口令校验（仅 --lan 模式生效）
+      if (LAN_MODE && !isLoopbackIp(req.socket.remoteAddress) && pathname !== LAN_LOGIN_PATH) {
+        if (!isLanAuthorized(req)) {
+          const ext0 = path.extname(pathname).toLowerCase();
+          const isApi = pathname.startsWith('/api/');
+          const isAsset = ASSET_EXT.has(ext0);
+          // 页面外壳（无扩展名 / .html）：放行，交给前端弹口令框
+          // 静态资源（css/js/图片/manifest）：放行，否则页面渲染不出来
+          // 其余（含全部 API）：401，前端收到后弹输入框
+          if (!isAsset && (isApi || (ext0 !== '' && ext0 !== '.html'))) {
+            res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, needToken: true, error: '需要局域网访问口令' }));
+            return;
+          }
+          if (!ext0 || ext0 === '.html') {
+            const html = await fsp.readFile(path.join(WEB_DIR, 'index.html'), 'utf8');
+            res.writeHead(200, { 'Content-Type': MIME['.html'] });
+            res.end(html);
+            return;
+          }
+        }
+      }
+
+      if (pathname === LAN_LOGIN_PATH) {
+        await handleLanLogin(req, res);
+        return;
+      }
 
       if (pathname.startsWith('/api/')) {
         await api.handle(req, res, app, urlObj);
@@ -215,7 +347,7 @@ async function main() {
         else resolve(false);
       };
       server.once('error', onErr);
-      server.listen(p, '127.0.0.1', () => { server.removeListener('error', onErr); resolve(true); });
+      server.listen(p, HOST, () => { server.removeListener('error', onErr); resolve(true); });
     });
     if (okBind) { port = p; break; }
     if (i === maxTry - 1) {
@@ -228,6 +360,14 @@ async function main() {
   log('============================================');
   log(`ProjectMonitor v${VERSION} 已启动`);
   log(`访问地址：${url}`);
+  if (LAN_MODE) {
+    log(`监听地址：${HOST}（局域网模式）`);
+    log(`局域网访问口令：${LAN_TOKEN}  →  手机首次打开时输入一次即可`);
+    const lans = lanAddresses();
+    if (lans.length) lans.forEach((a) => log(`手机/平板访问：http://${a}:${port}`));
+    else log('未检测到局域网 IP，请确认已连接 WiFi/网线');
+    log('提示：手机浏览器打开后使用「添加到主屏幕」，即可像 App 一样全屏使用');
+  }
   log(`数据目录：${DATA_DIR}`);
   log(`日志目录：${LOG_DIR}`);
   log('============================================');
