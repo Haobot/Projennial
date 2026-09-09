@@ -135,6 +135,20 @@ function section(t) { console.log(`\n── ${t} ──`); }
   r = await req('GET', '/api/commits/stats');
   check('提交统计返回 12 个月序列', r.body.ok && r.body.data.series.length === 12, '长度 ' + ((r.body.data || {}).series || []).length);
 
+  // 7b 并发扫描去重（防止 commit 重复入库回归）
+  section('7b. 并发去重');
+  const beforeCount = totalCommits;
+  const concurrent = await Promise.all([
+    req('POST', '/api/scan/all'),
+    req('POST', '/api/scan/all'),
+    req('POST', '/api/scan/all')
+  ]);
+  const okN = concurrent.filter(r => r.body.ok).length;
+  check('三次并发扫描全部成功', okN === 3, '成功 ' + okN + '/3');
+  r = await req('GET', '/api/commits?limit=500');
+  check('并发扫描未产生重复提交', r.body.data.total === beforeCount,
+    '扫前 ' + beforeCount + ' → 扫后 ' + r.body.data.total);
+
   // 8 任务与提示词
   section('8. 任务与提示词');
   r = await req('GET', '/api/tasks');

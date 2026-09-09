@@ -265,10 +265,9 @@ async function ingestCommits(store, project, limit = 200) {
   const seen = new Set(exist.filter(c => c.project_id === project.id).map(c => c.hash));
   const fresh = [];
   for (const c of list) {
-    if (seen.has(c.hash)) continue;
-    seen.add(c.hash);
+    const id = project.id + '_' + c.hash;  // 稳定 id：按 project + hash
     fresh.push({
-      id: '',
+      id,
       project_id: project.id,
       hash: c.hash,
       short_hash: c.shortHash,
@@ -291,9 +290,11 @@ async function ingestCommits(store, project, limit = 200) {
       fresh[i].insertions = st.insertions;
       fresh[i].deletions = st.deletions;
     }
-    await store.append('commits', fresh);
+    // dedupeKey: id 即 project_id + hash，避免并发场景下重复入库
+    const added = await store.append('commits', fresh, { dedupeKey: 'id' });
+    return added;
   }
-  return fresh.length;
+  return 0;
 }
 
 main().catch(e => {

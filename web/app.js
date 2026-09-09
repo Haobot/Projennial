@@ -1285,18 +1285,26 @@
     try { cached = localStorage.getItem('pm_theme'); } catch (e) { }
     if (cached) { state.theme = cached; document.documentElement.setAttribute('data-theme', cached); }
 
+    // URL 参数：便于无交互场景定位视图与主题（不污染主流程）
+    const qp = new URLSearchParams(location.search);
+    const urlView = qp.get('view');
+    const urlTheme = qp.get('theme');
+    if (urlView && ['dashboard', 'projects', 'commits', 'tasks', 'settings'].indexOf(urlView) >= 0) state.view = urlView;
+    if (urlTheme) { state.theme = urlTheme; document.documentElement.setAttribute('data-theme', urlTheme); }
+
     bindEvents();
 
     try {
       const b = await api('/api/bootstrap');
       state.themes = b.themes || [];
       state.settings = b.settings || {};
-      if (!cached && state.settings.theme) applyTheme(state.settings.theme, false);
+      if (!cached && !urlTheme && state.settings.theme) applyTheme(state.settings.theme, false);
     } catch (e) {
       setOnline(false);
       toast('无法连接本地服务，请确认已启动 node server/server.js', 'err');
     }
-    refreshAll('dashboard');
+    // 切到目标视图（触发 .hide 切换与 nav/tab active 状态）
+    switchView(state.view);
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

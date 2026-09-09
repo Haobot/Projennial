@@ -151,21 +151,35 @@ class Store {
     });
   }
 
-  /** 追加行（读-改-写，走写锁） */
-  async append(table, newRows) {
+  /** 追加行（读-改-写，走写锁）
+   * @param {string} table
+   * @param {Object[]} newRows
+   * @param {Object} [opts]
+   * @param {string} [opts.dedupeKey]  按此列做去重（并发场景下避免重复入库）
+   * @returns {Promise<number>} 实际新增的行数
+   */
+  async append(table, newRows, opts) {
     if (!Array.isArray(newRows) || newRows.length === 0) return 0;
     return this._withLock(table, async () => {
       const rows = await this._readNoLock(table);
       const hs = this._headersNoLock(table, rows);
       const now = nowStr();
+      const dedupeKey = opts && opts.dedupeKey;
+      const existKeys = dedupeKey
+        ? new Set(rows.map(r => r[dedupeKey]).filter(v => v !== undefined && v !== '' && v !== null))
+        : null;
+      let added = 0;
       for (const r of newRows) {
+        if (dedupeKey && r[dedupeKey] && existKeys.has(r[dedupeKey])) continue;
         if (!r.id && hs.includes('id')) r.id = newId();
         if (hs.includes('created_at') && !r.created_at) r.created_at = now;
         for (const h of hs) if (!(h in r)) r[h] = '';
         rows.push(r);
+        if (dedupeKey && r[dedupeKey]) existKeys.add(r[dedupeKey]);
+        added++;
       }
-      await this._writeNoLock(table, rows, hs);
-      return newRows.length;
+      if (added > 0) await this._writeNoLock(table, rows, hs);
+      return added;
     });
   }
 
