@@ -1,0 +1,321 @@
+/**
+ * store.js —— CSV 表存储层
+ *
+ * 职责：
+ *  1. 按 docs/02-数据字典.md 维护各表表头（缺列自动补齐，未知列保留）
+ *  2. 原子写（tmp → fsync → rename），写坏不留半截文件
+ *  3. 自动备份到 backups/（30 分钟节流，最多保留 50 份/表）
+ *  4. 同表写入串行化（内存写锁），避免并发覆盖
+ */
+
+const fs = require('fs');
+const fsp = require('fs/promises');
+const path = require('path');
+const csv = require('./csv');
+const { newId, nowStr } = require('./util');
+
+// ---------------- 表结构定义（唯一事实来源：docs/02-数据字典.md）----------------
+const SCHEMA = {
+  projects: [
+    'id', 'name', 'folder_path', 'repo_url', 'repo_type', 'category', 'tags',
+    'priority', 'status', 'goal', 'next_action',
+    'scan_enabled', 'is_demo',
+    'health', 'health_label', 'auto_summary',
+    'last_scan_at', 'last_commit_at', 'last_commit_msg',
+    'branch', 'dirty_count', 'ahead', 'behind',
+    'file_count', 'code_lines', 'last_modified_files',
+    'is_git', 'path_valid',
+    'created_at', 'updated_at'
+  ],
+  tasks: [
+    'id', 'project_id', 'title', 'type', 'priority', 'status',
+    'goal', 'acceptance', 'due',
+    'model_hint', 'complexity', 'dispatch_channel',
+    'last_run_at', 'last_result', 'run_count', 'is_demo',
+    'created_at', 'updated_at'
+  ],
+  commits: [
+    'id', 'project_id', 'hash', 'short_hash', 'author', 'email', 'date',
+    'message', 'body', 'files_changed', 'insertions', 'deletions', 'created_at'
+  ],
+  scans: [
+    'id', 'project_id', 'scanned_at', 'trigger',
+    'file_count', 'code_lines', 'new_changes',
+    'branch', 'last_commit_hash', 'dirty_count', 'ahead', 'behind',
+    'health', 'summary', 'duration_ms'
+  ],
+  night_runs: [
+    'id', 'started_at', 'finished_at', 'trigger',
+    'scanned_projects', 'executed_tasks', 'succeeded', 'failed',
+    'task_ids', 'summary'
+  ],
+  settings: ['key', 'value', 'updated_at']
+};
+
+const TABLE_FILE = {
+  projects: 'projects.csv',
+  tasks: 'tasks.csv',
+  commits: 'commits.csv',
+  scans: 'scans.csv',
+  night_runs: 'night_runs.csv',
+  settings: 'settings.csv'
+};
+
+class Store {
+  /**
+   * @param {string} dataDir  数据目录绝对路径
+   * @param {string} backupDir 备份目录绝对路径
+   */
+  constructor(dataDir, backupDir) {
+    this.dataDir = dataDir;
+    this.backupDir = backupDir;
+    this.cache = new Map();       // tableName -> { rows, headers, mtime }
+    this.locks = new Map();       // tableName -> Promise
+    this.lastBackup = new Map();  // tableName -> timestamp
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.mkdirSync(backupDir, { recursive: true });
+  }
+
+  fileOf(table) {
+    return path.join(this.dataDir, TABLE_FILE[table] || (table + '.csv'));
+  }
+
+  headersOf(table) {
+    return (SCHEMA[table] || []).slice();
+  }
+
+  /**
+   * 读取表（带缓存：按文件 mtime 判断）
+   * @returns {Promise<Object[]>}
+   */
+  async read(table) {
+    const file = this.fileOf(table);
+    let st = null;
+    try { st = await fsp.stat(file); } catch (e) { st = null; }
+    if (!st) return [];
+
+    const cached = this.cache.get(table);
+    if (cached && cached.mtime === st.mtimeMs) return cached.rows;
+
+    let text = '';
+    try { text = await fsp.readFile(file, 'utf8'); } catch (e) { return []; }
+    const parsed = csv.parse(text);
+    if (parsed.length === 0) return [];
+
+    const fileHeaders = parsed[0].map(h => String(h || '').trim()).filter(Boolean);
+    const schemaHeaders = this.headersOf(table);
+    // 合并表头：字典列在前，文件中多出的未知列保留在后
+    const merged = schemaHeaders.slice();
+    for (const h of fileHeaders) if (h && !merged.includes(h)) merged.push(h);
+
+    const rows = csv.toObjects(parsed);
+    // 补齐缺失列
+    for (const r of rows) for (const h of merged) if (!(h in r)) r[h] = '';
+
+    const entry = { rows, headers: merged, mtime: st.mtimeMs };
+    this.cache.set(table, entry);
+    return rows;
+  }
+
+  /**
+   * 写入整表（原子写 + 备份 + 缓存更新）
+   * @param {string} table
+   * @param {Object[]} rows
+   * @param {string[]} [headers] 不传则自动推导（字典列 + 数据中出现的新列）
+   */
+  async write(table, rows, headers) {
+    return this._withLock(table, async () => {
+      const file = this.fileOf(table);
+      let hs = headers && headers.length ? headers.slice() : this.headersOf(table);
+      // 数据中出现的未知列也要保留
+      const seen = new Set(hs);
+      for (const r of rows) for (const k of Object.keys(r)) if (!seen.has(k)) { seen.add(k); hs.push(k); }
+      if (hs.length === 0 && rows.length) hs = Object.keys(rows[0]);
+
+      const text = csv.stringify(hs, rows);
+      await this._backup(table, file);
+
+      const tmp = file + '.' + process.pid + '.tmp';
+      const fh = await fsp.open(tmp, 'w');
+      try {
+        await fh.writeFile(text, 'utf8');
+        await fh.sync();
+      } finally {
+        await fh.close();
+      }
+      await fsp.rename(tmp, file);
+
+      const st = await fsp.stat(file).catch(() => null);
+      this.cache.set(table, { rows, headers: hs, mtime: st ? st.mtimeMs : Date.now() });
+      return rows.length;
+    });
+  }
+
+  /** 追加行（读-改-写，走写锁） */
+  async append(table, newRows) {
+    if (!Array.isArray(newRows) || newRows.length === 0) return 0;
+    return this._withLock(table, async () => {
+      const rows = await this._readNoLock(table);
+      const hs = this._headersNoLock(table, rows);
+      const now = nowStr();
+      for (const r of newRows) {
+        if (!r.id && hs.includes('id')) r.id = newId();
+        if (hs.includes('created_at') && !r.created_at) r.created_at = now;
+        for (const h of hs) if (!(h in r)) r[h] = '';
+        rows.push(r);
+      }
+      await this._writeNoLock(table, rows, hs);
+      return newRows.length;
+    });
+  }
+
+  /** 更新匹配的行；matcher(row) 返回 true 则应用 patch */
+  async update(table, matcher, patch) {
+    return this._withLock(table, async () => {
+      const rows = await this._readNoLock(table);
+      const hs = this._headersNoLock(table, rows);
+      let n = 0;
+      for (const r of rows) {
+        let hit = false;
+        try { hit = matcher(r); } catch (e) { hit = false; }
+        if (hit) {
+          Object.assign(r, typeof patch === 'function' ? patch(r) : patch);
+          if (hs.includes('updated_at')) r.updated_at = nowStr();
+          n++;
+        }
+      }
+      if (n) await this._writeNoLock(table, rows, hs);
+      return n;
+    });
+  }
+
+  /** 删除匹配行，返回删除数量 */
+  async remove(table, matcher) {
+    return this._withLock(table, async () => {
+      const rows = await this._readNoLock(table);
+      const hs = this._headersNoLock(table, rows);
+      const keep = [];
+      let n = 0;
+      for (const r of rows) {
+        let hit = false;
+        try { hit = matcher(r); } catch (e) { hit = false; }
+        if (hit) n++; else keep.push(r);
+      }
+      if (n) await this._writeNoLock(table, keep, hs);
+      return n;
+    });
+  }
+
+  /** 单行 upsert（按 key 字段匹配） */
+  async upsert(table, keyField, keyValue, row) {
+    return this._withLock(table, async () => {
+      const rows = await this._readNoLock(table);
+      const hs = this._headersNoLock(table, rows);
+      let idx = rows.findIndex(r => String(r[keyField]) === String(keyValue));
+      const now = nowStr();
+      if (idx < 0) {
+        const nr = Object.assign({}, row);
+        nr[keyField] = keyValue;
+        if (hs.includes('id') && !nr.id) nr.id = newId();
+        if (hs.includes('created_at') && !nr.created_at) nr.created_at = now;
+        for (const h of hs) if (!(h in nr)) nr[h] = '';
+        rows.push(nr);
+        idx = rows.length - 1;
+      } else {
+        Object.assign(rows[idx], row);
+        if (hs.includes('updated_at')) rows[idx].updated_at = now;
+        for (const h of hs) if (!(h in rows[idx])) rows[idx][h] = '';
+      }
+      await this._writeNoLock(table, rows, hs);
+      return rows[idx];
+    });
+  }
+
+  /** 各表记录数 */
+  async counts() {
+    const out = {};
+    for (const t of Object.keys(TABLE_FILE)) {
+      try { out[t] = (await this.read(t)).length; } catch (e) { out[t] = -1; }
+    }
+    return out;
+  }
+
+  // ---------------- 内部方法（调用方必须已持锁）----------------
+  async _readNoLock(table) {
+    const cached = this.cache.get(table);
+    if (cached) return cached.rows;
+    const file = this.fileOf(table);
+    let text = '';
+    try { text = await fsp.readFile(file, 'utf8'); } catch (e) { return []; }
+    const parsed = csv.parse(text);
+    if (!parsed.length) return [];
+    const rows = csv.toObjects(parsed);
+    const hs = this._headersNoLock(table, rows);
+    for (const r of rows) for (const h of hs) if (!(h in r)) r[h] = '';
+    return rows;
+  }
+
+  _headersNoLock(table, rows) {
+    const cached = this.cache.get(table);
+    const base = (cached && cached.headers) ? cached.headers : this.headersOf(table);
+    const merged = base.slice();
+    const seen = new Set(merged);
+    for (const r of rows) for (const k of Object.keys(r)) if (!seen.has(k)) { seen.add(k); merged.push(k); }
+    return merged;
+  }
+
+  async _writeNoLock(table, rows, headers) {
+    const file = this.fileOf(table);
+    let hs = headers && headers.length ? headers : this._headersNoLock(table, rows);
+    const text = csv.stringify(hs, rows);
+    await this._backup(table, file);
+    const tmp = file + '.' + process.pid + '.tmp';
+    const fh = await fsp.open(tmp, 'w');
+    try { await fh.writeFile(text, 'utf8'); await fh.sync(); } finally { await fh.close(); }
+    await fsp.rename(tmp, file);
+    const st = await fsp.stat(file).catch(() => null);
+    this.cache.set(table, { rows, headers: hs, mtime: st ? st.mtimeMs : Date.now() });
+  }
+
+  /** 备份：30 分钟节流 */
+  async _backup(table, file) {
+    try {
+      const last = this.lastBackup.get(table) || 0;
+      if (Date.now() - last < 30 * 60 * 1000) return;
+      const exists = fs.existsSync(file);
+      if (!exists) return;
+      const ts = new Date();
+      const p = (n) => String(n).padStart(2, '0');
+      const stamp = `${ts.getFullYear()}${p(ts.getMonth() + 1)}${p(ts.getDate())}-${p(ts.getHours())}${p(ts.getMinutes())}${p(ts.getSeconds())}`;
+      await fsp.mkdir(this.backupDir, { recursive: true });
+      await fsp.copyFile(file, path.join(this.backupDir, `${table}-${stamp}.csv`));
+      this.lastBackup.set(table, Date.now());
+      await this._pruneBackups(table);
+    } catch (e) { /* 备份失败不阻塞主流程 */ }
+  }
+
+  /** 每表最多保留 50 份备份 */
+  async _pruneBackups(table) {
+    try {
+      const files = await fsp.readdir(this.backupDir);
+      const mine = files.filter(f => f.startsWith(table + '-') && f.endsWith('.csv')).sort();
+      while (mine.length > 50) {
+        const old = mine.shift();
+        await fsp.unlink(path.join(this.backupDir, old)).catch(() => { });
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  /** 同表写操作串行化 */
+  _withLock(table, fn) {
+    const prev = this.locks.get(table) || Promise.resolve();
+    const next = prev.then(fn, fn); // 前一个失败也要继续
+    this.locks.set(table, next.then(() => { }, () => { }));
+    return next;
+  }
+
+  /** 供测试：清空缓存 */
+  clearCache() { this.cache.clear(); }
+}
+
+module.exports = { Store, SCHEMA, TABLE_FILE };

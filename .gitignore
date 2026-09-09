@@ -1,0 +1,71 @@
+# ============================================================
+# ProjectMonitor - Git 忽略规则
+# 原则：源码/文档/数据结构入库；运行期产物、密钥、大文件不入库
+# ============================================================
+
+# ---- 1. 密钥与本地配置（绝对不能入库）----
+config.local.json
+config.local.*.json
+*.key
+*.pem
+.env
+.env.*
+!.env.example
+
+# ---- 2. 运行期产物 ----
+logs/
+*.log
+npm-debug.log*
+yarn-error.log*
+
+# ---- 3. CSV 自动备份（体积大、高频变动）----
+backups/
+data/**/*.tmp
+data/**/*.bak
+data/**/*.csv.tmp
+
+# ---- 3b. 业务数据（运行期产物，含本地绝对路径，默认不入库）----
+# 这些 CSV 由服务运行时生成/刷新，且包含本机绝对路径与项目进展，
+# 推送到远端（如 Gitee 公开库）存在隐私风险，因此默认忽略。
+# 如果你确认仓库是私有的、且希望数据也纳入版本管理，
+# 把下面 4 行注释掉即可（建议至少保留 commits/scans 的忽略，它们体积增长很快）。
+data/projects.csv
+data/tasks.csv
+data/commits.csv
+data/scans.csv
+data/night_runs.csv
+data/settings.csv
+
+# ---- 4. 依赖与构建产物 ----
+node_modules/
+dist/
+build/
+out/
+.next/
+__pycache__/
+*.pyc
+
+# ---- 5. 临时文件 ----
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- 6. 编辑器 / 系统 ----
+.idea/
+.vscode/*
+!.vscode/settings.example.json
+*.iml
+
+# ---- 7. 派发执行时生成的临时提示词文件 ----
+server/.prompt-*.txt
+server/.tmp-*
+
+# ---- 8. 归档压缩包 ----
+*.zip
+*.7z
+*.rar

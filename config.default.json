@@ -1,0 +1,36 @@
+{
+  "port": 8787,
+  "host": "127.0.0.1",
+  "dataDir": "data",
+  "backupDir": "backups",
+  "logDir": "logs",
+  "scan": {
+    "enabled": true,
+    "intervalMin": 30,
+    "maxFiles": 20000,
+    "maxDepth": 8,
+    "exclude": "node_modules,.git,dist,build,.next,__pycache__,.venv,venv,.idea,.vscode,coverage,.cache,target,bin,obj,.gradle,vendor"
+  },
+  "codeExtensions": "js,ts,tsx,jsx,mjs,cjs,py,java,go,rs,c,cpp,h,hpp,cs,php,rb,swift,kt,scala,vue,html,css,scss,less,json,yaml,yml,md,sh,bash,sql,ino,lua,r",
+  "night": {
+    "enabled": false,
+    "start": "23:00",
+    "end": "07:00",
+    "intervalMin": 60,
+    "maxParallel": 2,
+    "taskTimeoutMin": 20,
+    "channel": "manual"
+  },
+  "dispatch": {
+    "channel": "manual",
+    "cliCommand": "",
+    "cliTimeoutMin": 20,
+    "apiBaseUrl": "",
+    "apiModel": ""
+  },
+  "ui": {
+    "theme": "oled",
+    "density": "normal"
+  },
+  "note": "本文件为默认配置，入库。敏感项（API Key 等）请写入 config.local.json，该文件已被 .gitignore 忽略。"
+}

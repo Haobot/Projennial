@@ -1,0 +1,179 @@
+/**
+ * dispatcher.js —— 任务派发执行
+ *
+ * 三种通道：
+ *  manual (默认) 只生成提示词，不做任何外部调用 —— 零风险
+ *  cli            调用本机 AI 命令行工具（如 claude / codex），提示词通过临时文件传入
+ *  api            调用 OpenAI 兼容的 /chat/completions 接口
+ *
+ * 安全设计：
+ *  - cli / api 默认关闭，需显式配置
+ *  - 单任务超时强杀
+ *  - API Key 只从 config.local.json 读取，不写 CSV、不返回给前端明文
+ */
+
+const { execFile } = require('child_process');
+const fs = require('fs');
+const fsp = require('fs/promises');
+const os = require('os');
+const path = require('path');
+const { nowStr, trunc } = require('./util');
+
+const MAX_PROMPT_FILE = 1024 * 1024; // 1MB
+
+/**
+ * @param {Object} ctx { channel, prompt, cwd, project, task, config, timeoutMin }
+ * @returns {Promise<{ok:boolean, channel:string, output:string, error:string, startedAt:string, finishedAt:string, durationMs:number}>}
+ */
+async function dispatch(ctx) {
+  const channel = ctx.channel || 'manual';
+  const startedAt = nowStr();
+  const t0 = Date.now();
+  const base = { channel, startedAt, finishedAt: '', durationMs: 0, output: '', error: '' };
+
+  try {
+    if (channel === 'manual') {
+      return Object.assign(base, {
+        ok: true,
+        finishedAt: nowStr(),
+        durationMs: Date.now() - t0,
+        output: '【仅生成模式】未执行任何外部调用。提示词已生成，可复制到你习惯的 AI 编码工具中执行。'
+      });
+    }
+    if (channel === 'cli') return Object.assign(base, await runCli(ctx, t0));
+    if (channel === 'api') return Object.assign(base, await runApi(ctx, t0));
+    return Object.assign(base, { ok: false, finishedAt: nowStr(), durationMs: Date.now() - t0, error: `未知派发通道：${channel}` });
+  } catch (e) {
+    return Object.assign(base, {
+      ok: false,
+      finishedAt: nowStr(),
+      durationMs: Date.now() - t0,
+      error: String((e && e.message) || e)
+    });
+  }
+}
+
+/**
+ * CLI 通道
+ * 模板示例：claude -p "$(cat {promptFile})" 或 codex exec --skip-git-repo-check - < {promptFile}
+ * 占位符：{prompt}（内联，不推荐） / {promptFile}（临时文件路径，推荐） / {cwd}
+ */
+async function runCli(ctx, t0) {
+  const cfg = (ctx.config && ctx.config.dispatch) || {};
+  const tpl = String(ctx.cliCommand || cfg.cliCommand || '').trim();
+  if (!tpl) {
+    return { ok: false, finishedAt: nowStr(), durationMs: Date.now() - t0, error: '未配置 CLI 命令模板。请在「设置 → AI 派发」中填写，例如：claude -p "$(cat {promptFile})"' };
+  }
+  if (!/{promptFile}|\{prompt\}/.test(tpl)) {
+    return { ok: false, finishedAt: nowStr(), durationMs: Date.now() - t0, error: 'CLI 命令模板必须包含 {promptFile} 或 {prompt} 占位符。' };
+  }
+
+  // 写临时提示词文件
+  const tmpName = '.prompt-' + Date.now() + '-' + Math.random().toString(16).slice(2, 8) + '.txt';
+  const serverDir = path.join(__dirname, '..');
+  const tmpPath = path.join(serverDir, tmpName);
+  await fsp.writeFile(tmpPath, ctx.prompt || '', 'utf8');
+
+  const timeoutMs = Math.max(1, (ctx.timeoutMin || cfg.cliTimeoutMin || 20)) * 60 * 1000;
+  const cwd = ctx.cwd && fs.existsSync(ctx.cwd) ? ctx.cwd : serverDir;
+
+  try {
+    // 通过 shell 执行，允许模板里使用管道/重定向
+    const shell = process.platform === 'win32' ? 'cmd.exe' : '/bin/sh';
+    const shellFlag = process.platform === 'win32' ? '/c' : '-c';
+    let cmd = tpl
+      .split('{promptFile}').join(tmpPath)
+      .split('{cwd}').join(cwd);
+    if (cmd.includes('{prompt}')) {
+      // 内联模式：命令行长度可能超限，做保护
+      const inline = String(ctx.prompt || '').replace(/\r?\n/g, ' ');
+      if (inline.length > 8000) {
+        return { ok: false, finishedAt: nowStr(), durationMs: Date.now() - t0, error: '提示词过长（>8000 字符），请改用 {promptFile} 占位符。' };
+      }
+      cmd = cmd.split('{prompt}').join(JSON.stringify(inline));
+    }
+
+    const out = await new Promise((resolve) => {
+      const child = execFile(shell, [shellFlag, cmd], {
+        cwd, windowsHide: true, maxBuffer: 16 * 1024 * 1024, timeout: timeoutMs
+      }, (err, stdout, stderr) => {
+        resolve({
+          ok: !err,
+          output: String(stdout || ''),
+          error: err ? String((stderr && stderr.toString()) || err.message || err).slice(0, 4000) : ''
+        });
+      });
+      child.on('error', (e) => resolve({ ok: false, output: '', error: String(e && e.message || e) }));
+    });
+    return Object.assign({ finishedAt: nowStr(), durationMs: Date.now() - t0 }, out);
+  } finally {
+    await fsp.unlink(tmpPath).catch(() => { });
+  }
+}
+
+/**
+ * API 通道（OpenAI 兼容）
+ */
+async function runApi(ctx, t0) {
+  const cfg = (ctx.config && ctx.config.dispatch) || {};
+  const baseUrl = String(ctx.apiBaseUrl || cfg.apiBaseUrl || '').trim().replace(/\/+$/, '');
+  const model = String(ctx.apiModel || cfg.apiModel || '').trim();
+  const apiKey = String(ctx.apiKey || (ctx.config && ctx.config.local && ctx.config.local.apiKey) || '').trim();
+
+  if (!baseUrl) return { ok: false, finishedAt: nowStr(), durationMs: Date.now() - t0, error: '未配置 API 地址。请在「设置 → AI 派发」中填写 OpenAI 兼容接口地址。' };
+  if (!model) return { ok: false, finishedAt: nowStr(), durationMs: Date.now() - t0, error: '未配置模型名称。' };
+  if (!apiKey) return { ok: false, finishedAt: nowStr(), durationMs: Date.now() - t0, error: '未配置 API Key。请在设置中填写（仅保存于本地 config.local.json，不会写入 CSV）。' };
+
+  const timeoutMs = Math.max(1, (ctx.timeoutMin || cfg.apiTimeoutMin || 10)) * 60 * 1000;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  const body = {
+    model,
+    messages: [
+      { role: 'system', content: '你是一个严谨的软件工程助手。所有结论必须基于真实的项目内容，不得编造。' },
+      { role: 'user', content: ctx.prompt || '' }
+    ],
+    temperature: 0.2,
+    stream: false
+  };
+
+  try {
+    const resp = await fetch(baseUrl + '/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + apiKey
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal
+    });
+    const text = await resp.text();
+    if (!resp.ok) {
+      return { ok: false, finishedAt: nowStr(), durationMs: Date.now() - t0, error: `HTTP ${resp.status}: ${trunc(text, 800)}` };
+    }
+    let json = null;
+    try { json = JSON.parse(text); } catch (e) {
+      return { ok: false, finishedAt: nowStr(), durationMs: Date.now() - t0, error: '响应不是合法 JSON：' + trunc(text, 500) };
+    }
+    const content = (json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content) || '';
+    const usage = json.usage || null;
+    const extra = usage ? `\n\n---\n用量：prompt ${usage.prompt_tokens || 0} / completion ${usage.completion_tokens || 0} / total ${usage.total_tokens || 0}` : '';
+    return { ok: true, finishedAt: nowStr(), durationMs: Date.now() - t0, output: content + extra, error: '' };
+  } catch (e) {
+    const msg = (e && e.name === 'AbortError') ? `执行超时（${Math.round(timeoutMs / 60000)} 分钟）` : String((e && e.message) || e);
+    return { ok: false, finishedAt: nowStr(), durationMs: Date.now() - t0, error: msg };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** 把执行结果压缩成可写进 CSV 的摘要 */
+function summarizeResult(res) {
+  if (!res) return '';
+  const head = res.ok ? '成功' : '失败';
+  const body = res.ok ? (res.output || '') : (res.error || '');
+  return `[${res.channel}] ${head} · ${res.startedAt} · 耗时 ${Math.round((res.durationMs || 0) / 1000)}s\n${trunc(String(body).trim(), 3000)}`;
+}
+
+module.exports = { dispatch, summarizeResult };

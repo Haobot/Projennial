@@ -1,0 +1,648 @@
+/**
+ * routes/api.js —— REST API
+ *
+ * 统一响应：{ ok:true, data } 或 { ok:false, error }
+ * 所有路由在此集中注册，由 server.js 调用 handle()
+ */
+
+const fs = require('fs');
+const fsp = require('fs/promises');
+const path = require('path');
+const { Store } = require('../lib/store');
+const git = require('../lib/git');
+const scanner = require('../lib/scanner');
+const promptLib = require('../lib/prompt');
+const dispatcher = require('../lib/dispatcher');
+const { newId, nowStr, fmtDate, todayStr, toInt, toBool, safeJson, trunc, normPath, daysBetween, relTime } = require('../lib/util');
+
+// ---------------- 默认设置（扁平键，与 docs/02-数据字典.md 一致）----------------
+const DEFAULT_SETTINGS = {
+  theme: 'oled',
+  density: 'normal',
+  scan_enabled: '1',
+  scan_interval_min: '30',
+  scan_max_files: '20000',
+  scan_max_depth: '8',
+  scan_exclude: 'node_modules,.git,dist,build,.next,__pycache__,.venv,venv,.idea,.vscode,coverage,.cache,target,bin,obj,.gradle,vendor',
+  night_enabled: '0',
+  night_start: '23:00',
+  night_end: '07:00',
+  night_interval_min: '60',
+  night_max_parallel: '2',
+  night_task_timeout_min: '20',
+  night_channel: 'manual',
+  dispatch_channel: 'manual',
+  cli_command: '',
+  cli_timeout_min: '20',
+  api_base_url: '',
+  api_model: '',
+  api_timeout_min: '10'
+};
+
+const SENSITIVE_KEYS = ['api_key'];
+
+// ---------------- 工具 ----------------
+function ok(res, data) { json(res, 200, { ok: true, data: data === undefined ? null : data }); }
+function fail(res, msg, code = 400) { json(res, code, { ok: false, error: msg }); }
+function json(res, code, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(body);
+}
+
+async function readBody(req, limit = 4 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', c => {
+      size += c.length;
+      if (size > limit) { reject(new Error('请求体过大')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8');
+      if (!raw) return resolve({});
+      try { resolve(JSON.parse(raw)); } catch (e) { reject(new Error('请求体不是合法 JSON')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+// ---------------- 设置读写 ----------------
+async function getSettings(app) {
+  const rows = await app.store.read('settings');
+  const out = Object.assign({}, DEFAULT_SETTINGS);
+  for (const r of rows) {
+    if (r.key && !SENSITIVE_KEYS.includes(r.key)) out[r.key] = r.value;
+  }
+  // 模板类：CSV 中可能存了，但也允许默认
+  for (const k of ['prompt_continue', 'prompt_implement', 'prompt_review']) {
+    const hit = rows.find(r => r.key === k);
+    if (hit && hit.value) out[k] = hit.value;
+  }
+  // 本地覆盖（含密钥）
+  const local = app.configLocal || {};
+  if (local.apiKey) out.api_key = local.apiKey;
+  return out;
+}
+
+async function saveSettings(app, patch) {
+  const now = nowStr();
+  for (const [k, v] of Object.entries(patch || {})) {
+    if (SENSITIVE_KEYS.includes(k)) continue; // 走 config.local.json
+    await app.store.upsert('settings', 'key', k, { key: k, value: String(v), updated_at: now });
+  }
+  // 敏感项写本地文件
+  if (patch && Object.prototype.hasOwnProperty.call(patch, 'api_key')) {
+    await writeLocalConfig(app, { apiKey: String(patch.api_key || '') });
+  }
+  return getSettings(app);
+}
+
+async function writeLocalConfig(app, patch) {
+  const file = path.join(app.rootDir, 'config.local.json');
+  let cur = {};
+  try { cur = JSON.parse(await fsp.readFile(file, 'utf8')); } catch (e) { cur = {}; }
+  cur = Object.assign(cur, patch);
+  await fsp.writeFile(file, JSON.stringify(cur, null, 2), 'utf8');
+  app.configLocal = cur;
+}
+
+/** 把扁平设置同步进内存 config（供 scanner / scheduler 使用） */
+async function syncConfig(app) {
+  const s = await getSettings(app);
+  app.config.scan = {
+    enabled: toBool(s.scan_enabled),
+    intervalMin: toInt(s.scan_interval_min, 30),
+    maxFiles: toInt(s.scan_max_files, 20000),
+    maxDepth: toInt(s.scan_max_depth, 8),
+    exclude: s.scan_exclude
+  };
+  app.config.night = {
+    enabled: toBool(s.night_enabled),
+    start: s.night_start,
+    end: s.night_end,
+    intervalMin: toInt(s.night_interval_min, 60),
+    maxParallel: toInt(s.night_max_parallel, 2),
+    taskTimeoutMin: toInt(s.night_task_timeout_min, 20),
+    channel: s.night_channel
+  };
+  app.config.dispatch = {
+    channel: s.dispatch_channel,
+    cliCommand: s.cli_command,
+    cliTimeoutMin: toInt(s.cli_timeout_min, 20),
+    apiBaseUrl: s.api_base_url,
+    apiModel: s.api_model,
+    apiTimeoutMin: toInt(s.api_timeout_min, 10)
+  };
+  app.config.ui = { theme: s.theme, density: s.density };
+  return app.config;
+}
+
+// ---------------- 示例数据 ----------------
+async function seedDemo(app) {
+  const projects = await app.store.read('projects');
+  if (projects.length > 0) return false;
+  const now = nowStr();
+  const today = todayStr();
+  const root = app.rootDir;
+
+  const demoProjects = [
+    {
+      name: 'ProjectMonitor 控制台本体',
+      folder_path: root,
+      repo_url: '', repo_type: 'git', category: '工具开发', tags: '控制台,Node',
+      priority: 'P0', status: 'active',
+      goal: '做一个多项目管理控制台，集中追踪所有 AI 编码项目的进展',
+      next_action: '完成前端液态玻璃界面与主题系统，然后跑通扫描-检索-派发全链路'
+    },
+    {
+      name: '示例·服务端模块',
+      folder_path: path.join(root, 'server'),
+      repo_url: '', repo_type: 'none', category: '工具开发', tags: '示例,后端',
+      priority: 'P1', status: 'active',
+      goal: '服务端扫描与调度能力稳定可靠',
+      next_action: '补充异常路径的单元测试'
+    },
+    {
+      name: '示例·前端模块',
+      folder_path: path.join(root, 'web'),
+      repo_url: '', repo_type: 'none', category: '工具开发', tags: '示例,前端',
+      priority: 'P1', status: 'active',
+      goal: '液态玻璃视觉风格落地，6 套主题可用',
+      next_action: '校验移动端底部 Tab 与按钮点击区域'
+    },
+    {
+      name: '示例·项目文档体系',
+      folder_path: path.join(root, 'docs'),
+      repo_url: '', repo_type: 'none', category: '文档', tags: '示例,文档',
+      priority: 'P2', status: 'paused',
+      goal: '方案、界面设计、数据字典三份文档协同',
+      next_action: '补充测试报告章节'
+    }
+  ].map(p => Object.assign({
+    id: '', scan_enabled: 1, is_demo: 1, created_at: now, updated_at: now
+  }, p));
+
+  const created = [];
+  for (const p of demoProjects) {
+    const row = await app.store.upsert('projects', 'name', p.name, p);
+    created.push(row);
+  }
+
+  const d = new Date();
+  const dayOffset = (n) => { const x = new Date(d); x.setDate(x.getDate() + n); return fmtDate(x); };
+
+  const tasks = [
+    {
+      project_id: created[0].id, title: '跑通夜间调度模拟执行', type: 'requirement', priority: 'P0',
+      status: 'todo', goal: '验证夜间调度器能正确扫描并派发任务', acceptance: '产生一条 night_runs 记录且任务被处理',
+      due: dayOffset(-2), model_hint: '', complexity: 2
+    },
+    {
+      project_id: created[0].id, title: '完成前端主题切换', type: 'requirement', priority: 'P1',
+      status: 'doing', goal: '6 套主题在深色/浅色下都可读', acceptance: '切换即时生效、刷新后保持、移动端正常',
+      due: today, model_hint: '', complexity: 2
+    },
+    {
+      project_id: created[1].id, title: '补充异常路径测试', type: 'requirement', priority: 'P2',
+      status: 'todo', goal: '坏 CSV、坏路径、超长字段不崩溃', acceptance: '所有异常返回明确错误而非 500',
+      due: dayOffset(2), model_hint: '', complexity: 3
+    },
+    {
+      project_id: created[2].id, title: '移动端适配检查', type: 'bug', priority: 'P1',
+      status: 'blocked', goal: '底部 Tab 与 44px 点击区域达标', acceptance: 'iPhone Safari 下不缩放、可点',
+      due: dayOffset(-1), model_hint: '', complexity: 1
+    },
+    {
+      project_id: created[3].id, title: '补充测试报告章节', type: 'other', priority: 'P2',
+      status: 'done', goal: '把测试结果沉淀进 docs/04', acceptance: '报告含环境、用例、结果、修复项',
+      due: dayOffset(-5), model_hint: '', complexity: 1
+    }
+  ].map(t => Object.assign({ id: '', is_demo: 1, run_count: 0, created_at: now, updated_at: now }, t));
+
+  await app.store.append('tasks', tasks);
+  return true;
+}
+
+// ---------------- 路由 ----------------
+async function handle(req, res, app, urlObj) {
+  const method = (req.method || 'GET').toUpperCase();
+  const pathname = decodeURIComponent(urlObj.pathname || '/');
+  const seg = pathname.split('/').filter(Boolean); // ['api','projects','id']
+
+  try {
+    // ============ 健康检查 ============
+    if (pathname === '/api/health') {
+      return ok(res, {
+        version: app.version,
+        uptime: Math.round(process.uptime()),
+        node: process.version,
+        rootDir: app.rootDir,
+        time: nowStr()
+      });
+    }
+
+    // ============ 启动引导 ============
+    if (pathname === '/api/bootstrap') {
+      const settings = await getSettings(app);
+      const counts = await app.store.counts();
+      const projects = await app.store.read('projects');
+      return ok(res, {
+        settings, counts,
+        hasProjects: projects.length > 0,
+        themes: app.themes
+      });
+    }
+
+    // ============ 设置 ============
+    if (pathname === '/api/settings') {
+      if (method === 'GET') {
+        const s = await getSettings(app);
+        if (s.api_key) s.api_key = maskKey(s.api_key);
+        return ok(res, s);
+      }
+      if (method === 'POST' || method === 'PUT') {
+        const body = await readBody(req);
+        if (body.api_key && /^\*+$/.test(body.api_key)) delete body.api_key; // 打码值不回写
+        const s = await saveSettings(app, body);
+        await syncConfig(app);
+        if (s.api_key) s.api_key = maskKey(s.api_key);
+        return ok(res, s);
+      }
+    }
+
+    // ============ 项目 ============
+    if (pathname === '/api/projects') {
+      if (method === 'GET') {
+        const rows = await app.store.read('projects');
+        const scans = await app.store.read('scans');
+        return ok(res, rows.map(p => decorateProject(p, scans)));
+      }
+      if (method === 'POST') {
+        const b = await readBody(req);
+        if (!b.name || !String(b.name).trim()) return fail(res, '项目名称不能为空');
+        if (!b.folder_path || !String(b.folder_path).trim()) return fail(res, '文件夹路径不能为空');
+        const now = nowStr();
+        const row = Object.assign({
+          id: '', repo_url: '', repo_type: 'git', category: '', tags: '',
+          priority: 'P1', status: 'active', goal: '', next_action: '',
+          scan_enabled: 1, is_demo: 0, created_at: now, updated_at: now
+        }, b, { id: '', folder_path: normPath(b.folder_path) });
+        const created = await app.store.append('projects', [row]);
+        const rows = await app.store.read('projects');
+        return ok(res, rows[rows.length - 1]);
+      }
+    }
+
+    if (pathname === '/api/projects/validate-path') {
+      if (method === 'POST') {
+        const b = await readBody(req);
+        const p = normPath(b.path);
+        if (!p) return ok(res, { valid: false, message: '路径为空' });
+        let isDir = false, isGit = false;
+        try {
+          const st = await fsp.stat(p);
+          isDir = st.isDirectory();
+        } catch (e) { isDir = false; }
+        if (isDir) isGit = await git.isRepo(p);
+        return ok(res, {
+          valid: isDir, path: p, isGit,
+          message: isDir ? (isGit ? '有效目录，且是 git 仓库' : '有效目录，非 git 仓库') : '路径不存在或不是目录'
+        });
+      }
+    }
+
+    if (pathname === '/api/scan/all') {
+      if (method === 'POST') {
+        const projects = (await app.store.read('projects')).filter(p => toBool(p.scan_enabled) && p.status !== 'archived');
+        const results = await app.withCtx((ctx) => scanner.scanAll(projects, ctx, 'manual', 3));
+        return ok(res, { total: projects.length, results });
+      }
+    }
+
+    // /api/projects/:id 及子路由
+    if (seg[0] === 'api' && seg[1] === 'projects' && seg[2]) {
+      const id = seg[2];
+      const sub = seg[3] || '';
+      const rows = await app.store.read('projects');
+      const project = rows.find(p => p.id === id);
+      if (!project) return fail(res, '项目不存在', 404);
+
+      if (!sub && method === 'GET') {
+        const scans = (await app.store.read('scans')).filter(s => s.project_id === id).slice(-20).reverse();
+        const commits = (await app.store.read('commits')).filter(c => c.project_id === id).slice(0, 30);
+        const tasks = (await app.store.read('tasks')).filter(t => t.project_id === id);
+        return ok(res, { project: decorateProject(project, await app.store.read('scans')), scans, commits, tasks });
+      }
+      if (!sub && method === 'PUT') {
+        const b = await readBody(req);
+        delete b.id; delete b.created_at;
+        if (b.folder_path) b.folder_path = normPath(b.folder_path);
+        const updated = await app.store.update('projects', r => r.id === id, b);
+        const rows2 = await app.store.read('projects');
+        return ok(res, rows2.find(p => p.id === id));
+      }
+      if (!sub && method === 'DELETE') {
+        const n = await app.store.remove('projects', r => r.id === id);
+        await app.store.remove('tasks', r => r.project_id === id);
+        await app.store.remove('scans', r => r.project_id === id);
+        await app.store.remove('commits', r => r.project_id === id);
+        return ok(res, { deleted: n });
+      }
+      if (sub === 'scan' && method === 'POST') {
+        const r = await app.withCtx((ctx) => scanner.scanProject(project, ctx, 'manual'));
+        const rows2 = await app.store.read('projects');
+        return ok(res, { result: r, project: rows2.find(p => p.id === id) });
+      }
+      if (sub === 'commits' && method === 'GET') {
+        const q = (urlObj.searchParams.get('q') || '').toLowerCase();
+        let list = (await app.store.read('commits')).filter(c => c.project_id === id);
+        if (q) list = list.filter(c => String(c.message).toLowerCase().includes(q));
+        return ok(res, list);
+      }
+    }
+
+    // ============ 提交检索 ============
+    if (pathname === '/api/commits' && method === 'GET') {
+      const sp = urlObj.searchParams;
+      const q = (sp.get('q') || '').trim().toLowerCase();
+      const pid = sp.get('project_id') || '';
+      const author = (sp.get('author') || '').trim().toLowerCase();
+      const from = sp.get('from') || '';
+      const to = sp.get('to') || '';
+      const limit = Math.min(500, Math.max(1, toInt(sp.get('limit'), 100)));
+      const offset = Math.max(0, toInt(sp.get('offset'), 0));
+
+      let list = await app.store.read('commits');
+      if (pid) list = list.filter(c => c.project_id === pid);
+      if (q) list = list.filter(c => (String(c.message) + ' ' + String(c.body) + ' ' + String(c.hash)).toLowerCase().includes(q));
+      if (author) list = list.filter(c => String(c.author).toLowerCase().includes(author));
+      if (from) list = list.filter(c => String(c.date).slice(0, 10) >= from);
+      if (to) list = list.filter(c => String(c.date).slice(0, 10) <= to);
+
+      list.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+      const total = list.length;
+      const page = list.slice(offset, offset + limit);
+
+      const projects = await app.store.read('projects');
+      const pmap = {};
+      for (const p of projects) pmap[p.id] = p.name;
+      return ok(res, {
+        total,
+        items: page.map(c => Object.assign({}, c, { project_name: pmap[c.project_id] || '(已删除项目)', rel: relTime(c.date) }))
+      });
+    }
+
+    if (pathname === '/api/commits/stats' && method === 'GET') {
+      const list = await app.store.read('commits');
+      const months = {};
+      const byProject = {};
+      const projects = await app.store.read('projects');
+      const pmap = {};
+      for (const p of projects) pmap[p.id] = p.name;
+      for (const c of list) {
+        const m = String(c.date).slice(0, 7);
+        if (!m) continue;
+        months[m] = (months[m] || 0) + 1;
+        byProject[c.project_id] = (byProject[c.project_id] || 0) + 1;
+      }
+      // 补齐最近 12 个月
+      const series = [];
+      const d = new Date();
+      for (let i = 11; i >= 0; i--) {
+        const x = new Date(d.getFullYear(), d.getMonth() - i, 1);
+        const key = `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`;
+        series.push({ month: key, count: months[key] || 0 });
+      }
+      return ok(res, {
+        series,
+        byProject: Object.entries(byProject).map(([k, v]) => ({ project_id: k, name: pmap[k] || '(已删除)', count: v }))
+          .sort((a, b) => b.count - a.count)
+      });
+    }
+
+    // ============ 任务 ============
+    if (pathname === '/api/tasks') {
+      if (method === 'GET') {
+        const rows = await app.store.read('tasks');
+        const projects = await app.store.read('projects');
+        const pmap = {};
+        for (const p of projects) pmap[p.id] = p.name;
+        const today = todayStr();
+        return ok(res, rows.map(t => Object.assign({}, t, {
+          project_name: pmap[t.project_id] || '(未关联)',
+          overdue: t.status !== 'done' && t.due && t.due < today ? 1 : 0
+        })));
+      }
+      if (method === 'POST') {
+        const b = await readBody(req);
+        if (!b.title || !String(b.title).trim()) return fail(res, '任务标题不能为空');
+        if (!b.project_id) return fail(res, '必须选择所属项目');
+        const now = nowStr();
+        const row = Object.assign({
+          id: '', type: 'requirement', priority: 'P1', status: 'todo',
+          goal: '', acceptance: '', due: '', model_hint: '', complexity: 0,
+          dispatch_channel: '', run_count: 0, is_demo: 0, created_at: now, updated_at: now
+        }, b, { id: '' });
+        await app.store.append('tasks', [row]);
+        const rows = await app.store.read('tasks');
+        return ok(res, rows[rows.length - 1]);
+      }
+    }
+
+    if (seg[0] === 'api' && seg[1] === 'tasks' && seg[2]) {
+      const id = seg[2];
+      const sub = seg[3] || '';
+      const rows = await app.store.read('tasks');
+      const task = rows.find(t => t.id === id);
+      if (!task) return fail(res, '任务不存在', 404);
+
+      if (!sub && method === 'PUT') {
+        const b = await readBody(req);
+        delete b.id; delete b.created_at;
+        await app.store.update('tasks', r => r.id === id, b);
+        const rows2 = await app.store.read('tasks');
+        return ok(res, rows2.find(t => t.id === id));
+      }
+      if (!sub && method === 'DELETE') {
+        const n = await app.store.remove('tasks', r => r.id === id);
+        return ok(res, { deleted: n });
+      }
+      if (sub === 'prompt' && method === 'POST') {
+        const b = await readBody(req).catch(() => ({}));
+        const style = b.style || 'continue';
+        const projects = await app.store.read('projects');
+        const project = projects.find(p => p.id === task.project_id);
+        if (!project) return fail(res, '任务关联的项目不存在');
+        const settings = await getSettings(app);
+        const built = promptLib.buildPrompt(task, project, style, settings);
+        return ok(res, built);
+      }
+      if (sub === 'dispatch' && method === 'POST') {
+        const b = await readBody(req).catch(() => ({}));
+        const style = b.style || 'continue';
+        const channel = b.channel || task.dispatch_channel || (await getSettings(app)).dispatch_channel || 'manual';
+        const projects = await app.store.read('projects');
+        const project = projects.find(p => p.id === task.project_id);
+        if (!project) return fail(res, '任务关联的项目不存在');
+        const settings = await getSettings(app);
+        const built = promptLib.buildPrompt(task, project, style, settings);
+        const res2 = await app.withCtx((ctx) => dispatcher.dispatch({
+          channel,
+          prompt: built.prompt,
+          cwd: project.folder_path,
+          project, task,
+          config: app.config,
+          configLocal: app.configLocal,
+          apiKey: (app.configLocal || {}).apiKey,
+          cliCommand: settings.cli_command,
+          apiBaseUrl: settings.api_base_url,
+          apiModel: settings.api_model,
+          timeoutMin: toInt(settings.cli_timeout_min, 20)
+        }));
+        const summary = dispatcher.summarizeResult(res2);
+        await app.store.update('tasks', r => r.id === id, {
+          last_run_at: nowStr(),
+          last_result: summary,
+          run_count: toInt(task.run_count) + 1,
+          status: res2.ok && task.status === 'todo' ? 'doing' : task.status
+        });
+        return ok(res, { prompt: built.prompt, result: res2 });
+      }
+    }
+
+    // ============ 总览 ============
+    if (pathname === '/api/dashboard' && method === 'GET') {
+      const projects = (await app.store.read('projects'));
+      const tasks = await app.store.read('tasks');
+      const commits = await app.store.read('commits');
+      const scans = await app.store.read('scans');
+      const today = todayStr();
+      const weekAgo = new Date(); weekAgo.setDate(weekAgo.getDate() - 7);
+      const weekStr = fmtDate(weekAgo);
+
+      const pmap = {};
+      for (const p of projects) pmap[p.id] = p.name;
+
+      // 今天要处理
+      const todayItems = tasks
+        .filter(t => t.status !== 'done' && t.due)
+        .map(t => Object.assign({}, t, {
+          project_name: pmap[t.project_id] || '(未关联)',
+          overdue: t.due < today ? 1 : 0,
+          daysLeft: daysBetween(t.due, today)
+        }))
+        .filter(t => t.overdue || t.daysLeft <= 3)
+        .sort((a, b) => {
+          if (a.overdue !== b.overdue) return b.overdue - a.overdue;
+          const pa = ['P0', 'P1', 'P2'].indexOf(a.priority), pb = ['P0', 'P1', 'P2'].indexOf(b.priority);
+          const oa = pa < 0 ? 9 : pa, ob = pb < 0 ? 9 : pb;
+          if (oa !== ob) return oa - ob;
+          return String(a.due).localeCompare(String(b.due));
+        });
+
+      const weekCommits = commits.filter(c => String(c.date).slice(0, 10) >= weekStr).length;
+      const todayScans = scans.filter(s => String(s.scanned_at).slice(0, 10) === today).length;
+
+      // 近 12 周提交趋势
+      const weeks = [];
+      for (let i = 11; i >= 0; i--) {
+        const end = new Date(); end.setDate(end.getDate() - i * 7);
+        const start = new Date(end); start.setDate(start.getDate() - 7);
+        const s = fmtDate(start), e = fmtDate(end);
+        const n = commits.filter(c => { const d = String(c.date).slice(0, 10); return d > s && d <= e; }).length;
+        weeks.push({ label: `${s.slice(5)}`, count: n });
+      }
+
+      return ok(res, {
+        stats: {
+          projectCount: projects.length,
+          activeTasks: tasks.filter(t => t.status === 'doing').length,
+          todoTasks: tasks.filter(t => t.status === 'todo').length,
+          overdueTasks: tasks.filter(t => t.status !== 'done' && t.due && t.due < today).length,
+          weekCommits,
+          todayScans,
+          totalCommits: commits.length
+        },
+        todayItems: todayItems.slice(0, 20),
+        projects: projects.map(p => decorateProject(p, scans)),
+        weekTrend: weeks
+      });
+    }
+
+    // ============ 夜间调度 ============
+    if (pathname === '/api/night/run' && method === 'POST') {
+      const r = await app.scheduler.runNightCycle('simulate');
+      return ok(res, r);
+    }
+    if (pathname === '/api/night/runs' && method === 'GET') {
+      const rows = (await app.store.read('night_runs')).slice(-50).reverse();
+      return ok(res, rows);
+    }
+
+    // ============ 数据管理 ============
+    if (pathname === '/api/export' && method === 'GET') {
+      const out = {};
+      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'settings']) {
+        out[t] = await app.store.read(t);
+      }
+      const settings = await getSettings(app);
+      if (settings.api_key) delete settings.api_key;
+      out.settings_map = settings;
+      return ok(res, out);
+    }
+
+    if (pathname === '/api/import' && method === 'POST') {
+      const b = await readBody(req, 20 * 1024 * 1024);
+      let n = 0;
+      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs']) {
+        if (Array.isArray(b[t]) && b[t].length) { await app.store.append(t, b[t]); n += b[t].length; }
+      }
+      return ok(res, { imported: n });
+    }
+
+    if (pathname === '/api/demo/clear' && method === 'POST') {
+      const p = await app.store.remove('projects', r => String(r.is_demo) === '1');
+      const t = await app.store.remove('tasks', r => String(r.is_demo) === '1');
+      return ok(res, { deletedProjects: p, deletedTasks: t });
+    }
+
+    if (pathname === '/api/reset' && method === 'POST') {
+      const b = await readBody(req).catch(() => ({}));
+      const table = b.table;
+      if (!['tasks', 'commits', 'scans', 'night_runs'].includes(table)) return fail(res, '不支持清空该表');
+      const n = await app.store.remove(table, () => true);
+      return ok(res, { deleted: n });
+    }
+
+    return fail(res, '接口不存在：' + pathname, 404);
+  } catch (e) {
+    const msg = String((e && e.message) || e);
+    app.log(`API 错误 ${method} ${pathname}: ${msg}`);
+    return fail(res, msg, 500);
+  }
+}
+
+// ---------------- 辅助 ----------------
+function decorateProject(p, scans) {
+  let recent = [];
+  try { recent = safeJson(p.last_modified_files, []) || []; } catch (e) { recent = []; }
+  const lastScan = (scans || []).filter(s => s.project_id === p.id).slice(-1)[0] || null;
+  return Object.assign({}, p, {
+    recent_files: recent,
+    health: toInt(p.health, 0),
+    file_count: toInt(p.file_count, 0),
+    code_lines: toInt(p.code_lines, 0),
+    rel_scan: relTime(p.last_scan_at),
+    rel_commit: relTime(p.last_commit_at),
+    last_scan: lastScan
+  });
+}
+
+function maskKey(k) {
+  if (!k) return '';
+  if (k.length <= 8) return '****';
+  return k.slice(0, 4) + '*'.repeat(Math.min(12, k.length - 8)) + k.slice(-4);
+}
+
+module.exports = { handle, getSettings, saveSettings, syncConfig, seedDemo, DEFAULT_SETTINGS };
