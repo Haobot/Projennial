@@ -989,6 +989,11 @@
 
       '<div id="resultArea"></div>' +
 
+      (t.session_id ? '<div class="card-head mt16">' + icon('chip', 17) + '<span class="card-title">Harness 会话</span><span class="spacer"></span>' +
+        '<button class="btn btn-sm" id="btnCopySession">' + icon('copy', 15) + ' 复制会话 ID</button></div>' +
+        '<div class="result-box">' + esc(t.session_id) + '</div>' +
+        '<div class="hint mt8">这是 Harness 侧的会话 ID。Zcode 的任务列表按项目目录归类，可在对应工作区下找到本次执行；需要接着上次继续时，把它作为 --resume 的参数即可。</div>' : '') +
+
       (t.last_result ? '<div class="card-head mt16">' + icon('clock', 17) + '<span class="card-title">上次执行结果</span><span class="spacer"></span>' +
         '<button class="btn btn-sm" id="btnWriteBack">' + icon('save', 15) + ' 写回下一步计划</button></div>' +
         '<div class="result-box">' + esc(t.last_result) + '</div>' : '') +
@@ -1031,6 +1036,16 @@
       }
     };
 
+    const btnCopySession = $('#btnCopySession');
+    if (btnCopySession) btnCopySession.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(String(t.session_id || ''));
+        toast('会话 ID 已复制到剪贴板', 'ok');
+      } catch (e) {
+        toast('复制失败，请手动选中文本复制', 'info');
+      }
+    };
+
     $('#btnDispatch').onclick = async () => {
       const btn = $('#btnDispatch');
       btn.disabled = true; btn.textContent = '执行中…';
@@ -1042,11 +1057,15 @@
           body: { style: state.promptState.style, channel: $('#chSelect').value }
         });
         state.promptState.result = r.result;
+        // 派发接口会回传更新后的任务，同步会话 ID 以便本次抽屉内直接可见
+        if (r.task && r.task.session_id) t.session_id = r.task.session_id;
         const okk = r.result && r.result.ok;
         $('#resultArea').innerHTML = '<div class="card-head mt16">' + icon(okk ? 'check' : 'alert', 17) +
           '<span class="card-title">执行结果</span><span class="spacer"></span>' +
           '<span class="pill ' + (okk ? 'pill-ok' : 'pill-danger') + '">' + (okk ? '成功' : '失败') + '</span>' +
-          '<span class="pill">' + esc(r.result.channel) + ' · ' + Math.round((r.result.durationMs || 0) / 1000) + 's</span></div>' +
+          '<span class="pill">' + esc(r.result.channel) + ' · ' + Math.round((r.result.durationMs || 0) / 1000) + 's</span>' +
+          (r.result.sessionId ? '<span class="pill pill-accent">会话 ' + esc(r.result.sessionId) + '</span>' : '') +
+          '</div>' +
           '<div class="result-box">' + esc(okk ? (r.result.output || '（无输出）') : (r.result.error || '未知错误')) + '</div>' +
           (okk ? '<div class="row mt8"><button class="btn btn-sm" id="btnWriteBack2">' + icon('save', 15) + ' 把结果写回下一步计划</button></div>' : '');
         toast(okk ? '执行成功' : '执行失败', okk ? 'ok' : 'err');

@@ -540,13 +540,17 @@ async function handle(req, res, app, urlObj) {
           timeoutMin: toInt(settings.cli_timeout_min, 20)
         }));
         const summary = dispatcher.summarizeResult(res2);
-        await app.store.update('tasks', r => r.id === id, {
+        const patch = {
           last_run_at: nowStr(),
           last_result: summary,
           run_count: toInt(task.run_count) + 1,
           status: res2.ok && task.status === 'todo' ? 'doing' : task.status
-        });
-        return ok(res, { prompt: built.prompt, result: res2 });
+        };
+        // 只有真正解析到会话 ID 才覆盖，避免一次失败执行把历史会话 ID 清空
+        if (res2.sessionId) patch.session_id = res2.sessionId;
+        await app.store.update('tasks', r => r.id === id, patch);
+        const fresh = (await app.store.read('tasks')).find(t => t.id === id);
+        return ok(res, { prompt: built.prompt, result: res2, task: fresh });
       }
     }
 

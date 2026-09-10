@@ -40,7 +40,13 @@ async function dispatch(ctx) {
         output: '【仅生成模式】未执行任何外部调用。提示词已生成，可复制到你习惯的 AI 编码工具中执行。'
       });
     }
-    if (channel === 'cli') return Object.assign(base, await runCli(ctx, t0));
+    if (channel === 'cli') {
+      const r = Object.assign(base, await runCli(ctx, t0));
+      // 尽力从输出里捞出会话 ID（Zcode 的 sess_xxx、Claude 的 uuid 等），
+      // 用于把 ProjectMonitor 的任务与 Harness 侧的会话对应起来，便于后续续跑。
+      r.sessionId = extractSessionId((r.output || '') + '\n' + (r.error || ''));
+      return r;
+    }
     if (channel === 'api') return Object.assign(base, await runApi(ctx, t0));
     return Object.assign(base, { ok: false, finishedAt: nowStr(), durationMs: Date.now() - t0, error: `未知派发通道：${channel}` });
   } catch (e) {
@@ -77,6 +83,7 @@ async function runCli(ctx, t0) {
 
 /** 旧版 {promptFile} 重定向模式（保留兼容） */
 async function runCliFile(ctx, tpl, t0) {
+  const cfg = (ctx.config && ctx.config.dispatch) || {};
   // 写临时提示词文件
   const tmpName = '.prompt-' + Date.now() + '-' + Math.random().toString(16).slice(2, 8) + '.txt';
   const serverDir = path.join(__dirname, '..');
@@ -210,6 +217,93 @@ async function runApi(ctx, t0) {
   }
 }
 
+// ---------------- 会话 ID 提取 ----------------
+
+// 各 Harness 表示「会话」的字段名不统一，按常见度排列。
+const SESSION_KEYS = [
+  'session_id', 'sessionId', 'sessionID', 'session', 'session_id_str',
+  'task_id', 'taskId', 'conversation_id', 'conversationId', 'id'
+];
+
+// 会话 ID 的一般形态：8~128 位的字母数字与 - _ 组合。
+const ID_SHAPE = /^[A-Za-z0-9_-]{8,128}$/;
+
+/**
+ * 从对象中递归寻找会话 ID。
+ * - 命中 SESSION_KEYS 时，值只要像 ID 就接受（各工具格式不同，不能强求 sess_ 前缀）
+ * - 递归兜底时只认 sess_ 前缀，避免把随机 UUID、哈希之类的字段误当成会话 ID
+ */
+function pickSession(obj, depth) {
+  if (!obj || depth > 6) return '';
+  if (typeof obj === 'string') {
+    const s = obj.trim();
+    return /^sess_/i.test(s) && ID_SHAPE.test(s) ? s : '';
+  }
+  if (Array.isArray(obj)) {
+    for (let i = obj.length - 1; i >= 0; i--) {
+      const hit = pickSession(obj[i], depth + 1);
+      if (hit) return hit;
+    }
+    return '';
+  }
+  if (typeof obj === 'object') {
+    for (const k of SESSION_KEYS) {
+      const v = obj[k];
+      if (typeof v === 'string' && ID_SHAPE.test(v.trim())) return v.trim();
+    }
+    for (const k of Object.keys(obj)) {
+      const hit = pickSession(obj[k], depth + 1);
+      if (hit) return hit;
+    }
+  }
+  return '';
+}
+
+/**
+ * 从 CLI 输出中提取 Harness 的会话 ID。
+ *
+ * 采用四级降级解析，因为各 Harness 的 --json 格式并不统一，
+ * 有些工具即便非 JSON 模式也会把 session id 打进 stdout/stderr：
+ *   1. 整体 JSON
+ *   2. JSONL / 混合输出（逐行解析，从后往前取，最后一次状态最可信）
+ *   3. 键值正则（输出被日志污染、无法整体 parse 时）
+ *   4. sess_ 前缀纯文本兜底
+ *
+ * @param {string} text CLI 的 stdout + stderr
+ * @returns {string} 会话 ID；取不到时返回空字符串
+ */
+function extractSessionId(text) {
+  const src = String(text || '');
+  if (!src) return '';
+
+  // 1) 整体 JSON
+  try {
+    const hit = pickSession(JSON.parse(src.trim()), 0);
+    if (hit) return hit;
+  } catch (e) { /* 不是整体 JSON，继续降级 */ }
+
+  // 2) JSONL / 混合输出：只对以 { 或 [ 开头的行尝试，从后往前
+  const lines = src.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i].trim();
+    if (!line || (line[0] !== '{' && line[0] !== '[')) continue;
+    try {
+      const hit = pickSession(JSON.parse(line), 0);
+      if (hit) return hit;
+    } catch (e) { /* 单行解析失败，忽略 */ }
+  }
+
+  // 3) 键值正则：日志把 JSON 打散时仍能捞到
+  const kv = src.match(/["']?(?:session_id|sessionId|sessionID|session)["']?\s*[:=]\s*["']?([A-Za-z0-9_-]{8,128})/i);
+  if (kv && kv[1]) return kv[1];
+
+  // 4) 纯文本兜底：Zcode 的 sess_ 前缀，取最后一个
+  const m = src.match(/sess_[0-9a-zA-Z_-]{8,}/g);
+  if (m && m.length) return m[m.length - 1];
+
+  return '';
+}
+
 /** 把执行结果压缩成可写进 CSV 的摘要 */
 function summarizeResult(res) {
   if (!res) return '';
@@ -218,4 +312,4 @@ function summarizeResult(res) {
   return `[${res.channel}] ${head} · ${res.startedAt} · 耗时 ${Math.round((res.durationMs || 0) / 1000)}s\n${trunc(String(body).trim(), 3000)}`;
 }
 
-module.exports = { dispatch, summarizeResult };
+module.exports = { dispatch, summarizeResult, extractSessionId };

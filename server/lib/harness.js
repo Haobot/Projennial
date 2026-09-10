@@ -138,18 +138,18 @@ const HARNESS_DEFS = [
     docs: 'https://docs.z.ai',
     templates: [
       {
-        id: 'yolo',
-        label: '自动执行（yolo，默认）',
-        cmd: '{bin} --cwd {cwd} --prompt {prompt}',
+        id: 'yolo-json',
+        label: '自动执行 + JSON 输出（默认）',
+        cmd: '{bin} --cwd {cwd} --json --prompt {prompt}',
         stdin: false,
-        note: '--prompt 模式下默认权限为 yolo，可直接改文件。仅内联传参，受 8000 字符限制'
+        note: 'yolo 权限可直接改文件；--json 让输出可被程序解析，从而回传会话 ID 供后续续跑'
       },
       {
-        id: 'plan',
-        label: '只读规划（plan）',
-        cmd: '{bin} --cwd {cwd} --mode plan --prompt {prompt}',
+        id: 'plan-json',
+        label: '只读规划 + JSON 输出',
+        cmd: '{bin} --cwd {cwd} --mode plan --json --prompt {prompt}',
         stdin: false,
-        note: '只出方案不改文件，适合先审查再执行'
+        note: '只出方案不改文件，适合先审查再执行；同样回传会话 ID'
       },
       {
         id: 'build-json',
@@ -157,13 +157,6 @@ const HARNESS_DEFS = [
         cmd: '{bin} --cwd {cwd} --mode build --json --prompt {prompt}',
         stdin: false,
         note: 'build 模式 + 机器可读输出，便于程序解析结果'
-      },
-      {
-        id: 'maxturns',
-        label: '限制轮次（防跑飞）',
-        cmd: '{bin} --cwd {cwd} --mode plan --max-turns 8 --prompt {prompt}',
-        stdin: false,
-        note: '限制模型最多 8 轮，避免无人值守时无限循环烧 token'
       }
     ]
   },

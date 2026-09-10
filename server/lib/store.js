@@ -31,6 +31,7 @@ const SCHEMA = {
     'id', 'project_id', 'title', 'type', 'priority', 'status',
     'goal', 'acceptance', 'due',
     'model_hint', 'complexity', 'dispatch_channel',
+    'session_id',
     'last_run_at', 'last_result', 'run_count', 'is_demo',
     'created_at', 'updated_at'
   ],

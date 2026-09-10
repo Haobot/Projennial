@@ -276,6 +276,53 @@ function section(t) { console.log(`\n── ${t} ──`); }
   // 还原，避免影响其它用例
   await req('POST', '/api/settings', { dispatch_channel: 'manual' });
 
+  // 17 会话 ID 提取（纯函数，不依赖服务与外部调用）
+  section('17. 会话 ID 提取');
+  const dispatcher = require('../server/lib/dispatcher');
+  const ex = dispatcher.extractSessionId;
+  check('整体 JSON 可提取 session_id',
+    ex('{"type":"result","session_id":"sess_abc12345-6789","ok":true}') === 'sess_abc12345-6789',
+    JSON.stringify(ex('{"type":"result","session_id":"sess_abc12345-6789","ok":true}')));
+  check('JSONL 取最后一条（最新状态最可信）',
+    ex('{"type":"init","session_id":"sess_first-1111"}\n{"type":"done","session_id":"sess_last-2222"}') === 'sess_last-2222');
+  check('输出被日志污染时键值正则兜底',
+    ex('[info] starting...\nsession_id=sess_kv-3333\n[info] done') === 'sess_kv-3333');
+  check('纯文本 sess_ 前缀兜底',
+    ex('任务已创建：sess_plain-4444（可在 Zcode 中查看）') === 'sess_plain-4444');
+  check('嵌套 JSON 可递归提取',
+    ex('{"result":{"meta":{"sessionId":"sess_nested-5555"}}}') === 'sess_nested-5555');
+  check('非 sess_ 前缀的 uuid 也能按 key 取出',
+    ex('{"session_id":"3f2a1b4c-5d6e-7f80-91a2-b3c4d5e6f708"}') === '3f2a1b4c-5d6e-7f80-91a2-b3c4d5e6f708');
+  check('无会话信息时返回空串', ex('没有任何会话信息') === '' && ex('[info] ok') === '');
+  check('空输入返回空串', ex('') === '' && ex(null) === '' && ex(undefined) === '');
+
+  // 18 会话 ID 字段回归
+  section('18. 会话 ID 字段');
+  r = await req('GET', '/api/tasks');
+  check('任务表含 session_id 字段', (r.body.data || []).every(t => 'session_id' in t),
+    JSON.stringify(Object.keys((r.body.data || [])[0] || {})));
+
+  // 19 会话 ID 端到端回写（用假 CLI：零 token 消耗、零外部依赖）
+  section('19. 会话 ID 端到端回写');
+  const nodePath = require('path');
+  const fakeCli = '"' + process.execPath + '" "' + nodePath.join(__dirname, 'fixtures', 'fake-harness.js') + '"';
+  const origCmd2 = ((await req('GET', '/api/settings')).body.data || {}).cli_command;
+  await req('POST', '/api/settings', { cli_command: fakeCli, dispatch_channel: 'cli' });
+  r = await req('POST', '/api/tasks/' + anyTask.id + '/dispatch', { channel: 'cli', style: 'continue' });
+  check('假 CLI 派发成功', r.body.ok && r.body.data.result.ok === true,
+    JSON.stringify((r.body.data || {}).result).slice(0, 220));
+  check('派发结果带回 sessionId', ((r.body.data || {}).result || {}).sessionId === 'sess_pmtest-0001',
+    JSON.stringify(((r.body.data || {}).result || {}).sessionId));
+  check('接口回传任务含 session_id', ((r.body.data || {}).task || {}).session_id === 'sess_pmtest-0001',
+    JSON.stringify(((r.body.data || {}).task || {}).session_id));
+  r = await req('GET', '/api/tasks');
+  const sessTask = (r.body.data || []).find(t => t.id === anyTask.id);
+  check('session_id 已写入 CSV', sessTask && sessTask.session_id === 'sess_pmtest-0001',
+    '实际=' + (sessTask && sessTask.session_id));
+  // 还原：命令模板 + 清掉测试写入的会话 ID，避免污染示例数据
+  await req('POST', '/api/settings', { cli_command: origCmd2 || '', dispatch_channel: 'manual' });
+  await req('PUT', '/api/tasks/' + anyTask.id, { session_id: '' });
+
   // 汇总
   console.log(`\n${'='.repeat(46)}`);
   console.log(`通过 ${pass} 项，失败 ${fail} 项`);
