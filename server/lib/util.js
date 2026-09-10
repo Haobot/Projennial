@@ -3,7 +3,32 @@
  */
 const crypto = require('crypto');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
+
+/**
+ * 终止子进程及其整个进程树。
+ *
+ * 为什么不能只用 child.kill()：
+ * AI 编码 CLI 会派生孙进程（真正的模型调用在孙进程里）。shell:true 时
+ * child.pid 只是 cmd.exe，kill 掉外壳后孙进程依然存活，且继续持有 stdout
+ * 管道句柄 —— 导致 'close' 事件永不触发，Promise 永远不 resolve，
+ * 表现为"明明超时了，请求却一直挂着"。实测 CodeBuddy 即为此种情况。
+ * Windows 用 taskkill /T /F 递归杀树；POSIX 依赖 detached 进程组 kill(-pid)。
+ */
+function killTree(child) {
+  if (!child || !child.pid) return;
+  const pid = child.pid;
+  try {
+    if (process.platform === 'win32') {
+      execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, () => { });
+    } else {
+      try { process.kill(-pid, 'SIGKILL'); }
+      catch (e) { try { child.kill('SIGKILL'); } catch (e2) { } }
+    }
+  } catch (e) {
+    try { child.kill('SIGKILL'); } catch (e2) { }
+  }
+}
 
 /** 生成 32 位十六进制 id */
 function newId() {
@@ -169,6 +194,8 @@ function spawnCli(cmd, stdinText, opts) {
       try {
         return spawn(target, args, {
           shell: useShell, cwd, windowsHide: true,
+          // POSIX 下独立进程组，便于超时时整组 kill；Windows 靠 taskkill /T
+          detached: process.platform !== 'win32',
           stdio: ['pipe', 'pipe', 'pipe']
         });
       } catch (e) { return null; }
@@ -181,7 +208,7 @@ function spawnCli(cmd, stdinText, opts) {
 
     let so = '', se = '', killed = false, fallbackTried = false;
     const MAX = 16 * 1024 * 1024;
-    const timer = setTimeout(() => { killed = true; try { child.kill('SIGKILL'); } catch (e) { } }, timeoutMs);
+    const timer = setTimeout(() => { killed = true; killTree(child); }, timeoutMs);
 
     const finish = (code) => {
       clearTimeout(timer);

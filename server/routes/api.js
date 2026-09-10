@@ -282,7 +282,7 @@ async function handle(req, res, app, urlObj) {
         current: {
           channel: s.dispatch_channel || 'manual',
           harness: s.dispatch_harness || '',
-          cliCommand: s.dispatch_cli_command || ''
+          cliCommand: s.cli_command || s.dispatch_cli_command || ''
         }
       });
     }
@@ -299,9 +299,11 @@ async function handle(req, res, app, urlObj) {
       // 含 {prompt} = 内联模式，合法；含 {promptFile} = 旧版重定向模式，合法。
       // 三者之外的写法（既无占位符又期待内联）不存在，故此处不再强制校验。
       const s = await saveSettings(app, {
+        // 字段名必须与 dispatcher 读取的 settings.cli_command 一致，
+        // 否则会出现"通道已切到 cli，但派发时找不到命令模板"的静默失败。
         dispatch_channel: 'cli',
         dispatch_harness: String(b.harness || '').trim(),
-        dispatch_cli_command: tpl
+        cli_command: tpl
       });
       await syncConfig(app);
       if (s.api_key) s.api_key = maskKey(s.api_key);

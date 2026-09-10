@@ -173,8 +173,13 @@ function section(t) { console.log(`\n── ${t} ──`); }
   r = await req('POST', '/api/tasks/' + anyTask.id + '/dispatch', { channel: 'manual', style: 'continue' });
   check('manual 派发成功', r.body.ok && r.body.data.result.ok === true, JSON.stringify(r.body.data && r.body.data.result).slice(0, 200));
   check('manual 派发不产生外部调用', String(r.body.data.result.output).includes('仅生成模式'));
+  // 前置：确保 cli_command 为空，否则会真的拉起本机 AI CLI（耗时且消耗 token）
+  const cliCmdBefore = ((await req('GET', '/api/settings')).body.data || {}).cli_command;
+  await req('POST', '/api/settings', { cli_command: '', dispatch_channel: 'manual' });
   r = await req('POST', '/api/tasks/' + anyTask.id + '/dispatch', { channel: 'cli', style: 'continue' });
   check('cli 未配置时给出明确错误', r.body.ok && r.body.data.result.ok === false && String(r.body.data.result.error).includes('CLI'), (r.body.data.result.error || '').slice(0, 80));
+  // 还原真实配置，避免影响其它用例
+  await req('POST', '/api/settings', { cli_command: cliCmdBefore || '' });
   r = await req('POST', '/api/tasks/' + anyTask.id + '/dispatch', { channel: 'api', style: 'continue' });
   check('api 未配置时给出明确错误', r.body.ok && r.body.data.result.ok === false);
 
@@ -255,6 +260,19 @@ function section(t) { console.log(`\n── ${t} ──`); }
   check('派发通道自动切到 cli', (r.body.data || {}).dispatch_channel === 'cli');
   r = await req('POST', '/api/harness/select', { harness: 'kimi', cmd: 'kimi -p {prompt}' });
   check('合法内联模板被接受', r.body.ok);
+
+  // 回归：字段名必须是 cli_command。曾写成 dispatch_cli_command，
+  // 导致"通道显示已切到 cli，但真派发时找不到命令模板"的静默失败。
+  r = await req('POST', '/api/harness/select', { harness: 'codebuddy', cmd: 'codebuddy -p' });
+  check('选用后派发通道为 cli', (r.body.data || {}).dispatch_channel === 'cli');
+  const st = await req('GET', '/api/settings');
+  const savedCmd = (st.body.data || {}).cli_command;
+  check('命令模板存入 cli_command 字段', savedCmd === 'codebuddy -p', '实际=' + JSON.stringify(savedCmd));
+  check('未误存为 dispatch_cli_command', (st.body.data || {}).dispatch_cli_command === undefined);
+  r = await req('GET', '/api/harness');
+  const cur = (r.body.data || {}).current || {};
+  check('探测接口回显当前命令模板', cur.cliCommand === 'codebuddy -p', '实际=' + JSON.stringify(cur.cliCommand));
+
   // 还原，避免影响其它用例
   await req('POST', '/api/settings', { dispatch_channel: 'manual' });
 

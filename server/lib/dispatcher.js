@@ -146,7 +146,9 @@ function runCliInline(ctx, tpl, t0) {
       error: '提示词过长（>8000 字符）。该 Harness 不支持 stdin 管道，请缩短任务描述或改用支持 stdin 的工具。'
     });
   }
-  const cmd = tpl.split('{prompt}').join('"' + inline.replace(/"/g, '') + '"');
+  const cmd = tpl
+    .split('{cwd}').join(cwd)
+    .split('{prompt}').join('"' + inline.replace(/"/g, '') + '"');
   return spawnCli(cmd, '', { cwd, timeoutMs, stdinMode: false })
     .then((r) => Object.assign({ finishedAt: nowStr(), durationMs: Date.now() - t0 }, r));
 }

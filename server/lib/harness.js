@@ -86,7 +86,21 @@ const HARNESS_DEFS = [
         label: '标准模式（推荐）',
         cmd: 'codebuddy -p',
         stdin: true,
-        note: '提示词经管道传入'
+        note: '提示词经管道传入。需人工确认写操作，无人值守时可能卡在确认环节'
+      },
+      {
+        id: 'accept-edits',
+        label: '自动接受编辑（夜间推荐）',
+        cmd: 'codebuddy -p --permission-mode acceptEdits',
+        stdin: true,
+        note: '自动接受文件编辑，无需人工确认。适合夜间无人值守执行'
+      },
+      {
+        id: 'yolo',
+        label: '完全跳过权限（最高风险）',
+        cmd: 'codebuddy -p -y',
+        stdin: true,
+        note: '跳过全部权限检查，包括命令执行。仅在可信项目 + 沙箱环境下启用'
       },
       {
         id: 'json',
@@ -101,6 +115,55 @@ const HARNESS_DEFS = [
         cmd: 'cbc -p',
         stdin: true,
         note: 'codebuddy 的短别名'
+      }
+    ]
+  },
+  {
+    id: 'zcode',
+    name: 'Zcode',
+    vendor: 'Z.AI（智谱 Bigmodel）',
+    bins: ['zcode'],
+    // Zcode 是 Electron 应用，Windows 上 CLI 入口不会加入 PATH，
+    // 需按绝对路径 + node 引导执行。故提供候选路径兜底。
+    runner: 'node',
+    entryCandidates: [
+      'C:/Program Files/ZCode/resources/glm/zcode.cjs',
+      'C:/Program Files (x86)/ZCode/resources/glm/zcode.cjs'
+    ].concat(
+      (process.env.LOCALAPPDATA || '') ? [String(process.env.LOCALAPPDATA).replace(/\\/g, '/') + '/Programs/ZCode/resources/glm/zcode.cjs'] : []
+    ),
+    versionArgs: ['version'],
+    stdin: false,
+    inline: true,
+    docs: 'https://docs.z.ai',
+    templates: [
+      {
+        id: 'yolo',
+        label: '自动执行（yolo，默认）',
+        cmd: '{bin} --cwd {cwd} --prompt {prompt}',
+        stdin: false,
+        note: '--prompt 模式下默认权限为 yolo，可直接改文件。仅内联传参，受 8000 字符限制'
+      },
+      {
+        id: 'plan',
+        label: '只读规划（plan）',
+        cmd: '{bin} --cwd {cwd} --mode plan --prompt {prompt}',
+        stdin: false,
+        note: '只出方案不改文件，适合先审查再执行'
+      },
+      {
+        id: 'build-json',
+        label: '构建模式 + JSON 输出',
+        cmd: '{bin} --cwd {cwd} --mode build --json --prompt {prompt}',
+        stdin: false,
+        note: 'build 模式 + 机器可读输出，便于程序解析结果'
+      },
+      {
+        id: 'maxturns',
+        label: '限制轮次（防跑飞）',
+        cmd: '{bin} --cwd {cwd} --mode plan --max-turns 8 --prompt {prompt}',
+        stdin: false,
+        note: '限制模型最多 8 轮，避免无人值守时无限循环烧 token'
       }
     ]
   },
@@ -251,15 +314,27 @@ function cleanLine(s) {
 }
 
 /** 定位一个可执行文件 */
-async function findBin(names) {
+async function findBin(names, def) {
+  const d = def || {};
+  // 1) 优先从 PATH 查找
   for (const n of names) {
     const r = await shellRun(process.platform === 'win32' ? `where ${n}` : `command -v ${n}`, 8000);
     const first = cleanLine(r.stdout).split(' | ')[0] || '';
-    if (r.ok && first && /claude|codebuddy|cbc|kimi|codex|gemini|qwen|aider/i.test(first)) {
-      return { name: n, path: first };
-    }
+    if (r.ok && first) return { name: n, path: first, runner: d.runner || '' };
+  }
+  // 2) 绝对路径兜底：Electron 类应用的 CLI 入口通常不在 PATH（如 Zcode）
+  for (const p of d.entryCandidates || []) {
+    try { if (fs.existsSync(p)) return { name: p, path: p, runner: d.runner || '' }; } catch (e) { }
   }
   return null;
+}
+
+/** 生成可执行前缀（node 引导型需拼 node 绝对路径，避免 PATH 依赖） */
+function launcherOf(found) {
+  if (!found) return '';
+  return found.runner === 'node'
+    ? `"${process.execPath}" "${found.path}"`
+    : (found.name || found.path || '');
 }
 
 /** 探测单个 Harness */
@@ -273,17 +348,38 @@ async function probeOne(def) {
     inline: def.inline,
     templates: def.templates
   };
-  const found = await findBin(def.bins);
+  const found = await findBin(def.bins, def);
   if (!found) return Object.assign(base, { installed: false, version: '', binPath: '', status: 'missing' });
 
-  const v = await shellRun(`${found.name} ${def.versionArgs.join(' ')}`, 15000);
-  const version = cleanLine(v.stdout || v.stderr).slice(0, 60);
+  const launcher = launcherOf(found);
+  // 取版本号要分两条路：
+  // · node 引导型（如 Zcode，绝对路径含空格）→ argv 模式 spawnCli，
+  //   不能走 shell，否则 cmd.exe /c 会吃掉首尾引号把命令截断；
+  // · PATH 型（npm 的 .cmd 包装）→ 必须走 shell，argv 模式无法执行 .cmd。
+  let version = '';
+  try {
+    if (found.runner === 'node') {
+      const v = await spawnCli(`${launcher} ${def.versionArgs.join(' ')}`, '', {
+        cwd: process.cwd(), timeoutMs: 20000, stdinMode: false
+      });
+      version = cleanLine(v.output || v.error).slice(0, 60);
+    } else {
+      const v = await shellRun(`${launcher} ${def.versionArgs.join(' ')}`, 20000);
+      version = cleanLine(v.stdout || v.stderr).slice(0, 60);
+    }
+  } catch (e) { version = ''; }
+  // 模板里若含 {bin}，替换为实际可执行前缀（node 引导型需绝对路径）
+  const templates = def.templates.map((t) => Object.assign({}, t, {
+    cmd: String(t.cmd).split('{bin}').join(launcher)
+  }));
   return Object.assign(base, {
     installed: true,
     bin: found.name,
     binPath: found.path,
+    launcher,
     version,
-    status: 'installed'
+    status: 'installed',
+    templates
   });
 }
 
@@ -307,7 +403,7 @@ async function testConnect(harnessId, templateCmd) {
   if (!def) return { ok: false, error: `未知 Harness：${harnessId}` };
 
   const probeText = 'Do NOT use any tools. Reply with exactly one word: OK';
-  const tpl = String(templateCmd || '').trim() || def.templates[0].cmd;
+  const tpl = String(templateCmd || '').trim() || ((defaultTemplate(harnessId) || {}).cmd || '');
   // stdin 模式：命令里不含任何占位符，提示词走管道
   const useStdin = !/\{promptFile\}|\{prompt\}/.test(tpl);
 
@@ -340,6 +436,7 @@ async function testConnect(harnessId, templateCmd) {
   if (/403|quota|usage limit|reached your/i.test(all)) reason = '配额用尽或超出速率限制';
   else if (/authentication|login|unauthor|401|sign in/i.test(all)) reason = '未登录 / 鉴权失败';
   else if (/no longer supported|config\.toml|invalid config/i.test(all)) reason = '本地配置文件错误';
+  else if (/model config is missing|explicit model provider|no model provider/i.test(all)) reason = 'CLI 未配置模型供应商，需先登录或填写 API Key';
   else if (/timed out|timeout/i.test(all)) reason = '执行超时（可能网络或模型较慢）';
   else if (/not recognized|cannot find|command not found/i.test(all)) reason = '命令不存在或未加入 PATH';
   else if (!r.ok) reason = '命令执行失败';
@@ -360,7 +457,20 @@ async function testConnect(harnessId, templateCmd) {
 /** 根据 id 取推荐命令模板 */
 function defaultTemplate(harnessId) {
   const def = HARNESS_DEFS.find((d) => d.id === harnessId);
-  return def ? def.templates[0] : null;
+  if (!def) return null;
+  const t = def.templates[0];
+  if (!t || !/\{bin\}/.test(t.cmd)) return t;
+  // {bin} 需在无 async 探测的情况下尽量解析（node 引导型取绝对路径候选）
+  let launcher = def.bins[0] || '';
+  for (const p of def.entryCandidates || []) {
+    try {
+      if (fs.existsSync(p)) {
+        launcher = def.runner === 'node' ? `"${process.execPath}" "${p}"` : p;
+        break;
+      }
+    } catch (e) { }
+  }
+  return Object.assign({}, t, { cmd: String(t.cmd).split('{bin}').join(launcher) });
 }
 
 module.exports = { detectAll, testConnect, defaultTemplate, HARNESS_DEFS };
