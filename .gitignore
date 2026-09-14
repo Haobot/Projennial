@@ -35,6 +35,8 @@ data/commits.csv
 data/scans.csv
 data/night_runs.csv
 data/settings.csv
+data/architectures.csv
+data/feature_queue.csv
 
 # ---- 4. 依赖与构建产物 ----
 node_modules/
@@ -46,6 +48,9 @@ __pycache__/
 *.pyc
 # 例外：Electron 打包用的图标等构建资源必须入库（否则 build/ 规则会误伤）
 !desktop/build/
+# dsh 插件包内嵌的 ProjectMonitor 副本（生成物，由 tools/sync-dsh-plugin.js 生成；
+# 改动 server/、web/ 或 config.default.json 后需重跑同步，tests/dsh-plugin-smoke.js 会校验一致性）
+dsh-plugin-projectmonitor/pm/
 
 # ---- 5. 临时文件 ----
 *.tmp

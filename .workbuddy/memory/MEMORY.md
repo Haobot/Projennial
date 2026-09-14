@@ -1,37 +1,129 @@
 # MEMORY · 项目长期笔记（ProjectMonitor）
 
-## 项目定位
-本地多项目管理控制台，集中追踪 AI 编码项目的进展，解决「项目零散、进度遗忘、多工具切换后失焦」问题。
-
-## 架构核心
-- **零依赖 Node 本地服务**（仅用 http/fs/path/child_process），只监听 127.0.0.1
-- **CSV 原子写 + 自动备份**（30 分钟节流，每表最多 50 份）
-- **液态玻璃前端**：6 主题（默认纯黑 oled），全内联 SVG，零 CDN
-- **三类文件协同**：docs/*.md（设计）→ data/*.csv（运行数据）→ server+web/*.js（实现）
+## 定位与架构
+本地多项目管理控制台，追踪 AI 编码项目进展。**零第三方依赖**（只 http/fs/path/child_process）。
+- CSV 存储：原子写（`<表>.csv.<pid>.tmp` → fsync → rename）；备份 30 分钟节流（每表留最新 50 份，按字典序删）
+- 前端：液态玻璃 6 主题（默认 oled），全内联 SVG，零 CDN
+- 三层文件：`docs/*.md`（设计）→ `data/*.csv`（数据）→ `server/+web/*.js`（实现）
+- `server/server.js` **双模式**：`require.main === module` 走 CLI，否则导出 `createServer(opts)`
 
 ## 重要约定
-- data/*.csv 默认不入库（含本机绝对路径，隐私风险），.gitignore 里有解除方法
-- config.local.json 不入库（API Key）
-- API Key 前端返回时打码
-- 扫描器对被扫描项目严格只读
-- 默认派发通道 manual（零风险），cli/api 需显式配置
+- `data/*.csv` 不入库（含本机绝对路径）；`config.local.json` 不入库（API Key）；返回前端时打码
+- 扫描器对被扫描项目**严格只读**；默认派发通道 `manual`（零风险），cli/api 需显式配置
+- `dependencies` 永远为空（Electron 仅构建期）
+
+## 环境与运行（动手前必读）
+- **本项目在 `C:\NAS\...`，是网络盘**（SMB，后端 `\\192.168.3.223\HDD`）→ 见「网络盘」条目。
+- **改 `server/**` 或 `data/*.csv` 后必须重启服务**：模块级常量无热加载；网络盘上外部改写数据文件还会让服务永久写不进去。
+- **命令行实例是易失的**：由「后台 shell 任务」托管的 `node server/server.js --lan` 会**随任务被回收而终止**
+  （实测 18:02 启动、23:04 被回收，进程自身无任何报错）。
+  → 用 Bash 工具起常驻服务**必须用「后台任务」方式**（`exec node server/server.js --lan` + run_in_background）；
+    用 `nohup ... &` 会在该次命令返回后被一起回收（实测：服务完一个请求就没了）。要真常驻请用桌面版或计划任务。
+- **两套数据目录互不可见**：CLI → 项目内 `data/`（5 项目/626 扫描）；桌面版 → `%APPDATA%\ProjectMonitor\data`（4 项目/16 扫描）。
+  桌面版要在托盘点「导入旧数据」。用户问"桌面版项目怎么变少了"先想到这条。
+- **8787 是多会话共用靶子**：判断服务归属看**重定向符 + 父进程链**，别只看端口；
+  另一会话在改 `server/lib/**` 时**重启服务是它的正常动作**，不是异常。
+- 重启后探针（判断新路由是否载入，只读）：`POST /api/projects/discover` 从 `404` 变 `400`（空 body）。
+- `lanToken` 持久化在 `config.local.json` → 重启不改口令，手机无需重新授权。
+
+## 数据表要点（改存量数据前必读）
+- `scans` 存 `summary`，`projects` 存 `auto_summary`，**字段集不同**。
+- **`scans` 表没有** `path_valid`/`is_git`/`last_commit_msg`/`recent_files`；提交文案要从 `commits.csv` 按 `(project_id, hash)` 反查。
+- **`health == 0` ⟺ `path_valid == 0`**（`calcHealth` 只有这一个 `return 0` 分支，其余扣分制上界互斥、够不到 0）→ 重算历史结论的核心判据。
+- `store.read()` 按 mtime 判缓存（外部改写后会重读）；但 `append` 是「读整表 → 写整表」，存在"它读→你写→它写"竞态 → 改存量数据必须带**并发哨兵**（写前比对 mtime + size）。
+
+## 核心模块
+- **`discover.js`（v1.5）**：`findProjects(root, opts)` 从总目录 BFS 下钻找 git 仓库（只读、不入库）。含 `.git` 即一个项目、默认不再往里钻。
+  scanner 管"项目什么状态"，discover 管"这里有哪些项目"。路由 `POST /api/projects/{discover,import}`（按 folder_path 去重，可选首轮扫描）。
+- **`folderPicker.js`（v1.6）· 目录选择器「浏览…」**——两条通道：桌面壳内走 `preload → ipcMain.handle('pm:pick-directory') → dialog.showOpenDialog`；
+  浏览器访问本机走 `POST /api/system/pick-folder`（PowerShell `FolderBrowserDialog`）；手机/局域网**按钮禁用**（窗口弹在电脑屏上）。
+  `GET` 是只读能力探测（含 `fake` 标记）；`POST` **只放行 loopback**，非本机 403（否则谁点一下都让机主屏幕弹窗）。
+  测试通道 `PM_PICKER_FAKE=<路径>` / `PM_NO_NATIVE_PICKER=1`；`_internals.buildScript()` 供定点替换验证。
+  `preload.js` 只暴露 `isDesktop` + `pickDirectory`，**不交 `ipcRenderer` 本体**。
+- **`scanner.walk()` 两级排除（2026-09-14 修）**：① `scan_exclude` 名字白名单；② 内置后缀 `DEFAULT_EXCLUDE_PATTERNS = ['\.tmp$']`，
+  且**在①之前判断**（用户改白名单也不失效）。②必需：服务自身原子写留下 `<表>.csv.<pid>.tmp`，而 ProjectMonitor 也监控自己 →
+  否则结论写成「最近改动集中在 scans.csv.39024.tmp」，`file_count` 也被瞬时 tmp 污染出假增量。`walk(opts.excludePatterns)` 可覆盖。
+- **`scheduler.reportScanResults()`（2026-09-14 修）**：`scanTick` 与夜间轮次都走它，强制输出「成功 N、失败 M、未返回 K（共 T）」
+  + 逐条 `扫描失败 · <项目名>：<原因>`；返回非数组也报「没拿到扫描结果」。
 
 ## Harness 元层
-- ProjectMonitor 只做编排/上下文/提示词，执行交给本机 Harness
-- 已接入：claude / codebuddy / kimi / codex / zcode（智谱，0.16.5）
-- Zcode 任务模型 = 会话：`~/.zcode/v2/tasks-index.sqlite` 的 `tasks` 表，task_id 即 `sess_<uuid>`
-  - 顶层 CLI 会话 100% 出现在 Zcode GUI 任务列表（实测 69 个 exec session，54 在表里，其余是 subagent）
-  - PM 传 `--cwd` → 任务按项目工作区归类
-  - 可用 `--target` 写目标、`--resume` 续跑、`--json` 拿 session_id
-  - ⚠️ `--max-turns` help 有但解析不认，别用
-- DeepSeek 无 CLI，走 api 通道 + OpenAI 兼容接口
+只做编排/上下文/提示词，执行交给本机 Harness。已接入 claude / codebuddy / kimi / codex / zcode（智谱 0.16.5）。
+Zcode 任务 = 会话（`~/.zcode/v2/tasks-index.sqlite` 的 `tasks` 表，task_id 即 `sess_<uuid>`）：传 `--cwd` 按项目归类，
+`--target` / `--resume` / `--json` 可用。⚠️ `--max-turns` help 里有但**解析不认**。DeepSeek 无 CLI，走 api 通道 + OpenAI 兼容接口。
 
-## 已踩坑
-- store.append 并发场景不去重 → 必须用 dedupeKey 选项按稳定 id 去重
-- URL 参数直跳视图时 .hide 切换需要走 switchView，不能直接 refreshAll
-- 渲染函数之间严禁互调，必须通过统一 refreshAll 入口单向调度（铁律 9）
-- Windows 子进程超时：child.kill 只杀外壳，孙进程持 stdout → close 永不触发 → 必须 killTree
-- 后台服务禁止用管道启动（`node server.js | head`）→ 管道关闭致 EPIPE → 表现为 health 正常但 bootstrap 永久挂起；一律重定向到日志文件
-- store.js 改 SCHEMA 后**必须重启服务**才生效（模块级常量，无热加载）
-- zcode CLI 的 `--max-turns` help 有但解析不认，别用
-- Windows 子进程超时：child.kill 只杀外壳，孙进程持 stdout → close 永不触发 → 必须 killTree
+## 已踩坑 · 静默失败类（最危险，重点记）
+- **字段名错位会静默产出坏数据（实锤）**：`buildSummary` 读驼峰（`cur.pathValid`/`fileCount`…），而 `scanProject` 传的是与 CSV 同形的
+  下划线名（`path_valid`/`file_count`…）→ `!cur.pathValid` 恒为真 → **621 行扫描结论全写成「路径无效」**，其它字段都对、
+  页面照常渲染、断言只测「长度>5」就一路绿灯。→ 改「结果对象 → 文案/表格」的消费处时，**回读真实对象结构，别凭印象写字段名**。
+- **「批量任务 → 逐项 try/catch → 汇总」结构里，汇总处必须把失败项打到日志**。`scanAll` 不抛异常（失败收在 `results[].error`），
+  `scanTick` 曾丢弃返回值只打「自动扫描完成」→ 4 小时写盘失效**一句日志都没有**。
+- **被测服务与驱动脚本同进程时，任何同步阻塞都会冻死服务**：`spawnSync`/`execSync`/忙等 → 事件循环冻结 → HTTP 不响应 →
+  浏览器 `page.goto` 超时 30s，**日志里一句异常都没有**。跑验收一律异步 `spawn`。
+- **测试客户端双重编码（已修）**：`req()` 对已 `encodeURIComponent` 过的查询值又跑了一次 `encodeURI` → `%` 变 `%25` →
+  服务端解码一次拿到字面量 `%E6%A1%8C...` → 中文关键词永远 0 命中。改为只编码原始非 ASCII：`path.replace(/[^\x21-\x7E]/gu, encodeURIComponent)`。
+  这条断言以前"绿"是因为最新提交文案恰好是 ASCII（`v1.4…`）—— **绿得偶然的断言不算通过**。
+- **`node --check` 的退出码会被管道吃掉**（`node --check f.js | head -3` 的退出码是 `head` 的，恒 0）→ **查语法别接管道**。
+- **Edit/写文件报 success ≠ 已落盘**：同批多个 edit 里个别条目可能没生效 → 每次编辑后**回读校验**（grep / `JSON.parse` / 读原文）。
+
+## 已踩坑 · 外部程序与 Windows
+- **子进程超时**：`child.kill` 只杀外壳，孙进程持 stdout → `close` 永不触发 → 必须按进程树杀（`taskkill /PID <pid> /T /F`）。
+- **后台服务禁止用管道启动**（`node server.js | head`）→ 管道关闭致 EPIPE → health 正常但 bootstrap 永久挂起。
+- **调用外部程序别读 stdout，写文件再读**（PowerShell stdout 在本机经常收不到）：`folderPicker` 一律写临时文件再读（`replace(/^\uFEFF/,'')`）；
+  传脚本别拼命令行，用 `-EncodedCommand`（Base64/UTF-16LE）一次绕开所有转义层。
+- **副作用在「机器外部」的接口（弹窗/打印/外设）必须有测试桩**：`POST /api/system/pick-folder` 实测拿未替换 `ShowDialog()` 的脚本真跑了一次
+  → 窗口真的弹到用户屏幕上并挂 60 秒。→ 测试**先 GET 探测 `fake`**，非桩模式就显式跳过；真机那层用**定点替换**（只换「等待用户操作」那一行）；
+  「人点击」那步必须人工点一次并**写进报告**。
+- Git Bash 里 `taskkill //PID x` 传参会坏；用 PowerShell `Stop-Process -Id x -Force` 更稳。
+
+## 网络盘（SMB）上改数据文件后必须重启服务（实锤）
+用**外部进程 rename 覆盖**某个数据文件后，**运行中的服务对该文件的每次替换都被拒（EPERM）**：
+接口 200、日志照常打"任务完成"，但该文件 mtime 不动、每次只残留一个 `<file>.<pid>.tmp`；
+**只有被外部改写过的那一个文件**出问题（同进程写其他表全部正常，这是最强判据）；停进程后立刻测仍失败，
+**新进程第一次写盘就成功** → 重启即解；日志全静默。
+→ 三级诊断（都无副作用）：找残留 tmp → 共享模式探测（各模式都能 `openSync` = 没有独占锁，别往"谁锁着"找）→ 改名实验（能改走但覆盖失败）。
+细节：`本地服务端到端验收/references/写盘静默失效排查.md`
+
+## 验收与测试惯例
+- 起**隔离实例**跑测试（独立端口 + 独立 baseDir + `quiet`），别碰在用实例的 CSV。一键命令：
+  - 隔离冒烟 `node ~/.workbuddy/skills/本地服务端到端验收/scripts/isolated_runner.js --proj <项目根> --test tests/api-test.js --log-tail 60`
+  - 点击流 `... /scripts/ui_acceptance.js ui_plan.json`；批量改存量列 `~/.workbuddy/skills/存量数据安全改写/scripts/repair_column.js --file <csv> --rewriter <rw.js> --id-col id [--apply]`
+- 前端分层验：接口层 `tests/api-test.js`，交互/渲染层用 headless Chromium 真点击（挂 `pageerror`+`console.error`）。
+- **用例之间不许共享可变状态**（第 1 轮导入的项目会让第 2 轮候选变"已入库"被过滤 → 断言全崩）。
+- **等异步别用固定 sleep**（导入接口实测 3083ms，浏览器侧 4500ms 仍超时）→ 用 `waitForExpr` 等状态真的变了。
+- **选择器先核对源码再写**：弹窗按钮真值 `#dp_scan`（不是 `#dpScan`），容器 `#modalHost`（不是 `#dpModal`）。
+- **反向验证**：写完断言把缺陷还原到副本上跑，确认它**真的会红**。
+- **基线对照法（判"是不是我改坏的"）**：`git clone <项目> <tmp>` 得到**不含未提交改动**的干净源码，再 `cp -r <项目>/data/. <tmp>/data/`
+  （`sampleDir` 取项目根；用 `git archive` 会丢 `.git`，导致"扫描不到提交"的假象）。
+- **测试装置自身也会错**：反向验证第一版 7 项"失败"全是装置 bug（传错 rewriter、用例共用文件）→ **装置报错先怀疑装置**；
+  参数显式传，别让默认值悄悄生效（"创建了却没用上"只有输出能暴露）。
+- 临时产物只写系统 temp，跑完清理；失败用例保留临时目录供排查。
+
+## 桌面壳 / 打包 / 无 GUI 验收 / 多会话并发/版本号
+本文件只留高频内容。这些细节已拆到 **`references/桌面与打包.md`**，动手前务必先读：
+- 桌面化架构（主进程直接 `require` 服务不起子进程；可写目录注入 userData；`port:0`；GPU 开关；asar 只读）
+- 打包：`package.json` 的 `files` 白名单**漏一个文件就功能静默失效**（漏 preload → 点「选择目录」无反应）
+- Electron 主进程「无 GUI 验收」：假 electron + 逐个点菜单回调（另见技能 `Electron主进程冒烟`）
+- 与另一会话并发编辑同一工作区时的处置规矩（发生过两次，曾因 `const` 重名把文件语法改坏）
+- 版本号**六处同步**清单（改完用脚本断言，**同一文件的两处改动必须串行发**）+ 重建安装包的两个前提
+- **「导入旧数据」的安全设计（1.6.3）**：导入前先整目录快照到 `userData/import-backups/<时间戳>/` 并校验字节数，
+  **校验不过就中止、一个字节不改**；备份目录与服务的 `backups/` 分开（后者按表名前缀做保留清理，混放会互相误伤）
+- **隔离实例跑 `tests/api-test.js` 的配方**：异步 `spawn`（**绝不能用 `spawnSync`**，会冻死同进程的服务）+ 必设 `PM_PICKER_FAKE`
+
+## 待清理 / 待确认（均需用户先决策）
+- **`dist/win-unpacked.tmp`（约 300 MB）不是本项目构建产物，勿当自己的清掉**：2026-09-15 00:06:22
+  有一次**别的会话发起的 `npm run dist`**，只解出 Electron 运行时本体（还是 `electron.exe`、无 `app.asar`）
+  就在 ~2 秒后中断（无 electron-builder/electron 进程、文件全部同一秒、独占打开测试 FREE）。
+  判断"构建是否还在跑"靠这三条：**有无 electron-builder 进程 / 目录内文件时间是否只有一个瞬间 / 独占打开是否被拒**。
+- `projects.csv` 遗留 `__测试项目__`（65 条扫描记录）；`backups/` 中 scans 备份长期贴着 50 份上限。
+- 未提交改动一批（`api.js`/`discover.js`/`folderPicker.js`/`scanner.js`/`scheduler.js`/`web/app.js`/`tests/*`/`docs/*`）等联合提交；
+  **提交 `api.js` 时必须连带 `discover.js` + `folderPicker.js`**，否则该提交上服务 MODULE_NOT_FOUND 起不来。
+- 桌面化第二批提交（1.6.3 的 `desktop/main.js`、`tests/desktop-main-smoke.js`、`README.md`、六处版本号）尚未提交。
+
+## 交付物现状（2026-09-15 00:08 归位完成）
+`dist/` 里只有 **1.6.3**：`ProjectMonitor-Setup-1.6.3.exe`（106.5 MB，FileVersion 1.6.3）
++ `win-unpacked/`（主程序 234.7 MB）。1.6.2 的安装包与旧 `win-unpacked` 已送回收站。
+归位后**对 `dist/` 本身**（不是暂存副本）复核：asar 审计 19 项 PASS、
+`app.asar` 与 `ProjectMonitor.exe` 的 md5 与已审计的暂存副本逐字节一致。
+
+> **应用在跑时怎么出包**：`--config.directories.output=<temp>` 构建到暂存目录（实测 33 秒成功），
+> 等用户退出应用后再 `cp -r` 归位。**别硬删被锁的 `dist/win-unpacked`**。
