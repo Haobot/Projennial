@@ -270,6 +270,27 @@ const HARNESS_DEFS = [
         note: '自动确认但不自动提交'
       }
     ]
+  },
+  {
+    id: 'dsh',
+    name: 'DeepSeek Harness',
+    vendor: 'DeepSeek',
+    bins: ['dsh'],
+    versionArgs: ['--version'],
+    // dsh 无 -p/stdin 模式：非交互执行走 headless profile，任务以 argv 传入
+    //（dsh --profile headless "任务..." → 执行一次、打印结果、退出）
+    stdin: false,
+    inline: true,
+    docs: 'https://github.com/deepseek-ai/deepseek-harness',
+    templates: [
+      {
+        id: 'headless',
+        label: 'headless 一次性执行（推荐）',
+        cmd: 'dsh --profile headless {prompt}',
+        stdin: false,
+        note: '执行单个任务并打印结果后退出；权限行为遵循 headless profile 配置，注意无人值守时的自动批准范围'
+      }
+    ]
   }
 ];
 

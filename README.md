@@ -14,7 +14,7 @@
 
 ```bash
 npm install                  # 只装构建期工具（electron / electron-builder）
-npm run dist                 # 产出 dist/ProjectMonitor-Setup-1.6.2.exe
+npm run dist                 # 产出 dist/ProjectMonitor-Setup-1.7.0.exe
 ```
 
 **安装包特性：**
@@ -25,7 +25,7 @@ npm run dist                 # 产出 dist/ProjectMonitor-Setup-1.6.2.exe
 | 托盘常驻 | **关闭窗口不退出进程**，保证夜间调度照常触发；双击托盘图标唤回窗口 |
 | 开机自启 | 托盘菜单开关，以 `--hidden` 静默驻留，不弹窗抢焦点 |
 | 局域网访问 | 托盘菜单开关（默认**关闭**，安全优先）。开启后弹窗给出手机地址与口令，可一键复制 |
-| 数据目录 | 托盘菜单直接打开；含「导入旧数据…」从开发目录一键迁移 |
+| 数据目录 | 托盘菜单直接打开；含「导入旧数据…」从开发目录一键迁移，**导入前自动整目录备份** |
 | 单实例 | 重复双击只聚焦已有窗口，不会起第二个服务 |
 
 **数据存放位置**（桌面版与开发目录是**两个独立位置**，不会互相覆盖）：
@@ -33,12 +33,17 @@ npm run dist                 # 产出 dist/ProjectMonitor-Setup-1.6.2.exe
 ```
 %APPDATA%\ProjectMonitor\
 ├── data\                CSV 业务数据
-├── backups\             CSV 自动备份
+├── backups\             CSV 自动备份（每表最多 50 份，30 分钟节流）
+├── import-backups\      「导入旧数据」前的整目录快照（按时间戳分目录，不自动清理）
 ├── logs\server.log      运行日志
 └── config.local.json    API Key 与局域网口令
 ```
 
 > **从开发目录迁移**：托盘菜单 →「导入旧数据…」→ 选中 `ProjectMonitor\data` 目录（或它的上一级）→ 自动复制并重启。
+>
+> 导入是**覆盖写**，所以会先把 `data\` 整目录快照到 `import-backups\<时间戳>\` 并逐个校验字节数，**校验不过就中止导入、一个字节都不改**；
+> 导入完成后的弹窗里有「打开备份目录」按钮，可一键定位这份快照。
+> 备份**不自动清理**（它是最后一道回退手段），攒多了自行删掉旧的时间戳目录即可。托盘菜单里也有「打开导入备份目录」。
 >
 > 桌面版与命令行版**可以并存**，但同一份 CSV 只能被一个进程写入，别用两个实例改同一份数据。
 
@@ -84,6 +89,20 @@ New-NetFirewallRule -DisplayName "ProjectMonitor 8787" -Direction Inbound -Local
 
 > 零第三方依赖，无需 `npm install`，Node 18+ 即可运行。
 
+### 🔌 DeepSeek Harness 插件方式（v1.7）
+
+把 ProjectMonitor 作为插件嵌入 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的 Web UI：
+
+```bash
+npm run dsh:sync      # 生成插件包内嵌副本（改了 server/、web/ 后必须重跑）
+dsh plugin --profile web add <仓库>\dsh-plugin-projectmonitor
+dsh web               # 重启后访问 http://localhost:<port>/pm/
+```
+
+原理与桌面壳相同（`createServer()` 内嵌进宿主进程，port:0 免冲突），UI 经 `/pm` 路由的 iframe 承载。
+数据目录独立（`%USERPROFILE%\.dsh\projectmonitor-data\`），与桌面版互不干扰。
+详见 `dsh-plugin-projectmonitor/README.md`；契约测试：`npm run test:dsh-plugin`。
+
 ---
 
 ## 它做什么
@@ -108,7 +127,7 @@ New-NetFirewallRule -DisplayName "ProjectMonitor 8787" -Direction Inbound -Local
 
 ### 3. 管理与调度
 - 任务看板（待办 / 进行中 / 已完成 / 阻塞），支持优先级 P0-P2、到期日、验收标准。
-- **AI Harness 探测器**（v1.2 核心）：自动探测本机已安装的 AI 编码 CLI（Claude Code / CodeBuddy / Zcode / Kimi Code / Codex / Gemini / Qwen / Aider），列出每个 Harness 的预设命令模板，一键选用并自动切到 CLI 派发通道。**ProjectMonitor 不自己写代码** —— 它负责编排、上下文组装、提示词生成，然后把执行交给本机最强的 Harness，让 Agent 循环、上下文压缩、代码库索引与错误恢复都跑在最好的实现上。Zcode（智谱 Bigmodel / GLM 系）作为 Electron 应用单独处理 —— 探测器自动定位 `C:\Program Files\ZCode\resources\glm\zcode.cjs` 绝对路径并用 node 引导执行。
+- **AI Harness 探测器**（v1.2 核心）：自动探测本机已安装的 AI 编码 CLI（Claude Code / CodeBuddy / Zcode / Kimi Code / Codex / Gemini / Qwen / Aider / DeepSeek Harness），列出每个 Harness 的预设命令模板，一键选用并自动切到 CLI 派发通道。**ProjectMonitor 不自己写代码** —— 它负责编排、上下文组装、提示词生成，然后把执行交给本机最强的 Harness，让 Agent 循环、上下文压缩、代码库索引与错误恢复都跑在最好的实现上。Zcode（智谱 Bigmodel / GLM 系）作为 Electron 应用单独处理 —— 探测器自动定位 `C:\Program Files\ZCode\resources\glm\zcode.cjs` 绝对路径并用 node 引导执行。DeepSeek Harness 走 `dsh --profile headless` 一次性执行模式派发。
 - **提示词自动生成**：把「任务 + 项目上下文（路径、分支、最近提交、下一步计划、最近改动文件）+ 验收标准」拼成可直接粘贴给任意 AI 编码工具的提示词。三种风格：续作型 / 实现型 / 巡检型。
 - **派发执行**：三种通道
   | 通道 | 说明 | 默认 |
@@ -120,7 +139,19 @@ New-NetFirewallRule -DisplayName "ProjectMonitor 8787" -Direction Inbound -Local
 - **夜间调度**：设置时间窗口（默认 23:00-07:00），在窗口内自动扫描并按优先级派发任务，结果写入 `data/night_runs.csv`。有并发上限与单任务超时保护。提供「立即模拟夜间执行」按钮，不必等到半夜就能验证。
 - **会话 ID 回传**（v1.4）：CLI 派发后自动从输出里解析 Harness 的会话 ID（如 Zcode 的 `sess_xxx`）并写回任务，任务详情中可一键复制。这样 ProjectMonitor 的任务与 Harness 侧的会话就对得上号 —— 在 Harness 的任务列表里能找到本次执行，需要接着上次继续时把它作为 `--resume` 参数即可。解析采用四级降级（整体 JSON → JSONL → 键值正则 → `sess_` 文本兜底），即便工具没开 `--json` 也尽力捞出；只有真正解析到才覆盖，不会因一次失败执行清空历史 ID。
 
-### 4. 远期规划（本期未实现）
+### 4. 目标队列（v1.7）
+- 每个项目一条「想做的功能」队列：逐项录入 → **AI 评估**架构设计、优先级（P0-P2）、复杂度（1-5）、相互依赖 → 用户沟通调整并确认 → 每项生成**可直接复制使用的开发提示词** → 一键转为任务执行。
+- 完全复用派发三通道：`manual`（默认零配置）生成评估提示词供复制到任意 AI 工具，把返回的 JSON 粘回来即解析入库；`cli` / `api` 直接执行评估，结果渲染为**可编辑表单**确认后写回。解析采用三级降级（```json 块 → 首尾花括号 → JSONL 逐行）。
+- 「调整反馈」输入框把用户的话带进下一轮评估提示词，实现与 AI 的多轮沟通；评估的 `overview`（整体架构关系）以横幅展示。
+- 队列项状态流转：待评估 → 已评估 → 已确认 →（转任务）进行中；支持上移/下移排序、放弃（灰显）、删除。仅「已确认」可转为任务。
+- 数据存 `data/feature_queue.csv`，删除项目时级联清理，导出/导入覆盖。
+
+### 5. 项目架构梳理（v1.7）
+- 自动收集项目中的 `.md` 文档（复用扫描的排除规则，README / docs 优先，最多 20 份 / 200KB，`.workbuddy` 等过程目录恒定排除）。
+- 复用派发三通道做架构分析：manual 生成提示词供复制；cli / api 自动执行并把结果写入 `data/architectures.csv`（每项目一行，覆盖更新）。
+- 从 AI 输出中解析「架构说明」+ `mermaid` 代码块，前端用本地 Mermaid 渲染成架构图（按需加载、主题自适应、失败回退原始代码），帮助理解系统模块组成与相互关系。
+
+### 6. 远期规划（本期未实现）
 任务复杂度评估 + 模型编排（方案设计用强模型、编码用便宜模型）→ 见 `docs/05-远期规划-模型编排.md`。
 
 ---
@@ -154,6 +185,8 @@ New-NetFirewallRule -DisplayName "ProjectMonitor 8787" -Direction Inbound -Local
 | `commits.csv` | 提交记录（hash、作者、时间、信息、变更统计） |
 | `scans.csv` | 扫描历史快照（每次扫描的结论与指标） |
 | `night_runs.csv` | 夜间执行记录 |
+| `architectures.csv` | 项目架构分析记录（Markdown 梳理 + Mermaid 图） |
+| `feature_queue.csv` | 目标队列（功能排队 / AI 评估 / 开发提示词 / 转任务） |
 | `settings.csv` | 应用设置（键值表） |
 
 写入采用**原子写**（临时文件 → fsync → rename），并在 `backups/` 自动留存备份（每表最多 50 份，30 分钟节流）。
@@ -169,9 +202,9 @@ ProjectMonitor/
 │   └── build/       打包用图标（icon.ico 多尺寸 + tray.ico）
 ├── server/          本地服务（零依赖 Node）
 │   ├── server.js    入口：CLI 与可嵌入 createServer() 双模式
-│   └── lib/         csv / store / scanner / discover / git / prompt / dispatcher / scheduler
+│   └── lib/         csv / store / scanner / discover / git / prompt / dispatcher / scheduler / architect / queueEval
 ├── web/             前端（index.html + theme.css + app.js）
-├── tools/           构建辅助脚本（make-icons.py 生成图标）
+├── tools/           构建辅助脚本（make-icons.py 生成图标；sync-dsh-plugin.js 同步 dsh 插件内嵌副本）
 ├── docs/            方案与界面设计文档（MD）
 ├── tests/           测试（api-test.js 接口 / desktop-embed.js 嵌入契约 / desktop-main-smoke.js 主进程无 GUI 冒烟）
 ├── data/            CSV 数据（默认不入库，见 .gitignore 说明）
@@ -207,7 +240,7 @@ Electron 主进程 (desktop/main.js)
 
 ```bash
 npm install          # 装 electron / electron-builder（构建期工具）
-npm run dist         # 产出 dist/ProjectMonitor-Setup-1.6.2.exe
+npm run dist         # 产出 dist/ProjectMonitor-Setup-1.7.0.exe
 ```
 
 `dependencies` 恒为空 —— 安装包里不含任何 `node_modules`，服务运行时零第三方依赖。
@@ -288,7 +321,7 @@ node tests/desktop-embed.js
 node tests/desktop-main-smoke.js
 ```
 
-`api-test.js` 覆盖 21 组：健康检查、启动引导、设置读写、项目 CRUD、路径校验、扫描引擎、提交检索、任务与提示词、派发执行、夜间调度、总览仪表盘、数据导出、清理、异常路径、AI Harness 探测、Harness 选用、会话 ID、目录扫描导入、扫描结论生成。
+`api-test.js` 共 28 节：健康检查、启动引导、设置读写、项目 CRUD、路径校验、扫描引擎、提交检索、并发去重、任务与提示词、派发执行、夜间调度、总览仪表盘、数据导出、清理、异常路径、AI Harness 探测、Harness 选用、会话 ID、端到端回写、目录扫描导入、扫描结论生成、系统目录选择器、扫描器排除规则、调度器失败上报、目标队列。
 
 > 测试会真实写 CSV、跑 git 与扫描。若本机已有正在使用的实例，建议另起一个「独立端口 + 独立数据目录」的实例再跑（`tests/api-test.js` 支持传端口），避免动到在用数据。
 
@@ -297,6 +330,22 @@ node tests/desktop-main-smoke.js
 `createWindow` / `createTray` / `refreshTrayMenu` 以及各个菜单回调，**只在真实 GUI 环境才会被执行** —— 接口测试碰不到，`node --check` 只查语法、不查未定义变量。曾经就有一个 `ReferenceError: ICON_ICO is not defined` 因此通过了当时全部 174 项测试、顺利打进安装包，直到用户双击那一刻才弹出错误框。
 
 这个测试给 `require('electron')` 注入一份假实现，在纯 Node 里把 `main.js` 完整加载并触发 `bootstrap`，把窗口创建、图标解析、托盘菜单构建、每个菜单项的回调全部走一遍。任何未定义标识符都会变成一次 `onFatal` → `dialog.showErrorBox`，被测试捕获。**GUI 相关的代码改动，务必跑它。**
+
+当前 **51 项**，除「回调不抛错」之外还钉住这些容易静默失效的点：
+
+| 断言组 | 守住什么 |
+|---|---|
+| 窗口与图标 | 图标路径可解析、窗口参数合法 |
+| 托盘与菜单 | 菜单项齐全、标签里不含 `undefined`/`NaN` |
+| preload / IPC 通道 | `contextBridge` 只暴露白名单 API、**没有把 `ipcRenderer` 本体交出去** |
+| 打包白名单（读 asar） | `files` 里写了 ≠ 真的进了包 —— 直接开箱读 `app.asar` 列表核对，并带一条**恒真自检** |
+| 导入旧数据 | 备份失败必须中止且**目标一个字节不改**；正常导入必须留下「导入前」快照；空目录不留空备份 |
+| 生命周期 | `before-quit` 能优雅收尾并真正退出 |
+| 次级实例（子进程） | 单实例锁被挡下时**不留下 `.starting` 标记**污染下次启动 |
+
+> 两处细节值得记：**asar 在 Windows 下用反斜杠**（`\desktop\preload.js`），断言要先归一化，否则写出恒为假的检查；
+> 导入相关的用例用 `zz_` 前缀的**探针文件名**，因为 `userData\data` 同时被内嵌服务当表目录使用，
+> 拿 `projects.csv` 当探针会被服务按自己的表结构重写掉（第一版就这么假红过一次）。
 
 ---
 
@@ -320,6 +369,13 @@ A：命令行版会自动在 8787-8791 范围内顺延找空闲端口，实际�
 
 **Q：桌面版的数据在哪？和开发目录的是一份吗？**
 A：不是同一份。桌面版数据在 `%APPDATA%\ProjectMonitor\`，开发目录是项目根下的 `data/`。用托盘菜单「导入旧数据…」可从开发目录迁移过去。
+
+**Q：导入旧数据把现有数据盖掉了，能撤回吗？**
+A：能。每次导入前都会把目标目录**整目录快照**到 `%APPDATA%\ProjectMonitor\import-backups\<时间戳>\`，
+把里面的 CSV 复制回 `data\`、再重启服务即可回到导入前。三个要点：
+① 如果备份本身失败，导入会**直接中止**（宁可什么都不做，也不做不可回退的覆盖）；
+② 目标目录原本为空时不产生备份（没有东西可覆盖）；
+③ 备份**不自动清理**，攒多了自行删掉旧的时间戳目录。
 
 **Q：点了窗口的 × 之后，夜间调度还会跑吗？**
 A：会。× 只是把窗口收进托盘，进程不退出，调度器继续工作。真正退出的入口是托盘菜单里的「退出」。若托盘图标创建失败（图标缺失等异常），程序会降级为「关窗即退出」。

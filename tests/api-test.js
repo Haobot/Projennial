@@ -306,6 +306,13 @@ function section(t) { console.log(`\n── ${t} ──`); }
   check('installedCount 与实际一致', r.body.data.installedCount === hs.filter(x => x.installed).length,
     'declared=' + r.body.data.installedCount + ' actual=' + hs.filter(x => x.installed).length);
   check('每个 Harness 都有命令模板', hs.every(x => Array.isArray(x.templates) && x.templates.length > 0));
+  // dsh（DeepSeek Harness）定义回归：headless profile 一次性执行模板必须存在，
+  // 否则 ProjectMonitor 无法把任务派发给 dsh
+  const dshDef = hs.find(x => x.id === 'dsh');
+  check('dsh 定义存在（DeepSeek Harness）', !!dshDef, dshDef && dshDef.name);
+  check('dsh 模板为 headless 一次性执行', !!dshDef && dshDef.templates.some(t => /--profile headless/.test(t.cmd)),
+    dshDef ? dshDef.templates.map(t => t.cmd).join(' | ') : '');
+  check('dsh 标记为内联模式（无 stdin）', !!dshDef && dshDef.stdin === false && dshDef.inline === true);
   check('已安装项都探测到版本号', hs.filter(x => x.installed).every(x => !!x.version),
     hs.filter(x => x.installed).map(x => x.name + ':' + x.version).join(' | '));
   check('返回当前派发配置', !!(r.body.data && r.body.data.current), JSON.stringify(r.body.data.current));

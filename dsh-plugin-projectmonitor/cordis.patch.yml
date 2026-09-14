@@ -1,0 +1,3 @@
+- insert:
+    - id: projectmonitor
+      name: 'dsh-plugin-projectmonitor'
