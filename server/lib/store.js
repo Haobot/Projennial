@@ -50,6 +50,15 @@ const SCHEMA = {
     'scanned_projects', 'executed_tasks', 'succeeded', 'failed',
     'task_ids', 'summary'
   ],
+  architectures: [
+    'id', 'project_id', 'status', 'source_files', 'summary', 'mermaid',
+    'analysis_md', 'channel', 'error', 'created_at', 'updated_at'
+  ],
+  feature_queue: [
+    'id', 'project_id', 'title', 'description', 'status', 'priority', 'complexity',
+    'depends_on', 'ai_summary', 'dev_prompt', 'sort_order', 'assessed_at',
+    'is_demo', 'created_at', 'updated_at'
+  ],
   settings: ['key', 'value', 'updated_at']
 };
 
@@ -59,6 +68,8 @@ const TABLE_FILE = {
   commits: 'commits.csv',
   scans: 'scans.csv',
   night_runs: 'night_runs.csv',
+  architectures: 'architectures.csv',
+  feature_queue: 'feature_queue.csv',
   settings: 'settings.csv'
 };
 

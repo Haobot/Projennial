@@ -11,8 +11,12 @@ const path = require('path');
 const { Store } = require('../lib/store');
 const git = require('../lib/git');
 const scanner = require('../lib/scanner');
+const discover = require('../lib/discover');
+const folderPicker = require('../lib/folderPicker');
 const promptLib = require('../lib/prompt');
 const dispatcher = require('../lib/dispatcher');
+const architect = require('../lib/architect');
+const queueEval = require('../lib/queueEval');
 const harness = require('../lib/harness');
 const { newId, nowStr, fmtDate, todayStr, toInt, toBool, safeJson, trunc, normPath, daysBetween, relTime } = require('../lib/util');
 
@@ -25,6 +29,10 @@ const DEFAULT_SETTINGS = {
   scan_max_files: '20000',
   scan_max_depth: '8',
   scan_exclude: 'node_modules,.git,dist,build,.next,__pycache__,.venv,venv,.idea,.vscode,coverage,.cache,target,bin,obj,.gradle,vendor',
+  discover_root: '',
+  discover_max_depth: '2',
+  discover_stop_at_repo: '1',
+  discover_include_non_git: '0',
   night_enabled: '0',
   night_start: '23:00',
   night_end: '07:00',
@@ -41,6 +49,10 @@ const DEFAULT_SETTINGS = {
 };
 
 const SENSITIVE_KEYS = ['api_key'];
+
+// 目标队列的合法状态与优先级（与 docs/02-数据字典.md 2.5 节一致）
+const QUEUE_STATUS = ['draft', 'evaluated', 'confirmed', 'doing', 'dismissed'];
+const QUEUE_PRIORITY = ['P0', 'P1', 'P2'];
 
 // ---------------- 工具 ----------------
 function ok(res, data) { json(res, 200, { ok: true, data: data === undefined ? null : data }); }
@@ -100,7 +112,8 @@ async function saveSettings(app, patch) {
 }
 
 async function writeLocalConfig(app, patch) {
-  const file = path.join(app.rootDir, 'config.local.json');
+  // 打包后 app.rootDir 指向只读的 app.asar，必须写 configDir（桌面壳注入的可写目录）
+  const file = path.join(app.configDir || app.rootDir, 'config.local.json');
   let cur = {};
   try { cur = JSON.parse(await fsp.readFile(file, 'utf8')); } catch (e) { cur = {}; }
   cur = Object.assign(cur, patch);
@@ -145,7 +158,8 @@ async function seedDemo(app) {
   if (projects.length > 0) return false;
   const now = nowStr();
   const today = todayStr();
-  const root = app.rootDir;
+  // 示例项目指向真实存在的目录：打包后 rootDir 在 asar 内，扫描会失败
+  const root = app.sampleDir || app.rootDir;
 
   const demoProjects = [
     {
@@ -251,7 +265,11 @@ async function handle(req, res, app, urlObj) {
       return ok(res, {
         settings, counts,
         hasProjects: projects.length > 0,
-        themes: app.themes
+        themes: app.themes,
+        // 前端据此决定「浏览…」按钮是否可用、不可用时怎么解释
+        cap: {
+          pickFolder: folderPicker.isSupported()
+        }
       });
     }
 
@@ -269,6 +287,41 @@ async function handle(req, res, app, urlObj) {
         await syncConfig(app);
         if (s.api_key) s.api_key = maskKey(s.api_key);
         return ok(res, s);
+      }
+    }
+
+    // ============ 系统能力：唤起本机「选择文件夹」对话框 ============
+    /**
+     * 只服务「浏览器 / 局域网页面」这一路。桌面版窗口内会走 Electron IPC，不经过这里。
+     *
+     * 为什么必须锁 loopback：这个接口的效果是「在机主屏幕上弹一个窗口」。
+     * 若不限制来源，局域网里任何一台设备点一下就能让机主屏幕弹窗 ——
+     * 既是骚扰，也是社工/钓鱼的起手式。非本机一律 403。
+     */
+    if (pathname === '/api/system/pick-folder') {
+      // 只读探测：能不能唤起、为什么不能、以及当前是否处于测试桩模式。
+      // 让前端与测试都能在「真的弹窗」之前先问清楚。
+      if (method === 'GET') {
+        const sup = folderPicker.isSupported();
+        return ok(res, {
+          supported: sup.ok, reason: sup.reason, message: sup.message,
+          fake: !!process.env.PM_PICKER_FAKE
+        });
+      }
+      if (method === 'POST') {
+        const remote = (req.socket && req.socket.remoteAddress) || '';
+        if (!folderPicker.isLoopback(remote)) {
+          return fail(res, '只能在本机操作：无法从远程设备唤起电脑上的文件夹选择器。可手动粘贴路径，或改用桌面版。', 403);
+        }
+        // 把当前输入框里的值带过去当初始目录（仅当它确实是个存在的目录）
+        const body = await readBody(req);
+        let defaultPath = '';
+        const cand = body && body.defaultPath ? normPath(String(body.defaultPath)) : '';
+        if (cand) {
+          try { if (fs.statSync(cand).isDirectory()) defaultPath = cand; } catch (e) { defaultPath = ''; }
+        }
+        const r = await folderPicker.pickFolder({ defaultPath, title: '选择要扫描的总目录' });
+        return ok(res, r);
       }
     }
 
@@ -351,6 +404,95 @@ async function handle(req, res, app, urlObj) {
       }
     }
 
+    // ============ 目录扫描导入（给一个总目录，发现旗下的子项目）============
+    // 只读：遍历子目录识别 git 仓库，不入库、不修改被扫描目录里的任何文件。
+    if (pathname === '/api/projects/discover' && method === 'POST') {
+      const b = await readBody(req);
+      const root = normPath(b.root);
+      if (!root) return fail(res, '请填写要扫描的总目录');
+      const projects = await app.store.read('projects');
+      const r = await discover.findProjects(root, {
+        maxDepth: toInt(b.maxDepth, 2),
+        stopAtRepo: b.stopAtRepo !== false,
+        includeNonGit: !!b.includeNonGit,
+        withGit: b.withGit !== false,
+        existingPaths: projects.map(p => p.folder_path)
+      });
+      // 记住本次用的参数与目录，下次打开弹窗直接复用
+      if (r.valid) {
+        await saveSettings(app, {
+          discover_root: root,
+          discover_max_depth: String(toInt(b.maxDepth, 2)),
+          discover_stop_at_repo: b.stopAtRepo !== false ? '1' : '0',
+          discover_include_non_git: b.includeNonGit ? '1' : '0'
+        });
+      }
+      return ok(res, r);
+    }
+
+    // 批量导入发现到的项目（按 folder_path 去重，可选导入后立即扫描）
+    if (pathname === '/api/projects/import' && method === 'POST') {
+      const b = await readBody(req);
+      const list = Array.isArray(b.items) ? b.items : [];
+      if (!list.length) return fail(res, '没有选中任何项目');
+
+      const now = nowStr();
+      const rows = [];
+      const picked = new Set();   // 本次请求内的去重（同一路径只导一次）
+      let invalid = 0;
+      for (const it of list) {
+        const fp = normPath(it && it.folder_path);
+        if (!fp) { invalid++; continue; }
+        const key = discover.normKey(fp);
+        if (picked.has(key)) continue;
+        picked.add(key);
+        const isNonGit = it && it.is_git === false;
+        rows.push({
+          id: '',
+          name: String((it && it.name) || path.basename(fp) || fp).trim().slice(0, 120) || path.basename(fp) || fp,
+          folder_path: fp,
+          repo_url: String((it && it.repo_url) || ''),
+          repo_type: isNonGit ? 'none' : 'git',
+          category: String(b.category || ''),
+          tags: String(b.tags || (isNonGit ? '自动发现,非git' : '自动发现')),
+          priority: String(b.priority || 'P1'),
+          status: 'active',
+          goal: '', next_action: '',
+          scan_enabled: 1, is_demo: 0,
+          created_at: now, updated_at: now
+        });
+      }
+      if (!rows.length) return fail(res, '选中的项目路径都为空');
+
+      // 以「导入前后差集」判定真正新增的项目，避免把已存在的项目重复计入
+      const before = new Set((await app.store.read('projects')).map(p => discover.normKey(p.folder_path)));
+      const added = await app.store.append('projects', rows, { dedupeKey: 'folder_path' });
+      const after = await app.store.read('projects');
+      const created = after.filter(p => !before.has(discover.normKey(p.folder_path)));
+
+      // 首轮扫描（读被扫描项目，只读）
+      let scan = null;
+      if (b.scan !== false && created.length) {
+        try {
+          const results = await app.withCtx((ctx) => scanner.scanAll(created, ctx, 'manual', 3));
+          scan = {
+            total: results.length,
+            ok: results.filter(x => x.ok).length,
+            failed: results.filter(x => !x.ok).map(x => ({ name: x.name, error: x.error }))
+          };
+        } catch (e) {
+          scan = { total: 0, ok: 0, failed: [{ name: '(全部)', error: String((e && e.message) || e) }] };
+        }
+      }
+
+      return ok(res, {
+        added,
+        skipped: rows.length - added + invalid,
+        created: created.map(p => ({ id: p.id, name: p.name, folder_path: p.folder_path })),
+        scan
+      });
+    }
+
     if (pathname === '/api/scan/all') {
       if (method === 'POST') {
         const projects = (await app.store.read('projects')).filter(p => toBool(p.scan_enabled) && p.status !== 'archived');
@@ -386,6 +528,8 @@ async function handle(req, res, app, urlObj) {
         await app.store.remove('tasks', r => r.project_id === id);
         await app.store.remove('scans', r => r.project_id === id);
         await app.store.remove('commits', r => r.project_id === id);
+        await app.store.remove('architectures', r => r.project_id === id);
+        await app.store.remove('feature_queue', r => r.project_id === id);
         return ok(res, { deleted: n });
       }
       if (sub === 'scan' && method === 'POST') {
@@ -398,6 +542,69 @@ async function handle(req, res, app, urlObj) {
         let list = (await app.store.read('commits')).filter(c => c.project_id === id);
         if (q) list = list.filter(c => String(c.message).toLowerCase().includes(q));
         return ok(res, list);
+      }
+      if (sub === 'architecture' && method === 'GET') {
+        const rows = await app.store.read('architectures');
+        const record = rows.filter(r => r.project_id === id)
+          .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))[0] || null;
+        // .md 清单预览：让用户在点「开始分析」前知道将喂给 AI 哪些文档
+        let mdPreview = { fileCount: 0, totalBytes: 0, truncated: false, files: [] };
+        try {
+          const collected = await architect.collectMarkdown(project, app.config);
+          mdPreview = {
+            fileCount: collected.files.length,
+            totalBytes: collected.files.reduce((n, f) => n + f.content.length, 0),
+            truncated: collected.truncated,
+            files: collected.files.map(f => f.relPath)
+          };
+        } catch (e) { /* 预览失败不阻断，POST 时再报 */ }
+        return ok(res, { record, mdPreview });
+      }
+      if (sub === 'architecture' && method === 'POST') {
+        const settings = await getSettings(app);
+        const collected = await architect.collectMarkdown(project, app.config);
+        if (!collected.files.length) return fail(res, '项目中未找到 Markdown 文档（.md），无法做架构梳理');
+        const prompt = architect.buildPrompt(project, collected.files, settings);
+        const channel = settings.dispatch_channel || 'manual';
+
+        // manual 通道不做外部调用：只把提示词交回前端展示，供复制到 AI 工具
+        if (channel === 'manual') {
+          return ok(res, { prompt, channel, record: null });
+        }
+
+        const res2 = await app.withCtx((ctx) => dispatcher.dispatch({
+          channel,
+          prompt,
+          cwd: project.folder_path,
+          project, task: null,
+          config: app.config,
+          configLocal: app.configLocal,
+          apiKey: (app.configLocal || {}).apiKey,
+          cliCommand: settings.cli_command,
+          apiBaseUrl: settings.api_base_url,
+          apiModel: settings.api_model,
+          timeoutMin: toInt(settings.cli_timeout_min, 20)
+        }));
+        const parsed = architect.extractMermaid(res2.output || '');
+        const okRun = !!(res2.ok && parsed.mermaid);
+        const now = nowStr();
+        const existing = (await app.store.read('architectures')).filter(r => r.project_id === id)
+          .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))[0];
+        const record = {
+          id: existing ? existing.id : newId(),
+          project_id: id,
+          status: okRun ? 'done' : 'failed',
+          source_files: JSON.stringify(collected.files.map(f => f.relPath)),
+          summary: okRun ? parsed.summary : '',
+          mermaid: okRun ? parsed.mermaid : '',
+          analysis_md: parsed.raw,
+          channel,
+          error: okRun ? '' : (res2.error || (res2.ok ? 'AI 输出中未找到合法的 mermaid 代码块' : '派发执行失败')),
+          created_at: existing ? existing.created_at : now,
+          updated_at: now
+        };
+        await app.store.upsert('architectures', 'project_id', id, record);
+        return ok(res, { record, result: res2 });
       }
     }
 
@@ -554,6 +761,171 @@ async function handle(req, res, app, urlObj) {
       }
     }
 
+    // ============ 目标队列（Feature Queue，v1.7）============
+    // 定位：把「想做的功能」逐项排队 → AI 评估优先级/复杂度/依赖 → 用户确认 → 生成开发提示词。
+    // evaluate / apply 必须注册在 /api/queue/:id 通用分支之前，否则会被当成 id 查不到而 404。
+    if (pathname === '/api/queue' && method === 'GET') {
+      const pid = urlObj.searchParams.get('project_id') || '';
+      let list = await app.store.read('feature_queue');
+      if (pid) list = list.filter(q => q.project_id === pid);
+      list = list.slice().sort((a, b) =>
+        (toInt(a.sort_order, 0) - toInt(b.sort_order, 0)) || String(a.created_at).localeCompare(String(b.created_at)));
+      return ok(res, list);
+    }
+
+    if (pathname === '/api/queue' && method === 'POST') {
+      const b = await readBody(req);
+      if (!b.project_id) return fail(res, '必须选择所属项目');
+      if (!b.title || !String(b.title).trim()) return fail(res, '功能标题不能为空');
+      const projects = await app.store.read('projects');
+      if (!projects.find(p => p.id === b.project_id)) return fail(res, '项目不存在', 404);
+      const now = nowStr();
+      const siblings = (await app.store.read('feature_queue')).filter(q => q.project_id === b.project_id);
+      const row = {
+        id: '',
+        project_id: b.project_id,
+        title: String(b.title).trim(),
+        description: String(b.description || ''),
+        status: 'draft', priority: '', complexity: 0,
+        depends_on: '', ai_summary: '', dev_prompt: '',
+        sort_order: siblings.length + 1,
+        assessed_at: '',
+        is_demo: 0, created_at: now, updated_at: now
+      };
+      await app.store.append('feature_queue', [row]);
+      const rows = await app.store.read('feature_queue');
+      return ok(res, rows[rows.length - 1]);
+    }
+
+    if (pathname === '/api/queue/evaluate' && method === 'POST') {
+      const b = await readBody(req);
+      const pid = String(b.project_id || '');
+      if (!pid) return fail(res, '必须指定项目');
+      const projects = await app.store.read('projects');
+      const project = projects.find(p => p.id === pid);
+      if (!project) return fail(res, '项目不存在', 404);
+      // 已放弃的项不再参与评估
+      const items = (await app.store.read('feature_queue')).filter(q => q.project_id === pid && q.status !== 'dismissed');
+      if (!items.length) return fail(res, '该项目的目标队列为空（或已全部放弃），请先添加功能');
+      const settings = await getSettings(app);
+      const channel = settings.dispatch_channel || 'manual';
+      const prompt = queueEval.buildEvalPrompt(project, items, String(b.feedback || ''), promptLib.buildVars(project, null));
+
+      // manual 通道不做外部调用：只把评估提示词交回前端展示，供复制到任意 AI 工具
+      if (channel === 'manual') {
+        return ok(res, { channel, prompt });
+      }
+
+      // api / cli：直接派发评估（自带超时、密钥只读 config.local.json），cwd 用项目 folder_path（若存在）
+      const res2 = await app.withCtx((ctx) => dispatcher.dispatch({
+        channel,
+        prompt,
+        cwd: project.folder_path,
+        project, task: null,
+        config: app.config,
+        configLocal: app.configLocal,
+        apiKey: (app.configLocal || {}).apiKey,
+        cliCommand: settings.cli_command,
+        apiBaseUrl: settings.api_base_url,
+        apiModel: settings.api_model,
+        timeoutMin: toInt(settings.cli_timeout_min, 20)
+      }));
+      if (!res2.ok) {
+        return fail(res, `评估执行失败（${channel}）：${trunc(String(res2.error || ''), 300)}`, 502);
+      }
+      const assessment = queueEval.parseAssessment(res2.output || '');
+      if (!assessment) {
+        // 解析失败不静默：带回原始输出片段，前端降级为 manual 粘贴流程
+        return ok(res, {
+          channel, ok: false, prompt,
+          error: '无法从 AI 输出中解析出结构化评估结果，请把原始输出粘回来人工应用',
+          rawOutput: trunc(String(res2.output || ''), 2000)
+        });
+      }
+      return ok(res, { channel, ok: true, prompt, assessment, durationMs: res2.durationMs });
+    }
+
+    if (pathname === '/api/queue/apply' && method === 'POST') {
+      const b = await readBody(req);
+      const pid = String(b.project_id || '');
+      if (!pid) return fail(res, '必须指定项目');
+      // assessment 可以是前端编辑过的对象，也可以是 AI 返回的原文（字符串，服务端容错解析）
+      let assessment = b.assessment;
+      if (typeof assessment === 'string') assessment = queueEval.parseAssessment(assessment);
+      if (!assessment || !Array.isArray(assessment.items)) {
+        return fail(res, '评估结果无法解析：请检查粘贴的 JSON 是否完整（需要含 items 数组）');
+      }
+      const items = (await app.store.read('feature_queue')).filter(q => q.project_id === pid);
+      if (!items.length) return fail(res, '该项目的目标队列为空');
+      const { applied, unmatched, overview } = queueEval.matchAndApply(items, assessment);
+      for (const a of applied) {
+        await app.store.update('feature_queue', r => r.id === a.id, a.patch);
+      }
+      return ok(res, { applied: applied.length, unmatched, overview });
+    }
+
+    if (seg[0] === 'api' && seg[1] === 'queue' && seg[2]) {
+      const id = seg[2];
+      const sub = seg[3] || '';
+      const rows = await app.store.read('feature_queue');
+      const item = rows.find(q => q.id === id);
+      if (!item) return fail(res, '队列项不存在', 404);
+
+      if (!sub && method === 'PATCH') {
+        const b = await readBody(req);
+        const patch = {};
+        for (const f of ['title', 'description', 'status', 'priority', 'depends_on', 'ai_summary', 'dev_prompt']) {
+          if (b[f] !== undefined) patch[f] = String(b[f]);
+        }
+        if (b.complexity !== undefined) patch.complexity = Math.max(0, Math.min(5, toInt(b.complexity, 0)));
+        if (b.sort_order !== undefined) patch.sort_order = toInt(b.sort_order, toInt(item.sort_order, 0));
+        if (patch.title !== undefined && !patch.title.trim()) return fail(res, '功能标题不能为空');
+        if (patch.status !== undefined && !QUEUE_STATUS.includes(patch.status)) {
+          return fail(res, '非法状态：' + patch.status);
+        }
+        if (patch.priority !== undefined && patch.priority !== '' && !QUEUE_PRIORITY.includes(patch.priority)) {
+          return fail(res, '非法优先级：' + patch.priority);
+        }
+        await app.store.update('feature_queue', r => r.id === id, patch);
+        const rows2 = await app.store.read('feature_queue');
+        return ok(res, rows2.find(q => q.id === id));
+      }
+      if (!sub && method === 'DELETE') {
+        const n = await app.store.remove('feature_queue', r => r.id === id);
+        return ok(res, { deleted: n });
+      }
+      if (sub === 'confirm' && method === 'POST') {
+        await app.store.update('feature_queue', r => r.id === id, { status: 'confirmed' });
+        const rows2 = await app.store.read('feature_queue');
+        return ok(res, rows2.find(q => q.id === id));
+      }
+      if (sub === 'to-task' && method === 'POST') {
+        // 转任务仅在「已确认」后允许：评估建议 → 用户拍板 → 才进入执行队列
+        if (item.status !== 'confirmed') {
+          return fail(res, '仅「已确认」的队列项才能转为任务，请先确认该项评估结果');
+        }
+        const now = nowStr();
+        const row = {
+          id: '',
+          project_id: item.project_id,
+          title: item.title,
+          type: 'requirement',
+          priority: QUEUE_PRIORITY.includes(item.priority) ? item.priority : 'P1',
+          status: 'todo',
+          goal: item.description || item.ai_summary || '',
+          acceptance: '', due: '', model_hint: '',
+          complexity: toInt(item.complexity, 0),
+          dispatch_channel: '',
+          run_count: 0, is_demo: 0, created_at: now, updated_at: now
+        };
+        await app.store.append('tasks', [row]);
+        await app.store.update('feature_queue', r => r.id === id, { status: 'doing' });
+        const tasks2 = await app.store.read('tasks');
+        const rows2 = await app.store.read('feature_queue');
+        return ok(res, { task: tasks2[tasks2.length - 1], item: rows2.find(q => q.id === id) });
+      }
+    }
+
     // ============ 总览 ============
     if (pathname === '/api/dashboard' && method === 'GET') {
       const projects = (await app.store.read('projects'));
@@ -626,7 +998,7 @@ async function handle(req, res, app, urlObj) {
     // ============ 数据管理 ============
     if (pathname === '/api/export' && method === 'GET') {
       const out = {};
-      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'settings']) {
+      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'architectures', 'feature_queue', 'settings']) {
         out[t] = await app.store.read(t);
       }
       const settings = await getSettings(app);
@@ -638,7 +1010,7 @@ async function handle(req, res, app, urlObj) {
     if (pathname === '/api/import' && method === 'POST') {
       const b = await readBody(req, 20 * 1024 * 1024);
       let n = 0;
-      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs']) {
+      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'feature_queue']) {
         if (Array.isArray(b[t]) && b[t].length) { await app.store.append(t, b[t]); n += b[t].length; }
       }
       return ok(res, { imported: n });

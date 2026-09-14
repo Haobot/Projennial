@@ -7,6 +7,7 @@
  */
 
 const http = require('http');
+const architect = require('../server/lib/architect');
 const PORT = parseInt(process.argv[2], 10) || 8787;
 const HOST = '127.0.0.1';
 
@@ -16,8 +17,13 @@ const failures = [];
 function req(method, path, body) {
   return new Promise((resolve, reject) => {
     const data = body ? Buffer.from(JSON.stringify(body)) : null;
+    // ⚠️ 只编码路径里**原始的**非 ASCII 字符，绝不能对整串再跑一次 encodeURI：
+    // 调用方给中文查询值用的是 encodeURIComponent，已经编好了；再 encodeURI 一次会把
+    // `%` 变成 `%25`（双重编码），服务端只解码一次，拿到的就是字面量 "%E6%A1%8C..."
+    // → 中文关键词永远查不到。2026-09-14 撞上：样例库里最新提交以「桌面壳」开头，
+    // 第 7 组「关键词检索有结果」才第一次变红（此前最新提交是 "v1.4…"，纯 ASCII 掩盖了它）。
     let safePath;
-    try { safePath = encodeURI(path); } catch (e) { safePath = path; }
+    try { safePath = path.replace(/[^\x21-\x7E]/gu, (c) => encodeURIComponent(c)); } catch (e) { safePath = path; }
     const r = http.request({
       host: HOST, port: PORT, path: safePath, method,
       headers: data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}
@@ -110,6 +116,13 @@ function section(t) { console.log(`\n── ${t} ──`); }
   check('扫描后文件数 > 0', scanned && scanned.file_count > 0, 'file_count=' + (scanned && scanned.file_count));
   check('扫描后健康度已计算', scanned && scanned.health >= 0 && scanned.health <= 100, 'health=' + (scanned && scanned.health));
   check('扫描后生成结论', scanned && String(scanned.auto_summary || '').length > 5, (scanned && scanned.auto_summary || '').slice(0, 80));
+  // 曾经这里只断言"长度 > 5"，于是"路径无效，无法扫描。…"（22 字）能一路绿灯 ——
+  // 而实际缺陷正是 buildSummary 取错字段名，把**每一次**扫描结论都写成了这句话。
+  // 断言必须能识别"内容是不是那回事"，否则等于没有断言。
+  check('结论是真实内容而非「路径无效」兜底',
+    scanned && scanned.auto_summary !== '路径无效，无法扫描。请检查文件夹是否已被移动或删除。'
+    && /健康度 \d+/.test(scanned.auto_summary || '') && !/NaN/.test(scanned.auto_summary || ''),
+    (scanned && scanned.auto_summary || '').slice(0, 120));
   check('记录了最近修改文件', scanned && Array.isArray(scanned.recent_files) && scanned.recent_files.length > 0);
 
   const gitProj = r.body.data.find(p => p.name === 'ProjectMonitor 控制台本体');
@@ -219,11 +232,58 @@ function section(t) { console.log(`\n── ${t} ──`); }
   check('导出含 projects 表', Array.isArray(r.body.data.projects));
   check('导出不含 api_key', !('api_key' in (r.body.data.settings_map || {})));
 
+  // 12b 架构梳理
+  section('12b. 架构梳理');
+  // extractMermaid 解析（单元级）
+  const em = architect.extractMermaid('## 架构说明\n\n系统分三层。\n\n```mermaid\nflowchart TD\n  A --> B\n```\n');
+  check('extractMermaid 解析代码块', em.mermaid.indexOf('flowchart TD') >= 0, em.mermaid.slice(0, 60));
+  check('extractMermaid 解析说明', em.summary.indexOf('三层') >= 0, em.summary.slice(0, 60));
+  const em2 = architect.extractMermaid('没有任何围栏的输出');
+  check('extractMermaid 无围栏时为空', em2.mermaid === '');
+  const em3 = architect.extractMermaid('```mermaid\ngraph TD\nA-->B\n```\n中间文字\n```mermaid\ngraph TD\nC-->D\n```');
+  check('extractMermaid 多围栏取第一个', em3.mermaid.indexOf('A-->B') >= 0 && em3.mermaid.indexOf('C-->D') < 0);
+
+  // 无 .md 的项目 → 400（testPid 指向 web/ 目录，里面没有 .md）
+  r = await req('POST', '/api/projects/' + testPid + '/architecture');
+  check('无 .md 项目返回 400', r.status === 400 && r.body.ok === false, JSON.stringify(r.body).slice(0, 120));
+  r = await req('GET', '/api/projects/' + testPid + '/architecture');
+  check('GET architecture 成功', r.body.ok === true);
+  check('无记录时 record 为 null', r.body.data.record === null);
+  check('无 .md 时预览文件数为 0', r.body.data.mdPreview && r.body.data.mdPreview.fileCount === 0);
+
+  // 有 .md 的项目（仓库根目录：README + docs/）
+  r = await req('POST', '/api/projects', { name: '__架构测试__', folder_path: 'C:\\NAS\\HWP-HDD\\_dev-NAS\\OPC\\ProjectMonitor', priority: 'P2' });
+  const archPid = r.body.ok && r.body.data ? r.body.data.id : null;
+  check('创建架构测试项目', !!archPid, JSON.stringify(r.body).slice(0, 160));
+
+  r = await req('GET', '/api/projects/' + archPid + '/architecture');
+  const prevFiles = (r.body.data.mdPreview || {}).files || [];
+  check('预览发现 README', prevFiles.some(f => /readme/i.test(f)), JSON.stringify(prevFiles));
+  check('预览发现 docs 文档', prevFiles.some(f => f.indexOf('docs/') === 0), JSON.stringify(prevFiles));
+
+  // 默认 manual 通道：只生成提示词，不落库
+  r = await req('POST', '/api/projects/' + archPid + '/architecture');
+  const ap = (r.body.data || {}).prompt || '';
+  check('manual 通道返回提示词', r.body.ok && ap.length > 100, 'len=' + ap.length);
+  check('提示词含文档围栏', ap.indexOf('```markdown') >= 0);
+  check('提示词含输出格式要求', ap.indexOf('架构说明') >= 0 && ap.indexOf('mermaid') >= 0);
+  check('manual 通道不返回记录', r.body.data.record === null);
+  r = await req('GET', '/api/projects/' + archPid + '/architecture');
+  check('manual 通道不落库', r.body.data.record === null);
+
+  // 404：项目不存在
+  r = await req('GET', '/api/projects/__nope__/architecture');
+  check('项目不存在返回 404', r.status === 404 && r.body.ok === false);
+
   // 13 清理测试项目
   section('13. 清理');
   if (testPid) {
     r = await req('DELETE', '/api/projects/' + testPid);
     check('删除测试项目成功', r.body.ok && r.body.data.deleted === 1, JSON.stringify(r.body.data));
+  }
+  if (archPid) {
+    r = await req('DELETE', '/api/projects/' + archPid);
+    check('删除架构测试项目成功', r.body.ok && r.body.data.deleted === 1, JSON.stringify(r.body.data));
   }
   r = await req('GET', '/api/projects');
   check('项目数恢复', r.body.data.length === projectCount, '实际 ' + r.body.data.length);
@@ -322,6 +382,500 @@ function section(t) { console.log(`\n── ${t} ──`); }
   // 还原：命令模板 + 清掉测试写入的会话 ID，避免污染示例数据
   await req('POST', '/api/settings', { cli_command: origCmd2 || '', dispatch_channel: 'manual' });
   await req('PUT', '/api/tasks/' + anyTask.id, { session_id: '' });
+
+  // 20 目录扫描导入（总目录 → 子目录 → git 项目）
+  //    在系统临时目录里现造几个目录/仓库做黑盒验证，跑完即删，不写回项目目录。
+  section('20. 目录扫描导入');
+  const osMod = require('os');
+  const fsMod = require('fs');
+  const pathMod = require('path');
+  const cpMod = require('child_process');
+
+  const tmpRoot = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'pm-discover-test-'));
+  const mkDir = (rel, files) => {
+    const dir = pathMod.join(tmpRoot, rel);
+    fsMod.mkdirSync(dir, { recursive: true });
+    for (const f of files) fsMod.writeFileSync(pathMod.join(dir, f), 'x\n');
+    return dir;
+  };
+  const gitRun = (cwd, args) => {
+    try { cpMod.execFileSync('git', args, { cwd, stdio: 'ignore' }); return true; }
+    catch (e) { return false; }
+  };
+  const repoA = mkDir('repo-a', ['README.md', 'index.js']);
+  const repoB = mkDir('repo-b', ['README.md']);
+  const plainApp = mkDir('plain-app', ['package.json', 'index.js']);
+  mkDir('junk', ['random.txt']);
+  mkDir(pathMod.join('node_modules', 'should-be-skipped'), ['package.json']);
+  let gitOk = gitRun(repoA, ['init']);
+  gitOk = gitRun(repoB, ['init']) && gitOk;
+  if (gitOk) {
+    gitRun(repoA, ['-c', 'user.email=t@t', '-c', 'user.name=t', 'add', '-A']);
+    gitRun(repoA, ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-m', '初始提交']);
+  }
+  check('测试环境 git 可用', gitOk, 'git init 失败，后续发现断言已跳过');
+
+  if (gitOk) {
+    r = await req('POST', '/api/projects/discover', { root: tmpRoot, maxDepth: 2, stopAtRepo: true, includeNonGit: false });
+    check('扫描总目录成功', r.body.ok && r.body.data.valid === true, JSON.stringify(r.body).slice(0, 200));
+    const dItems = (r.body.data.items) || [];
+    check('识别出 2 个 git 仓库', dItems.filter(x => x.isGit).length === 2, JSON.stringify(dItems.map(x => x.name)));
+    check('未勾选时不收录非 git 目录', !dItems.some(x => x.name === 'plain-app' || x.name === 'junk'));
+    check('node_modules 已被跳过', !dItems.some(x => String(x.path).indexOf('node_modules') >= 0));
+    check('读到分支与最近提交', dItems.some(x => x.name === 'repo-a' && !!x.branch && x.lastCommit === '初始提交'),
+      JSON.stringify(dItems.map(x => [x.name, x.branch, x.lastCommit])));
+    check('未入库项目 already=false', dItems.every(x => x.already === false));
+
+    r = await req('POST', '/api/projects/discover', { root: tmpRoot, maxDepth: 2, includeNonGit: true });
+    const dItems2 = (r.body.data.items) || [];
+    check('勾选含非 git 时收录特征目录', dItems2.some(x => x.name === 'plain-app' && x.isGit === false),
+      JSON.stringify(dItems2.map(x => x.name)));
+    check('无特征文件的目录仍不收录', !dItems2.some(x => x.name === 'junk'));
+
+    r = await req('POST', '/api/projects/discover', { root: pathMod.join(tmpRoot, '不存在的子目录') });
+    check('无效总目录返回 valid=false 且带原因',
+      r.body.ok && r.body.data.valid === false && String(r.body.data.message || '').length > 0,
+      JSON.stringify(r.body.data).slice(0, 140));
+    r = await req('POST', '/api/projects/discover', { root: '' });
+    check('空总目录被拒绝', r.body.ok === false);
+    r = await req('GET', '/api/settings');
+    check('上次扫描目录已被记住', r.body.data.discover_root === tmpRoot, '实际=' + r.body.data.discover_root);
+
+    // 导入（含首轮扫描）
+    r = await req('POST', '/api/projects/import', {
+      items: [
+        { name: '测试·repo-a', folder_path: repoA, is_git: true },
+        { name: '测试·plain', folder_path: plainApp, is_git: false }
+      ],
+      priority: 'P2', tags: '__自动导入测试__', scan: true
+    });
+    check('批量导入 2 个项目', r.body.ok && r.body.data.added === 2, JSON.stringify(r.body).slice(0, 260));
+    const impCreated = (r.body.data.created) || [];
+    check('created 回传新增项目', impCreated.length === 2, JSON.stringify(impCreated.map(x => x.name)));
+    check('导入后首轮扫描全部成功',
+      r.body.data.scan && r.body.data.scan.total === 2 && r.body.data.scan.ok === 2,
+      JSON.stringify(r.body.data.scan));
+
+    r = await req('GET', '/api/projects');
+    const impA = r.body.data.find(x => x.folder_path === repoA);
+    check('导入项目已入库并带上优先级/标签',
+      impA && impA.tags === '__自动导入测试__' && impA.priority === 'P2',
+      JSON.stringify(impA && { tags: impA.tags, priority: impA.priority }));
+    check('导入项目已被扫描出结论',
+      impA && parseInt(impA.file_count, 10) > 0 && String(impA.auto_summary || '').indexOf('首次扫描') === 0,
+      'file_count=' + (impA && impA.file_count) + ' summary=' + (impA && impA.auto_summary));
+
+    // 二次扫描：必须给出真实的增量结论（顺带守住 buildSummary 字段名错位的老 bug）
+    fsMod.writeFileSync(pathMod.join(repoA, 'added-later.js'), 'y\n');
+    const repoAId = ((impCreated || []).find(x => x.name === '测试·repo-a') || {}).id;
+    r = await req('POST', '/api/projects/' + repoAId + '/scan');
+    check('二次扫描成功', r.body.ok && r.body.data.result && r.body.data.result.path_valid === 1,
+      JSON.stringify(r.body).slice(0, 180));
+    const sum2 = (r.body.data.result || {}).summary || '';
+    check('二次扫描结论含真实增量（文件数 +1）', /文件数 \+1/.test(sum2), sum2);
+    check('二次扫描结论不含 NaN / 路径无效', !/NaN/.test(sum2) && sum2.indexOf('路径无效') < 0, sum2);
+
+    // 再扫一遍：已入库的应被标记，避免重复导入
+    r = await req('POST', '/api/projects/discover', { root: tmpRoot, maxDepth: 2, stopAtRepo: true });
+    const dMap = {};
+    ((r.body.data.items) || []).forEach(x => { dMap[x.name] = x; });
+    check('已入库项目标记 already=true', !!(dMap['repo-a'] && dMap['repo-a'].already === true),
+      JSON.stringify(((r.body.data.items) || []).map(x => [x.name, x.already])));
+    check('未入库项目标记 already=false', !!(dMap['repo-b'] && dMap['repo-b'].already === false));
+
+    // 去重与边界
+    r = await req('POST', '/api/projects/import', { items: [{ name: '重复', folder_path: repoA }], scan: false });
+    check('重复路径被去重', r.body.ok && r.body.data.added === 0, JSON.stringify(r.body.data || {}).slice(0, 160));
+    r = await req('POST', '/api/projects/import', { items: [{ name: 'x', folder_path: repoA }, { name: 'y', folder_path: repoA }], scan: false });
+    check('同一请求内重复路径只算一次', r.body.ok && r.body.data.added === 0);
+    r = await req('POST', '/api/projects/import', { items: [] });
+    check('空清单被拒绝', r.body.ok === false);
+    r = await req('POST', '/api/projects/import', { items: [{ name: 'z', folder_path: '   ' }] });
+    check('空路径被拒绝', r.body.ok === false);
+
+    for (const it of impCreated) await req('DELETE', '/api/projects/' + it.id);
+  }
+  try { fsMod.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { }
+  r = await req('GET', '/api/projects');
+  check('导入测试项目已全部清理', r.body.data.length === projectCount, '实际 ' + r.body.data.length);
+
+  // 21 扫描结论生成（纯函数，不依赖服务）
+  //    守住"buildSummary 取错字段名 → 每次结论都写成『路径无效』"的老 bug：
+  //    它不抛异常、不影响其它指标，只让结论字段静默失真，靠端到端断言容易漏。
+  section('21. 扫描结论生成');
+  const scannerLib = require('../server/lib/scanner');
+  const H = { score: 82, label: '健康' };
+  const baseResult = {
+    path_valid: 1, file_count: 230, code_lines: 13414, is_git: 1, dirty_count: 0,
+    ahead: 1, behind: 0, last_commit_hash: 'aaa', last_commit_msg: 'v1.4 会话 ID 回传',
+    recent_files: [{ path: 'C:\\p\\server\\scanner.js', mtime: '', size: 1 }]
+  };
+  const ss1 = scannerLib.buildSummary(baseResult, null, H);
+  check('首次扫描结论含真实文件数与代码行', ss1.indexOf('首次扫描：共 230 个文件、约 13414 行代码') === 0, ss1);
+  check('首次扫描结论含最近提交与健康度',
+    ss1.indexOf('最近提交「v1.4 会话 ID 回传」') >= 0 && ss1.indexOf('健康度 82（健康）') >= 0, ss1);
+  check('首次扫描结论不是「路径无效」兜底', ss1.indexOf('路径无效') < 0, ss1);
+
+  const ss2 = scannerLib.buildSummary(Object.assign({}, baseResult, {
+    file_count: 232, code_lines: 13417, last_commit_hash: 'ccc', last_commit_msg: '新增扫描引擎',
+    dirty_count: 3, behind: 2
+  }), { file_count: '230', code_lines: '13414', last_commit_hash: 'aaa' }, H);
+  check('增量结论给出带符号的差值', ss2.indexOf('文件数 +2、代码行 +3') >= 0, ss2);
+  check('增量结论识别新增提交与最近改动',
+    ss2.indexOf('新增提交 新增扫描引擎') >= 0 && ss2.indexOf('最近改动集中在 scanner.js') >= 0, ss2);
+  check('增量结论含工作区与远端状态',
+    ss2.indexOf('有 3 个文件未提交') >= 0 && ss2.indexOf('落后远端 2 个提交') >= 0, ss2);
+  check('增量结论含健康度', ss2.indexOf('健康度 82（健康）') >= 0, ss2);
+  check('任何结论都不含 NaN', !/NaN/.test(ss1) && !/NaN/.test(ss2), ss1 + ' | ' + ss2);
+
+  const ss3 = scannerLib.buildSummary(Object.assign({}, baseResult, { path_valid: 0 }), null, H);
+  check('路径无效时才给出路径无效提示',
+    ss3 === '路径无效，无法扫描。请检查文件夹是否已被移动或删除。', ss3);
+  const ss4 = scannerLib.buildSummary({ pathValid: true, fileCount: 5, codeLines: 9, isGit: false, dirtyTotal: 0 }, null, H);
+  check('兼容历史驼峰字段且不算出 NaN', ss4.indexOf('共 5 个文件') >= 0 && !/NaN/.test(ss4), ss4);
+
+  // 22 系统目录选择器（唤起本机「选择文件夹」窗口）
+  //    ⚠️ 这个接口的效果是「在屏幕上弹一个模态窗口」。测试**绝不能**让它真弹 ——
+  //    真弹出来会挂住整个用例，直到有人去点一下关闭。
+  //    因此顺序是：先 GET 探测能力与是否处于测试桩模式，确认是桩才走 POST 成功路径。
+  section('22. 系统目录选择器');
+  r = await req('GET', '/api/bootstrap');
+  check('bootstrap 下发 pickFolder 能力', !!(r.body.data && r.body.data.cap && r.body.data.cap.pickFolder
+    && typeof r.body.data.cap.pickFolder.ok === 'boolean'), JSON.stringify(r.body.data && r.body.data.cap));
+
+  r = await req('GET', '/api/system/pick-folder');
+  check('GET /api/system/pick-folder 能力探测成功', r.status === 200 && r.body.ok, 'status=' + r.status);
+  const pickCap = r.body.data || {};
+  check('探测结果含 supported 与 reason',
+    typeof pickCap.supported === 'boolean' && typeof pickCap.reason === 'string', JSON.stringify(pickCap));
+  check('Windows 上支持由服务端唤起系统选择窗口', pickCap.supported === true, JSON.stringify(pickCap));
+  check('已处于测试桩模式（PM_PICKER_FAKE）—— 否则后续用例会真的弹窗',
+    pickCap.fake === true, 'fake=' + pickCap.fake + '；请在隔离实例上带 PM_PICKER_FAKE 跑');
+
+  if (pickCap.fake) {
+    r = await req('POST', '/api/system/pick-folder', {});
+    check('POST 唤起成功且未取消',
+      r.status === 200 && r.body.ok && r.body.data.supported === true && r.body.data.canceled === false,
+      JSON.stringify(r.body).slice(0, 220));
+    check('返回所选目录的绝对路径', /[\\/]/.test(String(r.body.data.path || '')), JSON.stringify(r.body.data));
+    check('返回带 fake 标记（便于区分桩与真实）', r.body.data.fake === true);
+
+    r = await req('POST', '/api/system/pick-folder', { defaultPath: 'Z:\\不存在的目录\\xyz' });
+    check('非法初始目录被忽略而不是报错', r.status === 200 && r.body.ok && r.body.data.canceled === false,
+      JSON.stringify(r.body).slice(0, 200));
+  } else {
+    console.log('  （跳过 POST 成功路径：未检测到 PM_PICKER_FAKE，避免真的弹出选择窗口）');
+  }
+
+  // 22b 纯函数层（在测试进程内跑，不经过服务，绝不会弹窗）
+  const fp = require('../server/lib/folderPicker');
+  const supWin = fp.evaluateSupport({ platform: 'win32' });
+  check('支持判断：win32 可用', supWin.ok === true && supWin.reason === 'ok');
+  const supMac = fp.evaluateSupport({ platform: 'darwin' });
+  check('支持判断：非 win32 不可用且说明平台原因',
+    supMac.ok === false && supMac.reason === 'platform' && /darwin/.test(supMac.message), JSON.stringify(supMac));
+  const supOff = fp.evaluateSupport({ platform: 'win32', disabledByEnv: true });
+  check('支持判断：环境变量可关闭',
+    supOff.ok === false && supOff.reason === 'disabled', JSON.stringify(supOff));
+
+  check('回环识别：127.0.0.1 / ::1 / ::ffff:127.0.0.1 都算本机',
+    fp.isLoopback('127.0.0.1') && fp.isLoopback('::1') && fp.isLoopback('::ffff:127.0.0.1'));
+  check('回环识别：局域网地址与空值不算本机',
+    !fp.isLoopback('192.168.1.9') && !fp.isLoopback('::ffff:192.168.1.9') && !fp.isLoopback(''), '安全边界');
+
+  const psScript = fp._internals.buildScript({
+    outFile: 'C:\\tmp\\o.txt', title: "选'a", defaultPath: "C:\\x'y"
+  });
+  check('脚本对单引号做了 PowerShell 双写转义',
+    psScript.indexOf("'选''a'") >= 0 && psScript.indexOf("'C:\\x''y'") >= 0, '注入安全');
+  check('脚本含 FolderBrowserDialog（模态选择框）', /New-Object System\.Windows\.Forms\.FolderBrowserDialog/.test(psScript));
+  check('脚本结果写文件而不是 stdout', /WriteAllText/.test(psScript) && /UTF8Encoding\(\$false\)/.test(psScript));
+  check('脚本先探测有无交互桌面', /UserInteractive/.test(psScript) && /NOINTERACTIVE/.test(psScript));
+  check('脚本不拼接任何外部输入到命令位置', !/\biex\b|Invoke-Expression/i.test(psScript));
+
+  // 桩值可切换成「取消」——在测试进程内改 env，不影响服务端
+  const savedFake = process.env.PM_PICKER_FAKE;
+  process.env.PM_PICKER_FAKE = '__CANCEL__';
+  const cancelRes = await fp.pickFolder({});
+  check('桩为取消时返回 canceled 且无路径',
+    cancelRes.canceled === true && cancelRes.path === '' && cancelRes.supported === true, JSON.stringify(cancelRes));
+  if (savedFake === undefined) delete process.env.PM_PICKER_FAKE; else process.env.PM_PICKER_FAKE = savedFake;
+
+  // 23 扫描器排除规则（纯函数 + 系统临时目录，不连服务）
+  //    守住「扫描器把服务自己的原子写 tmp 当项目文件」的老 bug：store.js 的原子写会在
+  //    数据目录留下 `<表名>.csv.<pid>.tmp`，而 ProjectMonitor 自己也在被监控的清单里
+  //    → 结论写成「最近改动集中在 scans.csv.39024.tmp」，file_count 也被那瞬间存在的
+  //    tmp 污染成假增量。名字白名单拦不住（pid 是动态的），只能按后缀匹配。
+  section('23. 扫描器排除规则');
+  const walkRoot = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'pm-walk-'));
+  const wf = (rel, content) => {
+    const full = pathMod.join(walkRoot, rel);
+    fsMod.mkdirSync(pathMod.dirname(full), { recursive: true });
+    fsMod.writeFileSync(full, content || 'x\n');
+    return full;
+  };
+  wf('app.js', 'const a = 1;\n');
+  wf('index.js', 'const b = 2;\n');
+  wf('scans.csv.39024.tmp', 'tmp');        // 服务端原子写的中间文件
+  wf('notes.TMP', 'tmp');                  // 大写后缀
+  wf('sub/projects.csv.777.tmp', 'tmp');   // 子目录里的中间文件
+  wf('node_modules/dep.js', 'y\n');        // 名字白名单：原有行为不能被这次改动破坏
+
+  const wr = await scannerLib.walk(walkRoot, {});
+  const wrNames = wr.recent.map(x => pathMod.basename(x.path));
+  check('*.tmp 不计入文件数', wr.fileCount === 2, 'fileCount=' + wr.fileCount + '，实际计入 ' + JSON.stringify(wrNames));
+  check('最近改动列表里没有 tmp 残留',
+    wr.recent.length === 2 && wr.recent.every(x => !/\.tmp$/i.test(x.path)), JSON.stringify(wrNames));
+  check('正常文件仍被统计到', wr.recent.some(x => pathMod.basename(x.path) === 'app.js'), JSON.stringify(wrNames));
+  check('后缀规则默认生效且挂在导出的常量上',
+    Array.isArray(scannerLib.DEFAULT_EXCLUDE_PATTERNS) && scannerLib.DEFAULT_EXCLUDE_PATTERNS.indexOf('\\.tmp$') >= 0);
+
+  const wrOff = await scannerLib.walk(walkRoot, { excludePatterns: ['\\.nothing$'] });
+  check('excludePatterns 可覆盖（关掉后 tmp 重新计入 5 个文件）', wrOff.fileCount === 5, 'fileCount=' + wrOff.fileCount);
+  const wrCustom = await scannerLib.walk(walkRoot, { exclude: ['node_modules'], excludePatterns: ['\\.csv\\.\\d+\\.tmp$'] });
+  check('自定义 exclude 名单也不会让 tmp 规则失效',
+    wrCustom.fileCount === 3 && wrCustom.recent.every(x => !/\.csv\.\d+\.tmp$/i.test(x.path)),
+    'fileCount=' + wrCustom.fileCount + '，实际计入 ' + JSON.stringify(wrCustom.recent.map(x => pathMod.basename(x.path))));
+  fsMod.rmSync(walkRoot, { recursive: true, force: true });
+
+  // 23b 端到端：让「被扫描目录里真的躺着服务自己的原子写 tmp」
+  //     上面 23 是纯函数层；这里复现线上原始症状 —— 服务自己的 data/ 目录同时是
+  //     被扫描对象（ProjectMonitor 监控自己），结论写成「最近改动集中在 scans.csv.39024.tmp」。
+  //     断言用「删掉 tmp 前后文件数是否一致」来判，不依赖 data/ 里到底有几个文件。
+  const pmBaseDir = process.env.PM_BASE_DIR;
+  if (pmBaseDir) {
+    const TMP_PROBE = '__tmp排除验证__';
+    const dataDir = pathMod.join(pmBaseDir, 'data');
+    const fakeTmp = pathMod.join(dataDir, 'scans.csv.99999.tmp');
+    try {
+      fsMod.writeFileSync(fakeTmp, 'x');
+      r = await req('POST', '/api/projects', { name: TMP_PROBE, folder_path: dataDir });
+      check('构造验证项目成功', r.body.ok === true && !!(r.body.data && r.body.data.id), JSON.stringify(r.body).slice(0, 200));
+      const probeId = r.body.ok && r.body.data ? r.body.data.id : '';
+      if (probeId) {
+        const s1 = await req('POST', '/api/projects/' + probeId + '/scan');
+        const s2 = await req('POST', '/api/projects/' + probeId + '/scan');  // tmp 仍在
+        if (s1.body.ok && s2.body.ok) {
+          const res1 = s1.body.data.result, res2 = s2.body.data.result;
+          check('带 tmp 的目录仍能正常扫描', res1.path_valid === 1 && res2.path_valid === 1,
+            JSON.stringify({ a: res1.path_valid, b: res2.path_valid }));
+          fsMod.unlinkSync(fakeTmp);
+          const s3 = await req('POST', '/api/projects/' + probeId + '/scan');
+          const res3 = s3.body.data.result;
+          check('删掉 tmp 后文件数不变（tmp 完全不计入）', res3.file_count === res1.file_count,
+            `含 tmp ${res1.file_count} → 删掉后 ${res3.file_count}`);
+          check('扫描结论里不出现 .tmp', String(res1.summary).indexOf('.tmp') < 0, res1.summary);
+          check('最近改动清单里不出现 .tmp',
+            JSON.stringify(res1.recent_files || []).indexOf('.tmp') < 0,
+            JSON.stringify(res1.recent_files || []).slice(0, 200));
+        } else {
+          check('带 tmp 的目录仍能正常扫描', false, '扫描接口失败：' + JSON.stringify(s1.body).slice(0, 160));
+        }
+        await req('DELETE', '/api/projects/' + probeId);
+      }
+    } finally {
+      try { fsMod.unlinkSync(fakeTmp); } catch (e) { }
+    }
+    r = await req('GET', '/api/projects');
+    check('验证项目已清理', !(r.body.data || []).some(p => p.name === TMP_PROBE));
+  } else {
+    console.log('  （跳过 23b：未拿到 PM_BASE_DIR，无法构造「服务自身数据目录」场景）');
+  }
+
+  // 24 调度器失败上报（纯函数，在测试进程内跑，不连服务）
+  //    守住「scanTick 丢弃 scanAll 返回值 → 逐项失败全静默」的老 bug：scanAll 不抛异常，
+  //    失败收在 results[].error 里；汇总处不打日志就等于没有失败信号 ——
+  //    2026-09-14 那次连续 9 次（约 4 小时）写盘失败就是这样一句日志都没留下。
+  section('24. 调度器失败上报');
+  const { Scheduler } = require('../server/lib/scheduler');
+  const mkSched = (projects, scanAllFn) => {
+    const logs = [];
+    const sc = new Scheduler({
+      config: { scan: { enabled: true, intervalMin: 30 }, night: {} },
+      getProjects: async () => projects,
+      getTasks: async () => [],
+      store: { append: async () => 1, update: async () => 1 },
+      scanAllFn,
+      log: (m) => logs.push(String(m))
+    });
+    return { sc, logs };
+  };
+  const threeProjects = [
+    { id: 'p1', name: '项目甲', scan_enabled: '1' },
+    { id: 'p2', name: '项目乙', scan_enabled: '1' },
+    { id: 'p3', name: '项目丙', scan_enabled: '1' }
+  ];
+
+  let scCase = mkSched(threeProjects, async () => ([
+    { id: 'p1', name: '项目甲', ok: true },
+    { id: 'p2', name: '项目乙', ok: false, error: 'EPERM: rename 失败' },
+    { id: 'p3', name: '项目丙', ok: false, error: '路径不存在' }
+  ]));
+  await scCase.sc.scanTick();
+  check('失败项目逐个打到日志（带项目名与原因）',
+    scCase.logs.some(l => l.indexOf('项目乙') >= 0 && l.indexOf('EPERM') >= 0)
+    && scCase.logs.some(l => l.indexOf('项目丙') >= 0 && l.indexOf('路径不存在') >= 0),
+    scCase.logs.join(' | '));
+  check('汇总行同时给出成功数与失败数',
+    scCase.logs.some(l => /成功 1/.test(l) && /失败 2/.test(l)), scCase.logs.join(' | '));
+
+  scCase = mkSched(threeProjects, async () => threeProjects.map(p => ({ id: p.id, name: p.name, ok: true })));
+  await scCase.sc.scanTick();
+  check('全部成功时不误报失败',
+    scCase.logs.some(l => /成功 3、失败 0/.test(l)) && !scCase.logs.some(l => /扫描失败 ·/.test(l)),
+    scCase.logs.join(' | '));
+
+  scCase = mkSched(threeProjects, async () => undefined);
+  await scCase.sc.scanTick();
+  check('scanAllFn 没返回结果时不谎报「完成」',
+    scCase.logs.some(l => /没拿到扫描结果/.test(l)), scCase.logs.join(' | '));
+
+  scCase = mkSched(threeProjects, async () => ([{ id: 'p1', name: '项目甲', ok: true }]));
+  await scCase.sc.scanTick();
+  check('项目数与结果数对不上时点名「未返回」',
+    scCase.logs.some(l => /未返回 2/.test(l)), scCase.logs.join(' | '));
+
+  scCase = mkSched(threeProjects, async () => { throw new Error('开关关掉时不该被调用'); });
+  scCase.sc.ctx.config = { scan: { enabled: false } };
+  await scCase.sc.scanTick();
+  check('扫描开关关闭时不产生任何日志', scCase.logs.length === 0, scCase.logs.join(' | '));
+
+  scCase = mkSched([{ id: 'p1', name: '项目甲', scan_enabled: '1' }], async () => ([
+    { id: 'p1', name: '项目甲', ok: false, error: '磁盘写不进去（EPERM）' }
+  ]));
+  const nightRes = await scCase.sc.runNightCycle('simulate');
+  check('夜间轮次同样上报扫描失败项',
+    scCase.logs.some(l => l.indexOf('项目甲') >= 0 && l.indexOf('EPERM') >= 0), scCase.logs.join(' | '));
+  check('夜间轮次只把成功项计入 scanned_projects',
+    nightRes.ok === true && nightRes.record.scanned_projects === 0, JSON.stringify(nightRes.record));
+
+  // 25 目标队列（Feature Queue，v1.7）
+  //    独立项目做隔离，跑完连项目一起删（项目删除会级联清空它的队列项）。
+  //    覆盖：CRUD / manual 评估提示词 / apply 回写 / 标题匹配容错（大小写+空白）/
+  //          未知标题记录 / 解析失败报错 / depends_on 保存与标题→id 解析 / to-task 联动。
+  section('25. 目标队列');
+  r = await req('POST', '/api/projects', { name: '__队列测试项目__', folder_path: 'C:\\NAS\\HWP-HDD\\_dev-NAS\\OPC\\ProjectMonitor\\web' });
+  check('创建队列测试项目', r.body.ok && r.body.data && r.body.data.id, JSON.stringify(r.body).slice(0, 160));
+  const qPid = r.body.ok && r.body.data ? r.body.data.id : null;
+
+  r = await req('GET', '/api/queue?project_id=' + qPid);
+  check('GET /api/queue 初始为空数组', r.body.ok && Array.isArray(r.body.data) && r.body.data.length === 0);
+
+  r = await req('POST', '/api/queue', { project_id: qPid, title: '登录功能', description: '支持账号密码登录' });
+  check('POST 创建队列项', r.body.ok && r.body.data && r.body.data.id, JSON.stringify(r.body).slice(0, 200));
+  const qA = r.body.data || {};
+  check('新队列项默认 draft 且 sort_order=1', qA.status === 'draft' && parseInt(qA.sort_order, 10) === 1,
+    JSON.stringify({ status: qA.status, sort_order: qA.sort_order }));
+
+  r = await req('POST', '/api/queue', { project_id: qPid, title: '数据导出' });
+  const qB = r.body.ok ? r.body.data : null;
+  check('第二项 sort_order=2', qB && parseInt(qB.sort_order, 10) === 2, qB && qB.sort_order);
+
+  r = await req('POST', '/api/queue', { project_id: qPid, title: '报表界面' });
+  const qC = r.body.ok ? r.body.data : null;
+  check('第三项创建成功', !!qC);
+
+  r = await req('POST', '/api/queue', { project_id: qPid, title: '   ' });
+  check('空标题被拒绝', r.body.ok === false);
+  r = await req('POST', '/api/queue', { title: '缺项目' });
+  check('缺 project_id 被拒绝', r.body.ok === false);
+
+  // depends_on 保存：存队列项 id，逗号分隔
+  r = await req('PATCH', '/api/queue/' + qB.id, { depends_on: qA.id });
+  check('PATCH 保存 depends_on', r.body.ok && r.body.data.depends_on === qA.id, JSON.stringify(r.body.data || {}).slice(0, 140));
+
+  // manual 通道评估：只生成提示词，不做任何外部调用
+  const qChanBefore = ((await req('GET', '/api/settings')).body.data || {}).dispatch_channel;
+  await req('POST', '/api/settings', { dispatch_channel: 'manual' });
+  r = await req('POST', '/api/queue/evaluate', { project_id: qPid });
+  check('manual 评估返回 prompt', r.body.ok && r.body.data.channel === 'manual' && String(r.body.data.prompt).length > 100,
+    JSON.stringify(r.body).slice(0, 200));
+  const evalPrompt = (r.body.data || {}).prompt || '';
+  check('评估提示词含全部队列项标题', ['登录功能', '数据导出', '报表界面'].every(t => evalPrompt.indexOf(t) >= 0));
+  check('评估提示词含输出契约（```json / items / overview）',
+    evalPrompt.indexOf('```json') >= 0 && evalPrompt.indexOf('"items"') >= 0 && evalPrompt.indexOf('"overview"') >= 0);
+  check('评估提示词含项目上下文', evalPrompt.indexOf('__队列测试项目__') >= 0);
+
+  r = await req('POST', '/api/queue/evaluate', { project_id: qPid, feedback: '把登录功能提前，它依赖数据导出' });
+  check('调整反馈进入评估提示词', r.body.ok && String(r.body.data.prompt).indexOf('把登录功能提前') >= 0);
+
+  r = await req('POST', '/api/queue/evaluate', { project_id: '不存在的项目ID' });
+  check('评估不存在的项目返回 404', r.status === 404, 'status=' + r.status);
+  r = await req('GET', '/api/projects');
+  const demoPid = ((r.body.data || [])[0] || {}).id || '';
+  r = await req('POST', '/api/queue/evaluate', { project_id: demoPid });
+  check('空队列项目评估被拒绝', r.body.ok === false, JSON.stringify(r.body).slice(0, 120));
+
+  // apply：manual 粘贴原文（带 ```json 代码块），标题大小写/空白容错，未知标题记入 unmatched
+  const assessJson = '```json\n' + JSON.stringify({
+    overview: '先登录后导出，报表最后做',
+    items: [
+      { title: ' 登录功能 ', priority: 'p0', complexity: 2, depends_on: ['数据导出'], summary: '核心链路', dev_prompt: '实现登录…', sort_order: 2 },
+      { title: '数据导出', priority: 'P1', complexity: 1, depends_on: [], summary: '依赖登录态', dev_prompt: '实现导出…', sort_order: 1 },
+      { title: '不存在的功能', priority: 'P2', complexity: 1, depends_on: [], summary: 'x', dev_prompt: 'y', sort_order: 3 }
+    ]
+  }) + '\n```';
+  r = await req('POST', '/api/queue/apply', { project_id: qPid, assessment: assessJson });
+  check('apply 接受带代码块的 JSON 字符串', r.body.ok && r.body.data.applied === 2, JSON.stringify(r.body).slice(0, 240));
+  check('未知标题记入 unmatched', r.body.ok && (r.body.data.unmatched || []).indexOf('不存在的功能') >= 0,
+    JSON.stringify(r.body.data && r.body.data.unmatched));
+  check('overview 原样返回', r.body.ok && r.body.data.overview === '先登录后导出，报表最后做');
+
+  r = await req('GET', '/api/queue?project_id=' + qPid);
+  const qaA = (r.body.data || []).find(x => x.id === qA.id);
+  const qaB = (r.body.data || []).find(x => x.id === qB.id);
+  check('apply 回写 status→evaluated', qaA && qaA.status === 'evaluated');
+  check('apply 回写 priority（小写 p0 归一化为 P0）', qaA && qaA.priority === 'P0', qaA && qaA.priority);
+  check('apply 回写 complexity / ai_summary / dev_prompt',
+    qaA && parseInt(qaA.complexity, 10) === 2 && qaA.ai_summary === '核心链路' && qaA.dev_prompt === '实现登录…',
+    JSON.stringify(qaA && { cx: qaA.complexity, s: qaA.ai_summary, p: qaA.dev_prompt }).slice(0, 200));
+  check('apply 回写 assessed_at', qaA && !!qaA.assessed_at, qaA && qaA.assessed_at);
+  check('depends_on 按标题解析为队列项 id', qaA && qaA.depends_on === qB.id, qaA && qaA.depends_on);
+  check('apply 回写 sort_order', qaA && parseInt(qaA.sort_order, 10) === 2 && qaB && parseInt(qaB.sort_order, 10) === 1,
+    JSON.stringify({ a: qaA && qaA.sort_order, b: qaB && qaB.sort_order }));
+  check('GET 列表按 sort_order 排序', (() => {
+    const l = r.body.data || [];
+    return l.every((x, i) => i === 0 || parseInt(l[i - 1].sort_order, 10) <= parseInt(x.sort_order, 10));
+  })());
+
+  r = await req('POST', '/api/queue/apply', { project_id: qPid, assessment: '这不是 JSON，根本没有结构' });
+  check('解析失败返回 ok:false 且不写库', r.body.ok === false, JSON.stringify(r.body).slice(0, 140));
+  r = await req('POST', '/api/queue/apply', { project_id: qPid, assessment: { items: 'nope' } });
+  check('items 非数组被拒绝', r.body.ok === false);
+
+  r = await req('PATCH', '/api/queue/' + qA.id, { status: '不存在的态' });
+  check('非法 status 被拒绝', r.body.ok === false);
+  r = await req('PATCH', '/api/queue/' + qA.id, { priority: 'P9' });
+  check('非法 priority 被拒绝', r.body.ok === false);
+  r = await req('PATCH', '/api/queue/' + qA.id, { complexity: 99 });
+  check('complexity 越界被钳制到 5', r.body.ok && parseInt(r.body.data.complexity, 10) === 5, r.body.data && r.body.data.complexity);
+
+  // 转任务：仅 confirmed 允许
+  r = await req('POST', '/api/queue/' + qB.id + '/to-task');
+  check('未确认的队列项禁止转任务', r.body.ok === false, JSON.stringify(r.body).slice(0, 140));
+  r = await req('POST', '/api/queue/' + qA.id + '/confirm');
+  check('确认后 status→confirmed', r.body.ok && r.body.data.status === 'confirmed');
+  r = await req('POST', '/api/queue/' + qA.id + '/to-task');
+  check('confirmed 队列项可转任务', r.body.ok && r.body.data.task && r.body.data.task.id, JSON.stringify(r.body).slice(0, 240));
+  const qTask = (r.body.data || {}).task || {};
+  check('任务字段继承队列项（title/project_id/type/priority）',
+    qTask.title === '登录功能' && qTask.project_id === qPid && qTask.type === 'requirement' && qTask.priority === 'P0',
+    JSON.stringify(qTask).slice(0, 220));
+  check('队列项转任务后 status→doing', r.body.data.item && r.body.data.item.status === 'doing');
+  r = await req('GET', '/api/tasks');
+  check('任务表已包含转出的任务', (r.body.data || []).some(t => t.id === qTask.id));
+  if (qTask.id) await req('DELETE', '/api/tasks/' + qTask.id);
+
+  r = await req('DELETE', '/api/queue/' + qC.id);
+  check('DELETE 队列项', r.body.ok && r.body.data.deleted === 1);
+  r = await req('GET', '/api/queue/不存在的ID');
+  check('不存在的队列项返回 404', r.status === 404, 'status=' + r.status);
+
+  // 清理：删项目会级联清空它的队列；还原派发通道设置
+  if (qPid) await req('DELETE', '/api/projects/' + qPid);
+  r = await req('GET', '/api/queue?project_id=' + qPid);
+  check('删除项目后队列清空（级联）', r.body.ok && r.body.data.length === 0, '剩余 ' + (r.body.data || []).length);
+  await req('POST', '/api/settings', { dispatch_channel: qChanBefore || 'manual' });
 
   // 汇总
   console.log(`\n${'='.repeat(46)}`);

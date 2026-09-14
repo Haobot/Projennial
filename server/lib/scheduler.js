@@ -48,6 +48,44 @@ class Scheduler {
     if (this.ctx.log) this.ctx.log(msg); else console.log(msg);
   }
 
+  /**
+   * 汇总一次批量扫描的逐项结果并写日志，返回成功/失败统计。
+   *
+   * ⚠️ scanner.scanAll 不抛异常 —— 它把每个项目的失败收在 results[].error 里。
+   * 早期这里写的是 `await this.ctx.scanAllFn(...)` 然后直接丢弃返回值、只打一句
+   * "自动扫描完成"，于是**逐项失败全部静默**：2026-09-14 那次 scans.csv 连续 9 次
+   * （约 4 小时）写盘失败，日志里一句都没有，靠人工对比 mtime 才发现。
+   *
+   * 判据：凡是「批量任务 → 逐项 try/catch → 汇总」的结构，汇总处必须把失败项打到日志。
+   * 调用方应把 okCount 当作"真的扫描成功"的数量，不要用入参项目数糊过去。
+   *
+   * @param {string} label   日志前缀，如「自动扫描完成」
+   * @param {Object[]} projects 本轮请求扫描的项目
+   * @param {*} results      scanAllFn 的返回值（正常情况下是 { id, name, ok, error }[]）
+   * @returns {{total:number, okCount:number, failed:Object[], missing:number}}
+   */
+  reportScanResults(label, projects, results) {
+    const total = Array.isArray(projects) ? projects.length : 0;
+
+    // 接线坏掉（返回 undefined / 抛过异常被吞）也要吭声，不能装作扫完了
+    if (!Array.isArray(results)) {
+      this.log(`${label}：调度没拿到扫描结果（返回 ${results === null ? 'null' : typeof results}），请检查 scanAllFn 接线`);
+      return { total, okCount: 0, failed: [], missing: total };
+    }
+
+    const list = results.filter(Boolean);
+    const okCount = list.filter(x => x.ok === true).length;
+    const failed = list.filter(x => x.ok === false);
+    const missing = Math.max(0, total - list.length);
+
+    this.log(`${label}：成功 ${okCount}、失败 ${failed.length}${missing ? `、未返回 ${missing}` : ''}（共 ${total}）`);
+    for (const f of failed) {
+      const who = f.name || f.id || '(未命名项目)';
+      this.log(`  扫描失败 · ${who}：${f.error || '未知错误'}`);
+    }
+    return { total, okCount, failed, missing };
+  }
+
   /** 定时扫描 */
   async scanTick() {
     try {
@@ -56,8 +94,8 @@ class Scheduler {
       const projects = (await this.ctx.getProjects()).filter(p => toBool(p.scan_enabled) && p.status !== 'archived');
       if (!projects.length) return;
       this.log(`自动扫描开始，共 ${projects.length} 个项目`);
-      await this.ctx.scanAllFn(projects, 'auto', 3);
-      this.log('自动扫描完成');
+      const results = await this.ctx.scanAllFn(projects, 'auto', 3);
+      this.reportScanResults('自动扫描完成', projects, results);
     } catch (e) {
       this.log('自动扫描出错：' + String((e && e.message) || e));
     }
@@ -109,7 +147,8 @@ class Scheduler {
       let scanned = 0;
       if (projects.length) {
         const res = await this.ctx.scanAllFn(projects, trigger === 'night' ? 'night' : 'manual', 3);
-        scanned = res.filter(r => r.ok).length;
+        // 同一处判据：夜间轮次也会吞掉逐项失败，这里一并报出来
+        scanned = this.reportScanResults(`夜间轮次扫描（${trigger}）`, projects, res).okCount;
       }
       record.scanned_projects = scanned;
 

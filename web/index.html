@@ -60,6 +60,17 @@
           <path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1.3 1.3L7.5 5"/><path d="M4 12l1.3 1.3L7.5 11"/><path d="M4 18l1.3 1.3L7.5 17"/>
         </svg><span>任务</span>
       </div>
+      <div class="nav-item" data-view="queue">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M6 21V4"/><path d="M6 4h12.5l-2.6 3.5L18.5 11H6"/>
+        </svg><span>目标队列</span>
+      </div>
+      <div class="nav-item" data-view="architecture">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="5.5" cy="5.5" r="2.4"/><circle cx="18.5" cy="5.5" r="2.4"/><circle cx="12" cy="18.5" r="2.4"/>
+          <path d="M7.3 7.2l3.5 9.2M16.7 7.2l-3.5 9.2M8 5.5h8"/>
+        </svg><span>架构</span>
+      </div>
       <div class="nav-item" data-view="settings">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="3.2"/>
@@ -83,6 +94,8 @@
       <div id="view-projects" class="hide"></div>
       <div id="view-commits" class="hide"></div>
       <div id="view-tasks" class="hide"></div>
+      <div id="view-queue" class="hide"></div>
+      <div id="view-architecture" class="hide"></div>
       <div id="view-settings" class="hide"></div>
     </div>
   </main>
@@ -112,6 +125,17 @@
       <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1.3 1.3L7.5 5"/><path d="M4 12l1.3 1.3L7.5 11"/><path d="M4 18l1.3 1.3L7.5 17"/>
       </svg><span>任务</span>
+    </button>
+    <button class="tab-item" data-view="queue">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 21V4"/><path d="M6 4h12.5l-2.6 3.5L18.5 11H6"/>
+      </svg><span>队列</span>
+    </button>
+    <button class="tab-item" data-view="architecture">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="5.5" cy="5.5" r="2.4"/><circle cx="18.5" cy="5.5" r="2.4"/><circle cx="12" cy="18.5" r="2.4"/>
+        <path d="M7.3 7.2l3.5 9.2M16.7 7.2l-3.5 9.2M8 5.5h8"/>
+      </svg><span>架构</span>
     </button>
     <button class="tab-item" data-view="settings">
       <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">

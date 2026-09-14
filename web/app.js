@@ -11,6 +11,7 @@
     view: 'dashboard',
     theme: 'oled',
     settings: {},
+    cap: {},          // 服务端能力（bootstrap 下发），如 pickFolder 能否唤起系统选择窗口
     themes: [],
     dashboard: null,
     projects: [],
@@ -30,6 +31,10 @@
     },
     detail: null,       // 当前打开的抽屉任务
     promptState: { style: 'continue', prompt: '', result: null },
+    architecture: { projectId: '', record: null, mdPreview: null, prompt: '' },
+    queue: [],            // 当前项目的目标队列（按 sort_order 排序后渲染）
+    queueProject: '',     // 队列视图当前选中的项目
+    queueOverview: '',    // 最近一次评估的整体架构关系说明（会话内横幅展示）
     loading: false,
     online: true
   };
@@ -221,7 +226,10 @@
       chip: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M10 2v4M14 2v4M10 18v4M14 18v4M2 10h4M2 14h4M18 10h4M18 14h4"/>',
       wand: '<path d="M15 4V2M15 22v-2M4 15h2M22 15h-2M6.3 6.3l1.4 1.4M18.7 18.7l-1.4-1.4M6.3 17.7l1.4-1.4M18.7 7.3l-1.4-1.4"/><path d="M15 9l-6 6"/>',
       save: '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/>',
-      filter: '<path d="M3 4h18l-7 8v7l-4-2v-5L3 4z"/>'
+      filter: '<path d="M3 4h18l-7 8v7l-4-2v-5L3 4z"/>',
+      up: '<path d="M12 19V5M5 12l7-7 7 7"/>',
+      down: '<path d="M12 5v14M19 12l-7 7-7-7"/>',
+      flag: '<path d="M6 21V4"/><path d="M6 4h12.5l-2.6 3.5L18.5 11H6"/>'
     };
     return P + (M[name] || '') + '</svg>';
   }
@@ -257,6 +265,27 @@
         const [t, p] = await Promise.all([api('/api/tasks'), api('/api/projects')]);
         state.tasks = t; state.projects = p;
         renderTasks();
+      } else if (v === 'queue') {
+        const p = await api('/api/projects');
+        state.projects = p;
+        if (!state.queueProject || !p.find(x => x.id === state.queueProject)) {
+          state.queueProject = p.length ? p[0].id : '';
+          state.queueOverview = '';
+        }
+        state.queue = state.queueProject
+          ? await api('/api/queue?project_id=' + encodeURIComponent(state.queueProject))
+          : [];
+        renderQueue();
+      } else if (v === 'architecture') {
+        const p = await api('/api/projects');
+        state.projects = p;
+        if (!state.architecture.projectId && p.length) state.architecture.projectId = p[0].id;
+        if (state.architecture.projectId) {
+          const a = await api('/api/projects/' + state.architecture.projectId + '/architecture');
+          state.architecture.record = a.record;
+          state.architecture.mdPreview = a.mdPreview;
+        }
+        renderArchitecture();
       } else if (v === 'settings') {
         const [s, n] = await Promise.all([api('/api/settings'), api('/api/night/runs')]);
         state.settings = s; state.nightRuns = n;
@@ -290,7 +319,7 @@
     state.view = v;
     $$('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === v));
     $$('.tab-item').forEach(n => n.classList.toggle('active', n.dataset.view === v));
-    ['dashboard', 'projects', 'commits', 'tasks', 'settings'].forEach(k => {
+    ['dashboard', 'projects', 'commits', 'tasks', 'queue', 'architecture', 'settings'].forEach(k => {
       const el = $('#view-' + k);
       if (el) el.classList.toggle('hide', k !== v);
     });
@@ -312,6 +341,7 @@
       '<div class="page-title">总览</div>' +
       '<div class="page-sub">今天是 ' + todayStr() + ' · 共 ' + st.projectCount + ' 个项目</div>' +
       '</div><div class="head-actions">' +
+      '<button class="btn btn-sm" data-discover title="指定一个总目录，扫描旗下的子项目并批量导入">' + icon('folder', 15) + ' 扫描目录导入</button>' +
       '<button class="btn btn-sm" id="btnScanAll">' + icon('scan', 15) + ' 扫描全部项目</button>' +
       '<button class="btn btn-primary btn-sm" id="btnNewProject">' + icon('plus', 15) + ' 新增项目</button>' +
       '</div></div>';
@@ -403,6 +433,7 @@
       '<div class="page-title">项目</div>' +
       '<div class="page-sub">共 ' + (state.projects || []).length + ' 个项目' + (list.length !== state.projects.length ? '，筛选出 ' + list.length + ' 个' : '') + '</div>' +
       '</div><div class="head-actions">' +
+      '<button class="btn btn-sm" data-discover title="指定一个总目录，扫描旗下的子项目并批量导入">' + icon('folder', 15) + ' 扫描目录导入</button>' +
       '<button class="btn btn-sm" id="btnScanAll">' + icon('scan', 15) + ' 扫描全部</button>' +
       '<button class="btn btn-primary btn-sm" id="btnNewProject">' + icon('plus', 15) + ' 新增项目</button>' +
       '</div></div>';
@@ -595,6 +626,399 @@
     host.innerHTML = html;
   }
 
+  // ---------------- 渲染：目标队列 ----------------
+  const QUEUE_STATUS_LABEL = { draft: '待评估', evaluated: '已评估', confirmed: '已确认', doing: '进行中', dismissed: '已放弃' };
+
+  /** 排序：sort_order 升序，同值按创建时间 */
+  function queueSorted(list) {
+    return (list || []).slice().sort((a, b) =>
+      (num(a.sort_order) - num(b.sort_order)) || String(a.created_at).localeCompare(String(b.created_at)));
+  }
+
+  function renderQueue() {
+    const host = $('#view-queue');
+    const projects = state.projects || [];
+    const pid = state.queueProject;
+    const list = queueSorted(state.queue);
+    const byId = {};
+    list.forEach(q => { byId[q.id] = q; });
+
+    let html = '<div class="page-head"><div>' +
+      '<div class="page-title">目标队列</div>' +
+      '<div class="page-sub">把想做的功能排队 → AI 评估优先级 / 复杂度 / 依赖 → 确认 → 生成开发提示词</div>' +
+      '</div><div class="head-actions">' +
+      '<button class="btn btn-primary btn-sm" id="btnQueueEval">' + icon('wand', 15) + ' AI 评估</button>' +
+      '</div></div>';
+
+    if (!projects.length) {
+      html += '<div class="glass card">' + emptyState('还没有项目，先创建项目再维护目标队列',
+        '<button class="btn btn-primary btn-sm" id="btnNewProject2">' + icon('plus', 15) + ' 新增第一个项目</button>') + '</div>';
+      host.innerHTML = html;
+      return;
+    }
+
+    // 工具条：项目选择 + 添加功能
+    html += '<div class="searchbar">' +
+      '<select class="select" id="qProject" style="min-width:170px;flex:0 0 auto">' +
+      projects.map(p => '<option value="' + esc(p.id) + '"' + (p.id === pid ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') +
+      '</select>' +
+      '<input class="input" id="qNewTitle" placeholder="新功能标题，如：支持导出 CSV 报表" style="flex:1.2;min-width:170px">' +
+      '<input class="input" id="qNewDesc" placeholder="一句话描述（可选）" style="flex:2;min-width:200px">' +
+      '<button class="btn btn-sm" id="btnQueueAdd">' + icon('plus', 15) + ' 添加</button>' +
+      '</div>';
+
+    // 调整反馈：进入下一轮评估提示词，实现与 AI 的多轮沟通
+    html += '<div class="searchbar">' +
+      '<input class="input" id="qFeedback" placeholder="调整反馈（可选）：如「把 X 提前，X 依赖 Y」，会进入下一轮评估提示词" style="flex:1;min-width:220px">' +
+      '</div>';
+
+    // 最近一次评估的整体架构关系说明
+    if (state.queueOverview) {
+      html += '<div class="q-overview">' + icon('wand', 15) + '<span><b>整体架构关系：</b>' + esc(state.queueOverview) + '</span></div>';
+    }
+
+    if (!list.length) {
+      html += '<div class="glass card">' + emptyState('这个项目的队列为空',
+        '<button class="btn btn-primary btn-sm" id="btnQueueEval2">' + icon('wand', 15) + ' 添加功能后点这里 AI 评估</button>') + '</div>';
+      host.innerHTML = html;
+      return;
+    }
+
+    list.forEach(it => {
+      const st = it.status || 'draft';
+      const dismissed = st === 'dismissed';
+      const cx = num(it.complexity);
+      const dots = cx >= 1 ? '●'.repeat(Math.min(5, cx)) + '○'.repeat(5 - Math.min(5, cx)) : '—';
+      const pri = QUEUE_PRIORITY.includes(it.priority) ? it.priority : '';
+      // 优先级来源：AI 评估过（有评估说明）标 AI，纯手填标手动
+      const priSrc = it.ai_summary ? 'AI' : '手动';
+      const depIds = String(it.depends_on || '').split(',').map(s => s.trim()).filter(Boolean);
+      const depChips = depIds.map(did => {
+        const dq = byId[did];
+        return '<span class="pill">' + esc(dq ? dq.title : '（未知项）') + '</span>';
+      }).join('');
+
+      const stPill = { draft: 'pill', evaluated: 'pill-info', confirmed: 'pill-ok', doing: 'pill-accent', dismissed: 'pill' }[st] || 'pill';
+
+      html += '<div class="glass q-card' + (dismissed ? ' q-dismissed' : '') + '">' +
+        '<div class="q-top">' +
+        '<div class="q-title">' + esc(it.title) + '</div>' +
+        '<span class="pill ' + stPill + '">' + esc(QUEUE_STATUS_LABEL[st] || st) + '</span>' +
+        (pri ? '<span class="pill pill-' + pri.toLowerCase() + '" title="' + priSrc + '建议">' + esc(pri) + ' · ' + priSrc + '</span>' : '') +
+        '<div class="q-actions">' +
+        '<button class="btn btn-icon btn-sm" data-qact="up" data-id="' + esc(it.id) + '" title="上移" aria-label="上移">' + icon('up', 14) + '</button>' +
+        '<button class="btn btn-icon btn-sm" data-qact="down" data-id="' + esc(it.id) + '" title="下移" aria-label="下移">' + icon('down', 14) + '</button>' +
+        ((st === 'draft' || st === 'evaluated')
+          ? '<button class="btn btn-sm" data-qact="confirm" data-id="' + esc(it.id) + '" title="确认评估结果">' + icon('check', 14) + ' 确认</button>' : '') +
+        (st === 'confirmed'
+          ? '<button class="btn btn-primary btn-sm" data-qact="task" data-id="' + esc(it.id) + '" title="在任务表创建任务并进入执行">' + icon('play', 14) + ' 转为任务</button>' : '') +
+        ((st === 'draft' || st === 'evaluated' || st === 'confirmed')
+          ? '<button class="btn btn-sm btn-danger" data-qact="dismiss" data-id="' + esc(it.id) + '" title="放弃这项功能">放弃</button>' : '') +
+        '<button class="btn btn-icon btn-sm" data-qact="delete" data-id="' + esc(it.id) + '" title="删除" aria-label="删除">' + icon('trash', 14) + '</button>' +
+        '</div></div>';
+
+      if (it.description) {
+        html += '<div class="q-desc">' + esc(it.description) + '</div>';
+      }
+
+      html += '<div class="q-meta">' +
+        '<span title="复杂度 1-5">复杂度 <span class="q-dots">' + dots + '</span></span>' +
+        (depChips ? '<span class="row" style="gap:5px">依赖 ' + depChips + '</span>' : '') +
+        (it.assessed_at ? '<span>评估于 ' + esc(relTime(it.assessed_at)) + '</span>' : '') +
+        '</div>';
+
+      if (it.ai_summary) {
+        html += '<details class="q-details"><summary>' + icon('wand', 14) + ' 评估说明</summary>' +
+          '<div class="muted" style="white-space:pre-wrap;line-height:1.6;margin-top:6px">' + esc(it.ai_summary) + '</div></details>';
+      }
+      if (it.dev_prompt) {
+        html += '<details class="q-details"><summary>' + icon('code', 14) + ' 开发提示词</summary>' +
+          '<div class="row mt8" style="justify-content:flex-end"><button class="btn btn-sm" data-qcopy="' + esc(it.id) + '">' + icon('copy', 14) + ' 复制提示词</button></div>' +
+          '<div class="result-box mt8">' + esc(it.dev_prompt) + '</div></details>';
+      }
+      html += '</div>';
+    });
+    host.innerHTML = html;
+  }
+
+  const QUEUE_PRIORITY = ['P0', 'P1', 'P2'];
+
+  /** 队列项操作：上移 / 下移 / 确认 / 转为任务 / 放弃 / 删除 */
+  async function queueAction(act, id) {
+    const list = queueSorted(state.queue);
+    const it = list.find(q => q.id === id);
+    if (!it) return;
+    try {
+      if (act === 'up' || act === 'down') {
+        const idx = list.indexOf(it);
+        const nb = list[act === 'up' ? idx - 1 : idx + 1];
+        if (!nb) return;
+        // 与相邻项交换 sort_order（上移下移代替拖拽排序）
+        await api('/api/queue/' + it.id, { method: 'PATCH', body: { sort_order: num(nb.sort_order) } });
+        await api('/api/queue/' + nb.id, { method: 'PATCH', body: { sort_order: num(it.sort_order) } });
+        refreshAll('queue');
+      } else if (act === 'confirm') {
+        await api('/api/queue/' + it.id + '/confirm', { method: 'POST' });
+        toast('已确认，可「转为任务」', 'ok');
+        refreshAll('queue');
+      } else if (act === 'task') {
+        const r = await api('/api/queue/' + it.id + '/to-task', { method: 'POST' });
+        toast('已转为任务「' + r.task.title + '」，请到任务页派发执行', 'ok');
+        refreshAll('queue');
+      } else if (act === 'dismiss') {
+        await api('/api/queue/' + it.id, { method: 'PATCH', body: { status: 'dismissed' } });
+        toast('已放弃该项', 'ok');
+        refreshAll('queue');
+      } else if (act === 'delete') {
+        confirmModal('删除队列项', '确定删除「<b>' + esc(it.title) + '</b>」吗？<br><br>此操作不可撤销。', async () => {
+          try { await api('/api/queue/' + it.id, { method: 'DELETE' }); toast('已删除', 'ok'); refreshAll('queue'); }
+          catch (e) { toast('删除失败：' + e.message, 'err'); }
+        }, '确定删除');
+      }
+    } catch (e) { toast('操作失败：' + e.message, 'err'); }
+  }
+
+  /** 应用评估结果（manual 粘贴原文 / api·cli 编辑后的对象都走这里） */
+  async function queueApply(pid, assessment) {
+    const r = await api('/api/queue/apply', { method: 'POST', body: { project_id: pid, assessment } });
+    $('#modalHost').innerHTML = '';
+    state.queueOverview = r.overview || '';
+    toast('已应用评估结果：更新 ' + r.applied + ' 项' +
+      (r.unmatched && r.unmatched.length ? '，未匹配 ' + r.unmatched.length + ' 项' : ''), 'ok');
+    if (r.unmatched && r.unmatched.length) toast('未匹配项：' + r.unmatched.join('、'), 'err');
+    refreshAll('queue');
+  }
+
+  /** manual 通道评估弹窗：提示词 + 复制 + 粘贴区 + 解析并应用（api/cli 解析失败时也降级到这里） */
+  function openQueueManualModal(pid, prompt, opts) {
+    opts = opts || {};
+    const html = '<div class="scrim" id="scrim"><div class="modal modal-wide">' +
+      '<div class="modal-head">' + icon('wand', 18) + '<span class="modal-title">目标队列 · AI 评估</span>' +
+      '<span class="spacer"></span><button class="btn btn-icon btn-sm" id="qeClose" aria-label="关闭">' + icon('close', 16) + '</button></div>' +
+      (opts.error ? '<div class="result-box" style="color:var(--danger);margin-bottom:12px">自动解析失败：' + esc(opts.error) + '<br>可检查 AI 输出后手动修正 JSON，或到设置页切回 manual 通道重试。</div>' : '') +
+      '<div class="set-desc">当前为「仅生成提示词」通道：<b>复制</b>下面的评估提示词 → 粘贴到任意 AI 编码工具（Kimi Code / Claude 等）→ 把返回的 JSON 整段粘到下方 → 「解析并应用」。</div>' +
+      '<div class="field"><label class="field-label">评估提示词（只读）</label>' +
+      '<textarea class="prompt-box" id="qePrompt" readonly style="min-height:190px">' + esc(prompt || '') + '</textarea>' +
+      '<div class="row mt8"><button class="btn btn-sm" id="qeCopy">' + icon('copy', 15) + ' 复制提示词</button></div></div>' +
+      '<div class="field"><label class="field-label">粘贴 AI 返回的 JSON</label>' +
+      '<textarea class="textarea mono" id="qePaste" placeholder="把 AI 返回的 ```json 内容整段粘到这里（允许带代码块标记，服务端会容错解析）">' + esc(opts.rawOutput || '') + '</textarea></div>' +
+      '<div class="modal-foot"><button class="btn" id="qeCancel">取消</button>' +
+      '<button class="btn btn-primary" id="qeApply">' + icon('check', 15) + ' 解析并应用</button></div></div></div>';
+    $('#modalHost').innerHTML = html;
+
+    const close = () => { $('#modalHost').innerHTML = ''; };
+    $('#qeClose').onclick = close;
+    $('#qeCancel').onclick = close;
+    $('#scrim').onclick = (e) => { if (e.target.id === 'scrim') close(); };
+    $('#qeCopy').onclick = async () => {
+      try { await navigator.clipboard.writeText($('#qePrompt').value); toast('提示词已复制到剪贴板', 'ok'); }
+      catch (e) { $('#qePrompt').select(); toast('请按 Ctrl+C 复制', 'info'); }
+    };
+    $('#qeApply').onclick = async () => {
+      const text = ($('#qePaste').value || '').trim();
+      if (!text) return toast('请粘贴 AI 返回的 JSON', 'err');
+      try { await queueApply(pid, text); }
+      catch (e) { toast('应用失败：' + e.message, 'err'); }
+    };
+  }
+
+  /** api / cli 通道评估结果弹窗：AI 建议 + 可编辑字段，保存时写回 */
+  function openQueueEvalModal(pid, assessment) {
+    const items = queueSorted(state.queue);
+    const raw = (assessment && assessment.items) || [];
+    const overview = (assessment && assessment.overview) || '';
+    let body = '';
+    raw.forEach((a, i) => {
+      const depTitles = (Array.isArray(a.depends_on) ? a.depends_on : String(a.depends_on || '').split(','))
+        .map(s => String(s).trim()).filter(Boolean);
+      body += '<div class="qe-item" data-title="' + esc(a.title || '') + '">' +
+        '<div class="row" style="justify-content:space-between;flex-wrap:wrap"><b style="font-size:14px">' + (i + 1) + '. ' + esc(a.title || '') + '</b>' +
+        '<span class="muted" style="font-size:11.5px">按标题匹配回写，可随意修改</span></div>' +
+        '<div class="field-row mt8">' +
+        '<div class="field"><label class="field-label">优先级</label><select class="select qe-pri">' +
+        QUEUE_PRIORITY.map(p => '<option value="' + p + '"' + (String(a.priority || '').toUpperCase() === p ? ' selected' : '') + '>' + p + '</option>').join('') +
+        '</select></div>' +
+        '<div class="field"><label class="field-label">复杂度 1-5</label><input class="input qe-cx" type="number" min="0" max="5" value="' + esc(num(a.complexity)) + '"></div>' +
+        '</div>' +
+        '<div class="field"><label class="field-label">依赖项（逗号分隔的队列项标题）</label><input class="input qe-dep" value="' + esc(depTitles.join('，').replace(/，/g, ', ')) + '"></div>' +
+        '<div class="field"><label class="field-label">评估说明</label><textarea class="textarea qe-sum">' + esc(a.summary || '') + '</textarea></div>' +
+        '<div class="field"><label class="field-label">开发提示词</label><textarea class="textarea mono qe-dev" style="min-height:110px">' + esc(a.dev_prompt || '') + '</textarea></div>' +
+        '</div>';
+    });
+    const html = '<div class="scrim" id="scrim"><div class="modal modal-wide">' +
+      '<div class="modal-head">' + icon('wand', 18) + '<span class="modal-title">评估结果（可编辑）</span>' +
+      '<span class="spacer"></span><button class="btn btn-icon btn-sm" id="qeClose" aria-label="关闭">' + icon('close', 16) + '</button></div>' +
+      '<div class="set-desc">AI 给出的评估建议，每项的优先级 / 复杂度 / 依赖 / 说明 / 开发提示词都可以直接改；「保存评估结果」按标题匹配写回队列项。</div>' +
+      '<div class="field"><label class="field-label">整体架构关系说明（overview）</label>' +
+      '<textarea class="textarea" id="qeOverview">' + esc(overview) + '</textarea></div>' +
+      body +
+      '<div class="modal-foot"><button class="btn" id="qeCancel">取消</button>' +
+      '<button class="btn btn-primary" id="qeSave">' + icon('save', 15) + ' 保存评估结果</button></div></div></div>';
+    $('#modalHost').innerHTML = html;
+
+    const close = () => { $('#modalHost').innerHTML = ''; };
+    $('#qeClose').onclick = close;
+    $('#qeCancel').onclick = close;
+    $('#scrim').onclick = (e) => { if (e.target.id === 'scrim') close(); };
+    $('#qeSave').onclick = async () => {
+      const items2 = $$('.qe-item').map((el, i) => ({
+        title: el.getAttribute('data-title'),
+        priority: $('.qe-pri', el).value,
+        complexity: num($('.qe-cx', el).value),
+        // 兼容中文 / 英文逗号分隔
+        depends_on: ($('.qe-dep', el).value || '').split(/[,，]/).map(s => s.trim()).filter(Boolean),
+        summary: $('.qe-sum', el).value,
+        dev_prompt: $('.qe-dev', el).value,
+        sort_order: i + 1
+      }));
+      try { await queueApply(pid, { overview: $('#qeOverview').value, items: items2 }); }
+      catch (e) { toast('保存失败：' + e.message, 'err'); }
+    };
+  }
+
+  /** 点「AI 评估」：按全局派发通道分流，manual 出提示词弹窗，api/cli 直接执行并解析 */
+  async function queueEvaluate() {
+    const pid = state.queueProject;
+    if (!pid) return toast('请先选择项目', 'err');
+    if (!(state.queue || []).length) return toast('队列还是空的，先添加功能', 'err');
+    const btn = $('#btnQueueEval');
+    const old = btn ? btn.innerHTML : '';
+    if (btn) { btn.disabled = true; btn.textContent = '评估中…'; }
+    try {
+      const feedbackEl = $('#qFeedback');
+      const r = await api('/api/queue/evaluate', {
+        method: 'POST',
+        body: { project_id: pid, feedback: feedbackEl ? feedbackEl.value : '' }
+      });
+      if (r.channel === 'manual') openQueueManualModal(pid, r.prompt);
+      else if (r.ok === false) openQueueManualModal(pid, r.prompt || '', { error: r.error, rawOutput: r.rawOutput });
+      else openQueueEvalModal(pid, r.assessment);
+    } catch (e) {
+      toast('评估失败：' + e.message, 'err');
+    } finally {
+      const b2 = $('#btnQueueEval');
+      if (b2) { b2.disabled = false; b2.innerHTML = old; }
+    }
+  }
+
+  // ---------------- 渲染：架构 ----------------
+  function renderArchitecture() {
+    const host = $('#view-architecture');
+    const arch = state.architecture;
+    const projects = state.projects || [];
+    const channel = (state.settings || {}).dispatch_channel || 'manual';
+    const record = arch.record;
+
+    let html = '<div class="page-head"><div>' +
+      '<div class="page-title">项目架构</div>' +
+      '<div class="page-sub">收集项目中的 Markdown 文档，评估系统架构与功能组成，生成 Mermaid 架构图</div>' +
+      '</div><div class="head-actions">' +
+      (projects.length ? '<select class="select" id="archProject">' +
+        projects.map(p => '<option value="' + esc(p.id) + '"' + (arch.projectId === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') +
+        '</select>' : '') +
+      '</div></div>';
+
+    if (!projects.length) {
+      html += '<div class="glass card">' + emptyState('还没有项目。先在「项目」视图新增项目，再回来做架构梳理。') + '</div>';
+      host.innerHTML = html;
+      return;
+    }
+
+    // 操作区
+    const chanHint = channel === 'manual'
+      ? '当前为<b>仅生成</b>模式：点击后将生成分析提示词，复制到你习惯的 AI 编码工具执行，再把结果粘贴回来即可。'
+      : '将通过已配置的 <b>' + esc(channel) + '</b> 通道自动执行分析，结果自动入库并渲染。';
+    const mdPrev = arch.mdPreview;
+    html += '<div class="glass card mb16"><div class="card-head">' + icon('chip', 17) + '<span class="card-title">架构分析</span></div>' +
+      '<div class="arch-chan hint">' + chanHint + '</div>' +
+      (mdPrev ? '<div class="muted mt8" style="font-size:12px">将收集 ' + mdPrev.fileCount + ' 份文档（约 ' + Math.max(1, Math.round(num(mdPrev.totalBytes) / 1024)) + ' KB）' +
+        (mdPrev.truncated ? '，超出上限部分已截断' : '') +
+        (mdPrev.files && mdPrev.files.length ? '：<span class="arch-files">' + mdPrev.files.map(f => '<code>' + esc(f) + '</code>').join(' ') + '</span>' : '') +
+        '</div>' : '') +
+      '<div class="mt8"><button class="btn btn-primary btn-sm" id="btnArchRun">' + icon('wand', 15) + (record ? ' 重新分析' : ' 开始分析') + '</button></div>' +
+      '</div>';
+
+    // manual 通道生成的提示词
+    if (arch.prompt) {
+      html += '<div class="glass card mb16"><div class="card-head">' + icon('code', 17) + '<span class="card-title">分析提示词（复制到 AI 工具执行）</span>' +
+        '<span class="spacer"></span><button class="btn btn-sm" id="btnArchCopyPrompt">' + icon('copy', 15) + ' 复制</button></div>' +
+        '<pre class="arch-raw" id="archPromptText">' + esc(arch.prompt) + '</pre></div>';
+    }
+
+    // 分析结果
+    if (record) {
+      const okRec = record.status === 'done';
+      html += '<div class="glass card mb16"><div class="card-head">' + icon('target', 17) + '<span class="card-title">分析结果</span>' +
+        '<span class="spacer"></span>' +
+        '<span class="pill ' + (okRec ? 'pill-accent' : 'pill-p0') + '">' + (okRec ? '成功' : '失败') + '</span>' +
+        (record.channel ? '<span class="pill">' + esc(record.channel) + '</span>' : '') +
+        (record.updated_at ? '<span class="muted" style="font-size:12px">更新于 ' + esc(relTime(record.updated_at)) + '</span>' : '') +
+        '</div>';
+      if (!okRec) {
+        html += '<div class="row" style="color:var(--danger)">' + icon('alert', 18) + '<span>' + esc(record.error || '分析失败') + '</span></div>';
+      } else {
+        if (record.summary) {
+          html += '<div class="arch-summary">' + esc(record.summary).split(/\n{2,}/).map(x => '<p>' + x.replace(/\n/g, '<br>') + '</p>').join('') + '</div>';
+        }
+        html += '<div class="arch-caption muted">架构图</div><div class="arch-diagram" id="archMermaid"></div>';
+        let srcFiles = [];
+        try { srcFiles = JSON.parse(record.source_files || '[]'); } catch (e) { }
+        if (srcFiles.length) {
+          html += '<div class="arch-caption muted">来源文档（' + srcFiles.length + ' 份）</div><div class="arch-files">' +
+            srcFiles.map(f => '<code>' + esc(f) + '</code>').join(' ') + '</div>';
+        }
+      }
+      if (record.analysis_md) {
+        html += '<div class="mt8"><button class="btn btn-sm" data-arch-toggle>' + icon('code', 15) + ' AI 输出原文</button></div>' +
+          '<pre class="arch-raw hide" id="archRawMd">' + esc(record.analysis_md) + '</pre>';
+      }
+      html += '</div>';
+    } else if (!arch.prompt) {
+      html += '<div class="glass card">' + emptyState('还没有分析结果。点击「开始分析」生成提示词，或配置 AI 通道后自动执行。') + '</div>';
+    }
+
+    host.innerHTML = html;
+
+    if (record && record.status === 'done' && record.mermaid) renderArchDiagram(record.mermaid);
+  }
+
+  /** 按需加载 vendor/mermaid.min.js（约 3.3MB，只在首次渲染架构图时拉取，避免拖慢首屏） */
+  let mermaidLoading = null;
+  function loadMermaid() {
+    if (window.mermaid) return Promise.resolve();
+    if (mermaidLoading) return mermaidLoading;
+    mermaidLoading = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'vendor/mermaid.min.js';
+      s.onload = resolve;
+      s.onerror = () => { mermaidLoading = null; reject(new Error('mermaid.min.js 加载失败')); };
+      document.head.appendChild(s);
+    });
+    return mermaidLoading;
+  }
+
+  /** Mermaid 本地渲染（vendor/mermaid.min.js），失败时回退为原始代码 */
+  async function renderArchDiagram(code) {
+    const box = $('#archMermaid');
+    if (!box) return;
+    try {
+      await loadMermaid();
+      mermaid.initialize({
+        startOnLoad: false,
+        theme: state.theme === 'light' ? 'default' : 'dark',
+        securityLevel: 'loose'
+      });
+      const pre = document.createElement('pre');
+      pre.className = 'mermaid';
+      pre.textContent = code;
+      box.innerHTML = '';
+      box.appendChild(pre);
+      await mermaid.run({ nodes: [pre] });
+    } catch (e) {
+      box.innerHTML = '<div class="muted mb8">Mermaid 渲染失败，显示原始代码：</div><pre class="arch-raw">' + esc(code) + '</pre>';
+    }
+  }
+
   // ---------------- 渲染：设置 ----------------
   function renderSettings() {
     const host = $('#view-settings');
@@ -633,8 +1057,9 @@
       inpRow('scan_max_files', '单项目文件上限', s.scan_max_files || 20000, 'number') +
       '<div class="field mt8"><label class="field-label">忽略的目录（逗号分隔）</label>' +
       '<input class="input" id="set_scan_exclude" value="' + esc(s.scan_exclude || '') + '"></div>' +
-      '<div class="row mt8"><button class="btn btn-primary btn-sm" id="btnSaveScan">' + icon('save', 15) + ' 保存扫描设置</button>' +
-      '<button class="btn btn-sm" id="btnScanNow">' + icon('scan', 15) + ' 立即扫描全部</button></div>' +
+      '<div class="row mt8" style="flex-wrap:wrap"><button class="btn btn-primary btn-sm" id="btnSaveScan">' + icon('save', 15) + ' 保存扫描设置</button>' +
+      '<button class="btn btn-sm" id="btnScanNow">' + icon('scan', 15) + ' 立即扫描全部</button>' +
+      '<button class="btn btn-sm" data-discover>' + icon('folder', 15) + ' 扫描目录导入项目</button></div>' +
       '</div>';
 
     // 夜间调度
@@ -798,6 +1223,301 @@
       const el = $('#svcInfo');
       if (el) el.innerHTML = '版本 ' + esc(h.version) + ' · Node ' + esc(h.node) + '<br>已运行 ' + h.uptime + ' 秒<br>数据目录 <span class="mono">' + esc(h.rootDir) + '</span>';
     } catch (e) { }
+  }
+
+  // ---------------- 弹窗：扫描目录导入 ----------------
+  /**
+   * 给一个总目录 → 扫描旗下子目录 → 勾选 → 批量纳入监控。
+   * 后端的扫描与导入全程只读；这里只负责交互与结果呈现。
+   */
+  let dpState = null;   // { items, selected:{idx:1}, hideExisting, scanning }
+
+  function openDiscoverModal() {
+    const s = state.settings || {};
+    const sv = (v, def) => (v === undefined || v === null || v === '' ? def : String(v));
+    dpState = { items: [], selected: {}, hideExisting: false, scanning: false };
+
+    // 「浏览…」按钮的可用性：
+    //   桌面壳内有 IPC → 一定能用；否则看服务端能力（bootstrap 下发的 cap.pickFolder）。
+    //   能力未知（例如 bootstrap 没拿到 cap）时**先放开** —— 点了之后由接口给出
+    //   明确原因，总好过一个莫名灰掉、还不说为什么的按钮。
+    const hasBridge = !!(window.pmDesktop && typeof window.pmDesktop.pickDirectory === 'function');
+    // 手机 / 局域网访问时，窗口弹的是「电脑」的屏幕 —— 点的人根本看不到。
+    // 提前按页面来源判断，别让用户点了才发现。
+    const isLocalPage = /^(127\.0\.0\.1|localhost|\[::1\]|::1)$/i.test(location.hostname || '');
+    const capPick = (state.cap && state.cap.pickFolder) || null;
+    const capOk = capPick ? !!capPick.ok : true;   // 能力未知时先放开，点了之后由接口给出原因
+    const canBrowse = hasBridge || (isLocalPage && capOk);
+    const browseWhy = hasBridge
+      ? '打开系统的文件夹选择窗口，选完自动填入并开始扫描'
+      : (!isLocalPage
+        ? '当前经局域网 / 手机访问，选择窗口会出现在电脑上。请在电脑上打开本页再选，或手动粘贴路径'
+        : (capOk
+          ? '打开系统的文件夹选择窗口，选完自动填入并开始扫描'
+          : ((capPick && capPick.message) || '当前环境无法唤起系统文件夹选择窗口，请手动粘贴路径')));
+    const browseAttr = canBrowse ? ' title="' + esc(browseWhy) + '"' : ' disabled title="' + esc(browseWhy) + '"';
+
+    const html = '<div class="scrim" id="scrim"><div class="modal modal-wide">' +
+      '<div class="modal-head">' + icon('folder', 18) + '<span class="modal-title">扫描目录导入项目</span>' +
+      '<span class="spacer"></span><button class="btn btn-icon btn-sm" id="dClose" aria-label="关闭">' + icon('close', 16) + '</button></div>' +
+      '<div class="set-desc">指定一个<b>总目录</b>（例如 <span class="mono">C:\\Work</span>），系统会向下扫描它的子目录，把其中的 <b>git 仓库</b>识别成项目并批量纳入监控。<b>扫描与导入全程只读</b>，不会修改被扫描目录里的任何文件。</div>' +
+      '<div class="field"><label class="field-label">总目录 *</label>' +
+      '<div class="row"><input class="input mono" id="dp_root" placeholder="C:\\Users\\...\\Work（可直接粘贴资源管理器地址栏的路径）" value="' + esc(sv(s.discover_root, '')) + '">' +
+      '<button class="btn btn-sm" id="dp_browse" style="flex:0 0 auto"' + browseAttr + '>' + icon('folder', 15) + ' 浏览…</button>' +
+      '<button class="btn btn-sm" id="dp_scan" style="flex:0 0 auto">' + icon('scan', 15) + ' 开始扫描</button></div>' +
+      '</div>' +
+      '<div class="dp-opts">' +
+      '<label class="dp-opt"><span>下钻深度</span><select class="select" id="dp_depth">' +
+      [1, 2, 3, 4].map(n => '<option value="' + n + '"' + (num(sv(s.discover_max_depth, 2)) === n ? ' selected' : '') + '>' + n + ' 层</option>').join('') +
+      '</select></label>' +
+      '<label class="dp-opt"><input type="checkbox" id="dp_stop"' + (sv(s.discover_stop_at_repo, '1') === '1' ? ' checked' : '') + '><span>遇到 git 仓库即停止下钻</span></label>' +
+      '<label class="dp-opt"><input type="checkbox" id="dp_nongit"' + (sv(s.discover_include_non_git, '0') === '1' ? ' checked' : '') + '><span>包含非 git 项目目录</span></label>' +
+      '</div>' +
+      '<div class="hint" style="margin-top:-4px">「遇到 git 仓库即停止下钻」推荐开启 —— 一个仓库就是一个项目，避免把仓库内部嵌套的示例仓 / 子模块也算成独立项目。' +
+      '「包含非 git 项目目录」只在目录内含 package.json / pyproject.toml / go.mod / index.html 等特征文件时才识别。</div>' +
+      '<div class="dp-opts" id="dpOpts2" style="display:none">' +
+      '<label class="dp-opt"><span>导入优先级</span><select class="select" id="dp_priority">' +
+      ['P0', 'P1', 'P2'].map(x => '<option value="' + x + '"' + (x === 'P1' ? ' selected' : '') + '>' + x + '</option>').join('') +
+      '</select></label>' +
+      '<label class="dp-opt"><span>分类</span><input class="input" id="dp_category" placeholder="如 发明孵化 / 固件" style="width:150px"></label>' +
+      '<label class="dp-opt"><input type="checkbox" id="dp_doscan" checked><span>导入后立即扫描一次</span></label>' +
+      '</div>' +
+      '<div id="dpResult"><div class="empty">填写总目录后点「开始扫描」</div></div>' +
+      '<div class="modal-foot">' +
+      '<span class="hint" id="dpTip" style="margin-right:auto"></span>' +
+      '<button class="btn" id="dpCancel">取消</button>' +
+      '<button class="btn btn-primary" id="dpImport" disabled>' + icon('plus', 15) + ' 导入选中</button>' +
+      '</div></div></div>';
+    $('#modalHost').innerHTML = html;
+
+    const close = () => { dpState = null; $('#modalHost').innerHTML = ''; };
+    $('#dClose').onclick = close;
+    $('#dpCancel').onclick = close;
+    $('#scrim').onclick = (e) => { if (e.target.id === 'scrim') close(); };
+
+    /** 渲染候选清单（只动 #dpResult，弹窗内的局部刷新） */
+    function dpRender() {
+      const box = $('#dpResult');
+      if (!box || !dpState) return;
+      const all = dpState.items;
+      const gitN = all.filter(x => x.isGit).length;
+      const existN = all.filter(x => x.already).length;
+
+      let h = '<div class="dp-head">' +
+        '<span class="pill">候选 ' + all.length + '</span>' +
+        '<span class="pill pill-ok">git ' + gitN + '</span>' +
+        (all.length - gitN > 0 ? '<span class="pill">非 git ' + (all.length - gitN) + '</span>' : '') +
+        (existN > 0 ? '<span class="pill pill-info">已在系统 ' + existN + '</span>' : '') +
+        '<span class="spacer"></span>' +
+        (existN > 0 ? '<label class="dp-opt"><input type="checkbox" id="dp_hideExist"' + (dpState.hideExisting ? ' checked' : '') + '><span>隐藏已在系统中的</span></label>' : '') +
+        '<button class="btn btn-sm" data-dp-all="1">全选</button>' +
+        '<button class="btn btn-sm" data-dp-all="0">清空</button>' +
+        '</div>';
+
+      const visible = all.map((it, i) => ({ it, i })).filter(x => !(dpState.hideExisting && x.it.already));
+      if (!visible.length) {
+        h += '<div class="empty">' + esc(all.length
+          ? '候选项目都已在系统中。取消勾选「隐藏已在系统中的」可查看明细。'
+          : '没有发现项目。可加大下钻深度，或勾选「包含非 git 项目目录」。') + '</div>';
+      } else {
+        h += '<div class="dp-list">';
+        for (const { it, i } of visible) {
+          const sel = !!dpState.selected[i];
+          h += '<label class="dp-item' + (it.already ? ' dp-item-exist' : '') + '">' +
+            '<input type="checkbox" data-dp-idx="' + i + '"' + (sel ? ' checked' : '') + (it.already ? ' disabled' : '') + '>' +
+            '<div class="dp-main">' +
+            '<div class="dp-name">' + esc(it.name) +
+            (it.isGit ? '<span class="pill pill-ok">git</span>' : '<span class="pill">非 git</span>') +
+            (it.already ? '<span class="pill pill-info">已在系统中</span>' : '') +
+            '</div>' +
+            '<div class="dp-path mono ellipsis" title="' + esc(it.path) + '">' + esc(it.path) + '</div>' +
+            '<div class="dp-meta">' +
+            (it.branch ? '<span class="pill">' + esc(it.branch) + '</span>' : '') +
+            (it.lastCommit
+              ? '<span class="ellipsis" style="max-width:300px">' + esc(it.lastCommit) + '</span>'
+              : '<span>无提交记录</span>') +
+            (it.lastCommitAt ? '<span>' + esc(relTime(it.lastCommitAt)) + '</span>' : '') +
+            '</div></div></label>';
+        }
+        h += '</div>';
+      }
+      box.innerHTML = h;
+      dpSyncFoot();
+    }
+
+    function dpChosen() {
+      if (!dpState) return [];
+      return Object.keys(dpState.selected)
+        .map(k => dpState.items[Number(k)])
+        .filter(it => it && !it.already);
+    }
+
+    function dpSyncFoot() {
+      if (!dpState) return;
+      const btn = $('#dpImport');
+      const chosen = dpChosen();
+      if (btn) {
+        btn.disabled = dpState.scanning || !chosen.length;
+        btn.innerHTML = icon('plus', 15) + ' 导入选中' + (chosen.length ? '（' + chosen.length + '）' : '');
+      }
+      const tip = $('#dpTip');
+      if (tip && !dpState.scanning) {
+        tip.textContent = chosen.length
+          ? ('将导入 ' + chosen.length + ' 个项目')
+          : (dpState.items.length ? '勾选要纳入监控的项目' : '');
+      }
+      const opt2 = $('#dpOpts2');
+      if (opt2) opt2.style.display = dpState.items.length ? '' : 'none';
+    }
+
+    // 结果区的事件委托（#dpResult 的 innerHTML 会被整体替换，监听必须挂在稳定父节点上）
+    const resHost = $('#dpResult');
+    resHost.addEventListener('change', (e) => {
+      const t = e.target;
+      if (!dpState) return;
+      if (t.matches && t.matches('[data-dp-idx]')) {
+        const i = num(t.getAttribute('data-dp-idx'));
+        if (t.checked) dpState.selected[i] = 1; else delete dpState.selected[i];
+        dpSyncFoot();
+      } else if (t.id === 'dp_hideExist') {
+        dpState.hideExisting = t.checked;
+        dpRender();
+      }
+    });
+    resHost.addEventListener('click', (e) => {
+      const b = e.target.closest ? e.target.closest('[data-dp-all]') : null;
+      if (!b || !dpState) return;
+      e.preventDefault();
+      const on = b.getAttribute('data-dp-all') === '1';
+      dpState.items.forEach((it, i) => {
+        if (on && !it.already) dpState.selected[i] = 1;
+        else delete dpState.selected[i];
+      });
+      dpRender();
+    });
+
+    async function dpScan() {
+      const root = $('#dp_root').value.trim();
+      if (!root) return toast('请填写要扫描的总目录', 'err');
+      const btn = $('#dp_scan');
+      const old = btn.innerHTML;
+      btn.disabled = true; btn.innerHTML = '扫描中…';
+      $('#dpResult').innerHTML = '<div class="empty">正在扫描子目录并读取 git 信息，请稍候…</div>';
+      const body = {
+        root,
+        maxDepth: num($('#dp_depth').value) || 2,
+        stopAtRepo: $('#dp_stop').checked,
+        includeNonGit: $('#dp_nongit').checked
+      };
+      try {
+        const r = await api('/api/projects/discover', { method: 'POST', body });
+        if (!r.valid) {
+          $('#dpResult').innerHTML = '<div class="empty" style="color:var(--danger)">' + esc(r.message || '扫描失败') + '</div>';
+          return;
+        }
+        dpState.items = r.items || [];
+        dpState.selected = {};
+        // 默认全选「尚未入库」的 git 仓库，用户可自行取消
+        dpState.items.forEach((it, i) => { if (!it.already && it.isGit) dpState.selected[i] = 1; });
+        dpState.hideExisting = r.stats.existing > 0;
+        // 同步回内存设置，下次打开弹窗直接复用
+        state.settings.discover_root = root;
+        state.settings.discover_max_depth = String(body.maxDepth);
+        state.settings.discover_stop_at_repo = body.stopAtRepo ? '1' : '0';
+        state.settings.discover_include_non_git = body.includeNonGit ? '1' : '0';
+        dpRender();
+        toast('发现 ' + r.stats.total + ' 个候选（git ' + r.stats.git + '、已在系统 ' + r.stats.existing + '）' +
+          (r.truncated ? '，已达数量上限' : ''), 'ok');
+      } catch (e) {
+        $('#dpResult').innerHTML = '<div class="empty" style="color:var(--danger)">扫描失败：' + esc(e.message) + '</div>';
+      } finally {
+        btn.disabled = false; btn.innerHTML = old;
+      }
+    }
+    $('#dp_scan').onclick = dpScan;
+    $('#dp_root').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); dpScan(); } });
+
+    /**
+     * 「浏览…」：唤起系统的文件夹选择窗口。
+     *   优先走桌面壳的 IPC（原生模态、跟随窗口、不会被窗口挡住）；
+     *   否则请本机服务代弹 —— 浏览器访问时没有 IPC 通道，而网页又拿不到本地绝对路径。
+     * 选完直接回填 + 扫描：用户的意图本来就是「选完就看结果」。
+     */
+    async function dpBrowse() {
+      const btn = $('#dp_browse');
+      const input = $('#dp_root');
+      if (!btn || !input || btn.disabled) return;
+      const old = btn.innerHTML;
+      const cur = input.value.trim();
+      btn.disabled = true; btn.innerHTML = '等待选择…';
+      try {
+        let picked = '';
+        const br = window.pmDesktop;
+        if (br && typeof br.pickDirectory === 'function') {
+          const r = await br.pickDirectory(cur);
+          if (r && r.error) toast('打开文件夹选择窗口失败：' + r.error, 'err');
+          if (r && !r.canceled) picked = r.path || '';
+        } else {
+          const r = await api('/api/system/pick-folder', { method: 'POST', body: { defaultPath: cur } });
+          if (!r) return;
+          if (r.supported === false) {
+            toast(r.message || '当前环境无法唤起系统文件夹选择窗口，请手动粘贴路径', 'err');
+            return;
+          }
+          if (r.canceled) {
+            // 用户主动取消不打扰；超时 / 已在弹 / 出错才提示
+            if (r.message) toast(r.message, 'err');
+            return;
+          }
+          picked = r.path || '';
+        }
+        if (!picked) return;
+        input.value = picked;
+        await dpScan();
+      } catch (e) {
+        toast('唤起文件夹选择窗口失败：' + e.message, 'err');
+      } finally {
+        // dpScan 期间弹窗可能已被关掉，取按钮前先确认它还在
+        const b2 = $('#dp_browse');
+        if (b2) { b2.disabled = false; b2.innerHTML = old; }
+      }
+    }
+    $('#dp_browse').onclick = dpBrowse;
+
+    $('#dpImport').onclick = async () => {
+      if (!dpState) return;
+      const chosen = dpChosen();
+      if (!chosen.length) return toast('请至少勾选一个项目', 'err');
+      const doscan = $('#dp_doscan') ? $('#dp_doscan').checked : true;
+      const btn = $('#dpImport');
+      dpState.scanning = true;
+      btn.disabled = true;
+      btn.innerHTML = '导入中' + (doscan ? '（含首轮扫描）' : '') + '…';
+      const tip = $('#dpTip');
+      if (tip) tip.textContent = doscan ? '正在导入并扫描，项目较多时可能需要一会儿…' : '正在导入…';
+      try {
+        const r = await api('/api/projects/import', {
+          method: 'POST',
+          body: {
+            items: chosen.map(it => ({ name: it.name, folder_path: it.path, repo_url: it.remote || '', is_git: it.isGit })),
+            priority: $('#dp_priority').value,
+            category: $('#dp_category').value.trim(),
+            scan: doscan
+          }
+        });
+        const sc = r.scan;
+        let msg = '已导入 ' + r.added + ' 个项目';
+        if (sc && sc.total) msg += '，首轮扫描 ' + sc.ok + '/' + sc.total + ' 成功';
+        if (r.skipped > 0) msg += '，跳过 ' + r.skipped + ' 个（已存在或无效）';
+        close();
+        toast(msg, 'ok');
+        refreshAll();
+      } catch (e) {
+        dpState.scanning = false;
+        toast('导入失败：' + e.message, 'err');
+        dpSyncFoot();
+      }
+    };
   }
 
   // ---------------- 弹窗：项目编辑 ----------------
@@ -1133,6 +1853,8 @@
       const t = e.target;
       const el = (sel) => t.closest ? t.closest(sel) : null;
 
+      // 扫描目录导入（指定总目录，发现旗下子项目）
+      if (el('[data-discover]')) { openDiscoverModal(); return; }
       // 新增项目
       if (el('#btnNewProject') || el('#btnNewProject2')) { openProjectModal(null); return; }
       if (el('#btnNewTask') || el('#btnNewTask2')) {
@@ -1160,6 +1882,54 @@
           await api('/api/projects/' + sc.dataset.scan + '/scan', { method: 'POST' });
           toast('扫描完成', 'ok'); refreshAll();
         } catch (err) { toast('扫描失败：' + err.message, 'err'); sc.disabled = false; }
+        return;
+      }
+      // 架构分析：开始 / 重新分析
+      if (el('#btnArchRun')) {
+        const btn = el('#btnArchRun');
+        const pid = state.architecture.projectId;
+        if (!pid) return toast('请先选择项目', 'err');
+        btn.disabled = true; const old = btn.innerHTML; btn.innerHTML = '分析中…';
+        try {
+          const r = await api('/api/projects/' + pid + '/architecture', { method: 'POST' });
+          if (r && r.prompt) {
+            // manual 通道：展示提示词供复制
+            state.architecture.prompt = r.prompt;
+            state.architecture.record = null;
+            renderArchitecture();
+            toast('提示词已生成，请复制到 AI 工具执行', 'ok');
+          } else {
+            state.architecture.prompt = '';
+            state.architecture.record = r.record;
+            if (r.record && r.record.status === 'done') {
+              renderArchitecture();
+              toast('架构分析完成', 'ok');
+            } else {
+              await refreshAll('architecture');
+              toast('分析未完成：' + ((r.record && r.record.error) || '未知原因'), 'err');
+            }
+          }
+        } catch (err) { toast('分析失败：' + err.message, 'err'); }
+        finally { btn.disabled = false; btn.innerHTML = old; }
+        return;
+      }
+      // 架构分析：复制提示词
+      if (el('#btnArchCopyPrompt')) {
+        try {
+          await navigator.clipboard.writeText(state.architecture.prompt || '');
+          toast('提示词已复制', 'ok');
+        } catch (err) {
+          const t = $('#archPromptText');
+          if (t) { const r = document.createRange(); r.selectNodeContents(t); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+          toast('复制失败，请手动全选复制', 'err');
+        }
+        return;
+      }
+      // 架构分析：展开 / 收起 AI 原文
+      const at = el('[data-arch-toggle]');
+      if (at) {
+        const raw = $('#archRawMd');
+        if (raw) raw.classList.toggle('hide');
         return;
       }
       // 编辑 / 删除项目
@@ -1193,6 +1963,30 @@
       // 打开任务
       const ot = el('[data-open-task]');
       if (ot) { openTaskDrawer(ot.dataset.openTask); return; }
+      // 目标队列：添加功能 / AI 评估 / 卡片操作 / 复制开发提示词
+      if (el('#btnQueueAdd')) {
+        const title = $('#qNewTitle') ? $('#qNewTitle').value : '';
+        const description = $('#qNewDesc') ? $('#qNewDesc').value : '';
+        if (!String(title).trim()) return toast('请填写功能标题', 'err');
+        try {
+          await api('/api/queue', { method: 'POST', body: { project_id: state.queueProject, title: String(title).trim(), description: String(description).trim() } });
+          toast('已添加到队列', 'ok');
+          refreshAll('queue');
+        } catch (err) { toast('添加失败：' + err.message, 'err'); }
+        return;
+      }
+      if (el('#btnQueueEval') || el('#btnQueueEval2')) { queueEvaluate(); return; }
+      const qact = el('[data-qact]');
+      if (qact) { queueAction(qact.getAttribute('data-qact'), qact.getAttribute('data-id')); return; }
+      const qcp = el('[data-qcopy]');
+      if (qcp) {
+        const qit = (state.queue || []).find(q => q.id === qcp.getAttribute('data-qcopy'));
+        if (qit) {
+          try { await navigator.clipboard.writeText(qit.dev_prompt || ''); toast('开发提示词已复制到剪贴板', 'ok'); }
+          catch (err) { toast('复制失败，请手动选择', 'err'); }
+        }
+        return;
+      }
       // 复制 hash
       const cp = el('[data-copy]');
       if (cp) {
@@ -1388,6 +2182,18 @@
       if (id === 'fCommitProj') { state.filters.commitProject = e.target.value; refreshAll('commits'); }
       if (id === 'fCommitFrom') { state.filters.commitFrom = e.target.value; refreshAll('commits'); }
       if (id === 'fCommitTo') { state.filters.commitTo = e.target.value; refreshAll('commits'); }
+      if (id === 'qProject') {
+        state.queueProject = e.target.value;
+        state.queueOverview = '';
+        refreshAll('queue');
+      }
+      if (id === 'archProject') {
+        state.architecture.projectId = e.target.value;
+        state.architecture.record = null;
+        state.architecture.mdPreview = null;
+        state.architecture.prompt = '';
+        refreshAll('architecture');
+      }
     });
 
     // ESC 关闭
@@ -1429,7 +2235,7 @@
     const qp = new URLSearchParams(location.search);
     const urlView = qp.get('view');
     const urlTheme = qp.get('theme');
-    if (urlView && ['dashboard', 'projects', 'commits', 'tasks', 'settings'].indexOf(urlView) >= 0) state.view = urlView;
+    if (urlView && ['dashboard', 'projects', 'commits', 'tasks', 'queue', 'architecture', 'settings'].indexOf(urlView) >= 0) state.view = urlView;
     if (urlTheme) { state.theme = urlTheme; document.documentElement.setAttribute('data-theme', urlTheme); }
 
     bindEvents();
@@ -1438,6 +2244,7 @@
       const b = await api('/api/bootstrap');
       state.themes = b.themes || [];
       state.settings = b.settings || {};
+      state.cap = b.cap || {};
       if (!cached && !urlTheme && state.settings.theme) applyTheme(state.settings.theme, false);
     } catch (e) {
       setOnline(false);
