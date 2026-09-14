@@ -1,14 +1,29 @@
 #!/usr/bin/env node
 /**
- * server.js —— ProjectMonitor 本地服务入口
+ * server.js —— ProjectMonitor 本地服务
  *
  * 零第三方依赖：仅使用 Node 内置模块。
- * 只监听 127.0.0.1，不对外暴露。
  *
- * 用法：
- *   node server/server.js            启动（默认 8787）
- *   node server/server.js --port 9000 指定端口
- *   node server/server.js --no-browser 不自动打开浏览器
+ * 两种用法：
+ *
+ *   1) 命令行（开发/局域网）：
+ *        node server/server.js                默认 127.0.0.1:8787
+ *        node server/server.js --port 9000    指定端口
+ *        node server/server.js --lan          监听 0.0.0.0 + 口令保护
+ *        node server/server.js --no-browser   不自动开浏览器
+ *
+ *   2) 嵌入式（桌面壳 Electron）：
+ *        const { createServer } = require('./server/server');
+ *        const inst = await createServer({
+ *          port: 0,                                  // 0 = 由系统分配空闲端口
+ *          baseDir: app.getPath('userData'),         // data/backups/logs 落在这里
+ *          quiet: true, noBrowser: true
+ *        });
+ *        // inst.url / inst.port / inst.app / await inst.close()
+ *
+ * 为什么把入口拆成 createServer：
+ *   打包后代码在只读的 app.asar 内，任何写入（CSV、备份、日志、config.local.json）
+ *   都会失败，必须由外部注入可写目录。同时端口交给系统分配，彻底避免端口冲突。
  */
 
 const http = require('http');
@@ -18,6 +33,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { URL } = require('url');
 const os = require('os');
+const crypto = require('crypto');
 
 const { Store } = require('./lib/store');
 const git = require('./lib/git');
@@ -28,24 +44,41 @@ const { Scheduler } = require('./lib/scheduler');
 const api = require('./routes/api');
 const { nowStr, toInt, fmtDate } = require('./lib/util');
 
-const VERSION = '1.0.0';
+const VERSION = '1.6.2';
+
+/** 只读资源根：web/、config.default.json 打包含在 asar 内，只能读不能写 */
 const ROOT = path.resolve(__dirname, '..');
-const DATA_DIR = path.join(ROOT, 'data');
-const BACKUP_DIR = path.join(ROOT, 'backups');
-const LOG_DIR = path.join(ROOT, 'logs');
 const WEB_DIR = path.join(ROOT, 'web');
 
-// ---------------- 参数 ----------------
-const argv = process.argv.slice(2);
-function argVal(name, def) {
-  const i = argv.indexOf('--' + name);
-  return i >= 0 && argv[i + 1] ? argv[i + 1] : def;
-}
-const WANT_PORT = toInt(argVal('port', 8787), 8787);
-const NO_BROWSER = argv.includes('--no-browser');
-// 局域网模式：--lan 或 --host 0.0.0.0。开启后手机/平板同 WiFi 可访问。
-const LAN_MODE = argv.includes('--lan') || argv.includes('--expose');
-const HOST = (argVal('host', '') || (LAN_MODE ? '0.0.0.0' : '127.0.0.1')).trim() || (LAN_MODE ? '0.0.0.0' : '127.0.0.1');
+/** 默认端口；传 0 表示由系统分配空闲端口 */
+const DEFAULT_PORT = 8787;
+
+// ---------------- 主题清单（与 web/theme.css 保持一致）----------------
+const THEMES = [
+  { id: 'oled', name: '纯黑', desc: 'OLED 夜间省电', dark: true, color: '#7C5CFF' },
+  { id: 'eyecare', name: '护眼', desc: '长时间阅读', dark: true, color: '#6FB98F' },
+  { id: 'cyber', name: '赛博朋克', desc: '霓虹个性', dark: true, color: '#FF2E88' },
+  { id: 'midnight', name: '深空蓝', desc: '通用深色', dark: true, color: '#3B82F6' },
+  { id: 'light', name: '极简浅色', desc: '白天/投屏', dark: false, color: '#2563EB' },
+  { id: 'sepia', name: '纸质暖色', desc: '暖光阅读', dark: false, color: '#A16207' }
+];
+
+const LAN_LOGIN_PATH = '/api/lan-login';
+const LAN_COOKIE = 'pm_lan';
+const ASSET_EXT = new Set(['.css', '.js', '.png', '.svg', '.ico', '.jpg', '.jpeg', '.gif', '.woff2', '.webmanifest']);
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.png': 'image/png',
+  '.woff2': 'font/woff2'
+};
+
+// ---------------- 纯函数工具 ----------------
 
 /** 收集本机局域网 IPv4 地址（仅用于启动提示） */
 function lanAddresses() {
@@ -62,27 +95,6 @@ function lanAddresses() {
   return out;
 }
 
-// ---------------- 局域网访问口令 ----------------
-// 说明：--lan 会把控制台暴露到整个 WiFi 网段，任何连上同一网络的设备都能看到
-// 项目路径、提交记录，并能触发扫描与任务派发。因此强制启用一次性口令保护。
-const crypto = require('crypto');
-const LAN_LOGIN_PATH = '/api/lan-login';
-const LAN_COOKIE = 'pm_lan';
-const ASSET_EXT = new Set(['.css', '.js', '.png', '.svg', '.ico', '.jpg', '.jpeg', '.gif', '.woff2', '.webmanifest']);
-let LAN_TOKEN = '';
-
-function loadLanToken() {
-  const cfgPath = path.join(ROOT, 'config.local.json');
-  let cfg = {};
-  try { cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')); } catch (e) { cfg = {}; }
-  if (cfg.lanToken && String(cfg.lanToken).length >= 4) return String(cfg.lanToken);
-  const t = crypto.randomBytes(4).toString('hex').toUpperCase();
-  cfg.lanToken = t;
-  try { fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2), 'utf8'); } catch (e) { }
-  return t;
-}
-if (LAN_MODE) LAN_TOKEN = loadLanToken();
-
 function isLoopbackIp(ip) {
   if (!ip) return false;
   const s = String(ip);
@@ -98,13 +110,6 @@ function parseCookies(str) {
   return out;
 }
 
-function isLanAuthorized(req) {
-  if (!LAN_TOKEN) return true;
-  const ck = parseCookies(req.headers.cookie);
-  const want = crypto.createHash('sha256').update(LAN_TOKEN).digest('hex');
-  return ck[LAN_COOKIE] === want;
-}
-
 function isAllowedOrigin(origin, host) {
   if (!origin) return false;
   try {
@@ -115,48 +120,158 @@ function isAllowedOrigin(origin, host) {
   } catch (e) { return false; }
 }
 
-// ---------------- 日志 ----------------
-fs.mkdirSync(LOG_DIR, { recursive: true });
-const logStream = fs.createWriteStream(path.join(LOG_DIR, 'server.log'), { flags: 'a' });
-function log(msg) {
-  const line = `[${nowStr()}] ${msg}`;
-  console.log(line);
-  try { logStream.write(line + '\n'); } catch (e) { }
+/**
+ * 提交记录增量入库
+ */
+async function ingestCommits(store, project, limit = 200) {
+  if (!project.folder_path) return 0;
+  const isGit = await git.isRepo(project.folder_path);
+  if (!isGit) return 0;
+  const list = await git.log(project.folder_path, limit);
+  if (!list.length) return 0;
+  const exist = await store.read('commits');
+  const seen = new Set(exist.filter(c => c.project_id === project.id).map(c => c.hash));
+  const fresh = [];
+  for (const c of list) {
+    const id = project.id + '_' + c.hash;  // 稳定 id：按 project + hash
+    fresh.push({
+      id,
+      project_id: project.id,
+      hash: c.hash,
+      short_hash: c.shortHash,
+      author: c.author,
+      email: c.email,
+      date: c.date,
+      message: c.message,
+      body: '',
+      files_changed: 0,
+      insertions: 0,
+      deletions: 0,
+      created_at: nowStr()
+    });
+  }
+  if (fresh.length) {
+    // 只为最近 30 条抓变更统计，避免大量 git 调用拖慢扫描
+    for (let i = 0; i < Math.min(30, fresh.length); i++) {
+      const st = await git.commitStat(project.folder_path, fresh[i].hash);
+      fresh[i].files_changed = st.files;
+      fresh[i].insertions = st.insertions;
+      fresh[i].deletions = st.deletions;
+    }
+    // dedupeKey: id 即 project_id + hash，避免并发场景下重复入库
+    const added = await store.append('commits', fresh, { dedupeKey: 'id' });
+    return added;
+  }
+  return 0;
 }
 
-// ---------------- 配置 ----------------
-async function loadConfig() {
-  let def = {};
-  try { def = JSON.parse(await fsp.readFile(path.join(ROOT, 'config.default.json'), 'utf8')); } catch (e) { }
-  let local = {};
-  try { local = JSON.parse(await fsp.readFile(path.join(ROOT, 'config.local.json'), 'utf8')); } catch (e) { }
-  const cfg = Object.assign({}, def, { local });
-  cfg.version = VERSION;
-  return cfg;
-}
+// ---------------- 创建服务 ----------------
 
-// ---------------- 主题清单（与 web/theme.css 保持一致）----------------
-const THEMES = [
-  { id: 'oled', name: '纯黑', desc: 'OLED 夜间省电', dark: true, color: '#7C5CFF' },
-  { id: 'eyecare', name: '护眼', desc: '长时间阅读', dark: true, color: '#6FB98F' },
-  { id: 'cyber', name: '赛博朋克', desc: '霓虹个性', dark: true, color: '#FF2E88' },
-  { id: 'midnight', name: '深空蓝', desc: '通用深色', dark: true, color: '#3B82F6' },
-  { id: 'light', name: '极简浅色', desc: '白天/投屏', dark: false, color: '#2563EB' },
-  { id: 'sepia', name: '纸质暖色', desc: '暖光阅读', dark: false, color: '#A16207' }
-];
+/**
+ * @param {object} opts
+ * @param {number} [opts.port=8787]        0 = 系统分配空闲端口
+ * @param {string} [opts.host]             默认 127.0.0.1；lan 模式强制 0.0.0.0
+ * @param {boolean} [opts.lan=false]       局域网模式（含口令保护）
+ * @param {boolean} [opts.noBrowser=false] 不自动打开浏览器
+ * @param {boolean} [opts.quiet=false]     不往 stdout 打印（桌面壳用）
+ * @param {string} [opts.baseDir]          可写根目录；data/backups/logs 由它派生（默认项目根）
+ * @param {string} [opts.dataDir]          CSV 数据目录（覆盖 baseDir 派生值）
+ * @param {string} [opts.backupDir]        备份目录
+ * @param {string} [opts.logDir]           日志目录
+ * @param {string} [opts.configDir]        config.local.json 所在目录（默认同 baseDir）
+ * @param {string} [opts.sampleDir]        示例项目指向的目录（默认项目根）
+ * @param {function} [opts.onLog]          日志回调，每行调用一次
+ * @returns {Promise<{server, port, host, url, app, close}>}
+ */
+async function createServer(opts = {}) {
+  // ---- 可写目录解析 ----
+  const baseDir = opts.baseDir || ROOT;
+  const DATA_DIR = opts.dataDir || path.join(baseDir, 'data');
+  const BACKUP_DIR = opts.backupDir || path.join(baseDir, 'backups');
+  const LOG_DIR = opts.logDir || path.join(baseDir, 'logs');
+  const CONFIG_DIR = opts.configDir || baseDir;
+  const SAMPLE_DIR = opts.sampleDir || ROOT;
+  const CONFIG_LOCAL = path.join(CONFIG_DIR, 'config.local.json');
 
-// ---------------- 主流程 ----------------
-async function main() {
+  for (const d of [DATA_DIR, BACKUP_DIR, LOG_DIR, CONFIG_DIR]) {
+    try { fs.mkdirSync(d, { recursive: true }); } catch (e) { }
+  }
+
+  // ---- 运行参数 ----
+  const WANT_PORT = Number.isInteger(opts.port) && opts.port >= 0 ? opts.port : DEFAULT_PORT;
+  const LAN_MODE = !!opts.lan;
+  const NO_BROWSER = !!opts.noBrowser;
+  const HOST = String(opts.host || (LAN_MODE ? '0.0.0.0' : '127.0.0.1')).trim() || '127.0.0.1';
+
+  // ---- 日志 ----
+  let logStream = null;
+  try {
+    logStream = fs.createWriteStream(path.join(LOG_DIR, 'server.log'), { flags: 'a' });
+    // 日志流自身出错（磁盘满、句柄失效）不能拖垮服务；吞掉即可
+    logStream.on('error', () => { logStream = null; });
+  } catch (e) { logStream = null; }
+
+  function log(msg) {
+    const line = `[${nowStr()}] ${msg}`;
+    if (!opts.quiet) { try { console.log(line); } catch (e) { } }
+    // writable 判断必须有：close() 会先 end() 流再写最后一行，
+    // 不判断就会抛 ERR_STREAM_WRITE_AFTER_END 把进程带崩。
+    if (logStream && logStream.writable) {
+      try { logStream.write(line + '\n'); } catch (e) { }
+    }
+    if (typeof opts.onLog === 'function') { try { opts.onLog(line); } catch (e) { } }
+  }
+
+  // ---- 局域网口令 ----
+  let LAN_TOKEN = '';
+  function loadLanToken() {
+    let cfg = {};
+    try { cfg = JSON.parse(fs.readFileSync(CONFIG_LOCAL, 'utf8')); } catch (e) { cfg = {}; }
+    if (cfg.lanToken && String(cfg.lanToken).length >= 4) return String(cfg.lanToken);
+    const t = crypto.randomBytes(4).toString('hex').toUpperCase();
+    cfg.lanToken = t;
+    try { fs.writeFileSync(CONFIG_LOCAL, JSON.stringify(cfg, null, 2), 'utf8'); } catch (e) { }
+    return t;
+  }
+  if (LAN_MODE) LAN_TOKEN = loadLanToken();
+
+  function isLanAuthorized(req) {
+    if (!LAN_TOKEN) return true;
+    const ck = parseCookies(req.headers.cookie);
+    const want = crypto.createHash('sha256').update(LAN_TOKEN).digest('hex');
+    return ck[LAN_COOKIE] === want;
+  }
+
+  // ---- 配置 ----
+  async function loadConfig() {
+    let def = {};
+    try { def = JSON.parse(await fsp.readFile(path.join(ROOT, 'config.default.json'), 'utf8')); } catch (e) { }
+    let local = {};
+    try { local = JSON.parse(await fsp.readFile(CONFIG_LOCAL, 'utf8')); } catch (e) { }
+    const cfg = Object.assign({}, def, { local });
+    cfg.version = VERSION;
+    return cfg;
+  }
+
+  // ---- 主流程 ----
   const config = await loadConfig();
   const store = new Store(DATA_DIR, BACKUP_DIR);
 
   const app = {
     rootDir: ROOT,
+    dataDir: DATA_DIR,
+    backupDir: BACKUP_DIR,
+    logDir: LOG_DIR,
+    configDir: CONFIG_DIR,
+    sampleDir: SAMPLE_DIR,
     version: VERSION,
     store,
     config,
     configLocal: config.local || {},
     themes: THEMES,
+    lanToken: LAN_TOKEN,
+    port: 0,
+    url: '',
     log,
     scheduler: null,
     /**
@@ -179,10 +294,10 @@ async function main() {
     getProjects: () => store.read('projects'),
     getTasks: () => store.read('tasks'),
     buildPromptFn: (task, project, style) => buildPromptSync(task, project, style),
-    dispatchFn: async (opts) => dispatcher.dispatch(Object.assign({
+    dispatchFn: async (opts2) => dispatcher.dispatch(Object.assign({
       config, configLocal: app.configLocal,
       apiKey: (app.configLocal || {}).apiKey
-    }, opts)),
+    }, opts2)),
     scanAllFn: (projects, trigger, cc) => app.withCtx(ctx => scanner.scanAll(projects, ctx, trigger, cc))
   };
 
@@ -208,7 +323,7 @@ async function main() {
     getProjects: () => store.read('projects'),
     getTasks: () => store.read('tasks'),
     scanAllFn: (projects, trigger, cc) => app.withCtx(ctx => scanner.scanAll(projects, ctx, trigger, cc)),
-    dispatchFn: (opts) => app.dispatchFn(opts),
+    dispatchFn: (o) => app.dispatchFn(o),
     buildPromptFn: (task, project, style) => buildPromptSync(task, project, style),
     log
   });
@@ -216,16 +331,7 @@ async function main() {
   app.scheduler.start();
 
   // ---------------- HTTP 服务 ----------------
-  const MIME = {
-    '.html': 'text/html; charset=utf-8',
-    '.css': 'text/css; charset=utf-8',
-    '.js': 'application/javascript; charset=utf-8',
-    '.json': 'application/json; charset=utf-8',
-    '.svg': 'image/svg+xml',
-    '.ico': 'image/x-icon',
-    '.png': 'image/png',
-    '.woff2': 'font/woff2'
-  };
+  let boundPort = 0;
 
   /** 局域网口令登录：POST {token} → 下发 HttpOnly cookie */
   async function handleLanLogin(req, res) {
@@ -260,12 +366,12 @@ async function main() {
     const t0 = Date.now();
     try {
       const host = (req.headers.host || '').split(':')[0];
-      const urlObj = new URL(req.url, `http://${host || '127.0.0.1'}:${WANT_PORT}`);
+      const urlObj = new URL(req.url, `http://${host || '127.0.0.1'}:${boundPort || DEFAULT_PORT}`);
       const pathname = urlObj.pathname || '/';
 
       // CORS：仅允许本机 / 同网段页面
       const origin = req.headers.origin || '';
-      res.setHeader('Access-Control-Allow-Origin', isAllowedOrigin(origin, host) ? origin : `http://127.0.0.1:${WANT_PORT}`);
+      res.setHeader('Access-Control-Allow-Origin', isAllowedOrigin(origin, host) ? origin : `http://127.0.0.1:${boundPort || DEFAULT_PORT}`);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
@@ -336,27 +442,40 @@ async function main() {
     }
   });
 
-  // 端口占用自动 +1
-  let port = WANT_PORT;
-  const maxTry = 5;
-  for (let i = 0; i < maxTry; i++) {
-    const p = WANT_PORT + i;
-    const okBind = await new Promise((resolve) => {
-      const onErr = (err) => {
-        if (err.code === 'EADDRINUSE') resolve(false);
-        else resolve(false);
-      };
+  // ---- 端口绑定 ----
+  if (WANT_PORT === 0) {
+    // 系统分配空闲端口（桌面壳首选：彻底避免冲突）
+    boundPort = await new Promise((resolve, reject) => {
+      const onErr = (err) => reject(err);
       server.once('error', onErr);
-      server.listen(p, HOST, () => { server.removeListener('error', onErr); resolve(true); });
+      server.listen(0, HOST, () => {
+        server.removeListener('error', onErr);
+        resolve(server.address().port);
+      });
     });
-    if (okBind) { port = p; break; }
-    if (i === maxTry - 1) {
+  } else {
+    // 指定端口：被占用时自动 +1 重试
+    let ok = false;
+    const maxTry = 5;
+    for (let i = 0; i < maxTry; i++) {
+      const p = WANT_PORT + i;
+      const bound = await new Promise((resolve) => {
+        const onErr = () => resolve(false);
+        server.once('error', onErr);
+        server.listen(p, HOST, () => { server.removeListener('error', onErr); resolve(true); });
+      });
+      if (bound) { boundPort = p; ok = true; break; }
+    }
+    if (!ok) {
       log(`端口 ${WANT_PORT}-${WANT_PORT + maxTry - 1} 均被占用，启动失败`);
-      process.exit(1);
+      throw new Error(`端口 ${WANT_PORT} 起 ${maxTry} 个均被占用`);
     }
   }
 
-  const url = `http://127.0.0.1:${port}`;
+  const url = `http://127.0.0.1:${boundPort}`;
+  app.port = boundPort;
+  app.url = url;
+
   log('============================================');
   log(`ProjectMonitor v${VERSION} 已启动`);
   log(`访问地址：${url}`);
@@ -364,7 +483,7 @@ async function main() {
     log(`监听地址：${HOST}（局域网模式）`);
     log(`局域网访问口令：${LAN_TOKEN}  →  手机首次打开时输入一次即可`);
     const lans = lanAddresses();
-    if (lans.length) lans.forEach((a) => log(`手机/平板访问：http://${a}:${port}`));
+    if (lans.length) lans.forEach((a) => log(`手机/平板访问：http://${a}:${boundPort}`));
     else log('未检测到局域网 IP，请确认已连接 WiFi/网线');
     log('提示：手机浏览器打开后使用「添加到主屏幕」，即可像 App 一样全屏使用');
   }
@@ -379,65 +498,55 @@ async function main() {
     } catch (e) { }
   }
 
-  // 优雅退出
-  const shutdown = () => {
+  /** 优雅退出：停调度 → 关服务 → 关日志流 */
+  async function close() {
     log('正在停止服务…');
-    try { app.scheduler.stop(); } catch (e) { }
-    server.close(() => { log('已停止'); process.exit(0); });
-    setTimeout(() => process.exit(0), 3000);
+    try { if (app.scheduler) app.scheduler.stop(); } catch (e) { }
+    await new Promise((resolve) => {
+      let done = false;
+      const fin = () => { if (!done) { done = true; resolve(); } };
+      try { server.close(fin); } catch (e) { fin(); }
+      setTimeout(fin, 3000);
+    });
+    try { if (logStream) logStream.end(); } catch (e) { }
+    log('已停止');
+  }
+
+  return { server, port: boundPort, host: HOST, url, app, close };
+}
+
+// ---------------- CLI 入口 ----------------
+
+async function main() {
+  const argv = process.argv.slice(2);
+  function argVal(name, def) {
+    const i = argv.indexOf('--' + name);
+    return i >= 0 && argv[i + 1] ? argv[i + 1] : def;
+  }
+  const lanMode = argv.includes('--lan') || argv.includes('--expose');
+  const inst = await createServer({
+    port: toInt(argVal('port', DEFAULT_PORT), DEFAULT_PORT),
+    host: (argVal('host', '') || '').trim() || undefined,
+    lan: lanMode,
+    noBrowser: argv.includes('--no-browser')
+  });
+
+  // 优雅退出
+  const shutdown = async () => {
+    await inst.close();
+    process.exit(0);
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
-  process.on('uncaughtException', (e) => log('未捕获异常：' + String((e && e.stack) || e)));
-  process.on('unhandledRejection', (e) => log('未处理拒绝：' + String((e && e.stack) || e)));
+  process.on('uncaughtException', (e) => inst.app.log('未捕获异常：' + String((e && e.stack) || e)));
+  process.on('unhandledRejection', (e) => inst.app.log('未处理拒绝：' + String((e && e.stack) || e)));
 }
 
-/**
- * 提交记录增量入库
- */
-async function ingestCommits(store, project, limit = 200) {
-  if (!project.folder_path) return 0;
-  const isGit = await git.isRepo(project.folder_path);
-  if (!isGit) return 0;
-  const list = await git.log(project.folder_path, limit);
-  if (!list.length) return 0;
-  const exist = await store.read('commits');
-  const seen = new Set(exist.filter(c => c.project_id === project.id).map(c => c.hash));
-  const fresh = [];
-  for (const c of list) {
-    const id = project.id + '_' + c.hash;  // 稳定 id：按 project + hash
-    fresh.push({
-      id,
-      project_id: project.id,
-      hash: c.hash,
-      short_hash: c.shortHash,
-      author: c.author,
-      email: c.email,
-      date: c.date,
-      message: c.message,
-      body: '',
-      files_changed: 0,
-      insertions: 0,
-      deletions: 0,
-      created_at: nowStr()
-    });
-  }
-  if (fresh.length) {
-    // 只为最近 30 条抓变更统计，避免大量 git 调用拖慢扫描
-    for (let i = 0; i < Math.min(30, fresh.length); i++) {
-      const st = await git.commitStat(project.folder_path, fresh[i].hash);
-      fresh[i].files_changed = st.files;
-      fresh[i].insertions = st.insertions;
-      fresh[i].deletions = st.deletions;
-    }
-    // dedupeKey: id 即 project_id + hash，避免并发场景下重复入库
-    const added = await store.append('commits', fresh, { dedupeKey: 'id' });
-    return added;
-  }
-  return 0;
+if (require.main === module) {
+  main().catch(e => {
+    console.error('启动失败：', e);
+    process.exit(1);
+  });
 }
 
-main().catch(e => {
-  console.error('启动失败：', e);
-  process.exit(1);
-});
+module.exports = { createServer, VERSION, ROOT };

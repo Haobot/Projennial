@@ -1,0 +1,82 @@
+{
+  "name": "project-monitor",
+  "productName": "ProjectMonitor",
+  "version": "1.6.2",
+  "description": "本地多项目管理控制台 —— 集中追踪 AI 编码项目的进展",
+  "author": "Harry",
+  "license": "MIT",
+  "private": true,
+  "main": "desktop/main.js",
+  "scripts": {
+    "start": "node server/server.js",
+    "start:lan": "node server/server.js --lan",
+    "test": "node tests/api-test.js",
+    "desktop": "electron .",
+    "dist": "electron-builder --win nsis --x64"
+  },
+  "comment_dependencies": "运行时零依赖：dependencies 必须永远为空。Electron/electron-builder 仅为构建期工具，由安装包自带 Node 运行时。",
+  "dependencies": {},
+  "devDependencies": {
+    "electron": "44.3.0",
+    "electron-builder": "26.15.3"
+  },
+  "build": {
+    "appId": "com.haobot.projectmonitor",
+    "productName": "ProjectMonitor",
+    "copyright": "Copyright © 2026 Harry",
+    "directories": {
+      "output": "dist",
+      "buildResources": "desktop/build"
+    },
+    "files": [
+      "server/**/*",
+      "web/**/*",
+      "config.default.json",
+      "desktop/main.js",
+      "desktop/preload.js",
+      "!**/*.md",
+      "!tests/**",
+      "!data/**",
+      "!backups/**",
+      "!logs/**",
+      "!docs/**",
+      "!dist/**",
+      "!.workbuddy/**",
+      "!config.local.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "desktop/build/icon.ico",
+      "artifactName": "ProjectMonitor-Setup-${version}.${ext}"
+    },
+    "extraResources": [
+      {
+        "from": "desktop/build/icon.ico",
+        "to": "icon.ico"
+      },
+      {
+        "from": "desktop/build/tray.ico",
+        "to": "tray.ico"
+      }
+    ],
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "ProjectMonitor",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "allowElevation": true
+    },
+    "asar": true
+  }
+}

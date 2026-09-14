@@ -44,6 +44,8 @@ out/
 .next/
 __pycache__/
 *.pyc
+# 例外：Electron 打包用的图标等构建资源必须入库（否则 build/ 规则会误伤）
+!desktop/build/
 
 # ---- 5. 临时文件 ----
 *.tmp

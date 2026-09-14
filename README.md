@@ -6,6 +6,44 @@
 
 ## 快速开始
 
+### 🖥️ 桌面应用（推荐 · 团队成员零依赖）
+
+双击桌面上的 **ProjectMonitor** 图标即可使用，**目标电脑无需安装 Node**（运行时已打在安装包里）。
+
+**自己构建安装包：**
+
+```bash
+npm install                  # 只装构建期工具（electron / electron-builder）
+npm run dist                 # 产出 dist/ProjectMonitor-Setup-1.6.2.exe
+```
+
+**安装包特性：**
+
+| 能力 | 说明 |
+|---|---|
+| 桌面图标 + 开始菜单 | 装完即可双击启动，可自选安装目录 |
+| 托盘常驻 | **关闭窗口不退出进程**，保证夜间调度照常触发；双击托盘图标唤回窗口 |
+| 开机自启 | 托盘菜单开关，以 `--hidden` 静默驻留，不弹窗抢焦点 |
+| 局域网访问 | 托盘菜单开关（默认**关闭**，安全优先）。开启后弹窗给出手机地址与口令，可一键复制 |
+| 数据目录 | 托盘菜单直接打开；含「导入旧数据…」从开发目录一键迁移 |
+| 单实例 | 重复双击只聚焦已有窗口，不会起第二个服务 |
+
+**数据存放位置**（桌面版与开发目录是**两个独立位置**，不会互相覆盖）：
+
+```
+%APPDATA%\ProjectMonitor\
+├── data\                CSV 业务数据
+├── backups\             CSV 自动备份
+├── logs\server.log      运行日志
+└── config.local.json    API Key 与局域网口令
+```
+
+> **从开发目录迁移**：托盘菜单 →「导入旧数据…」→ 选中 `ProjectMonitor\data` 目录（或它的上一级）→ 自动复制并重启。
+>
+> 桌面版与命令行版**可以并存**，但同一份 CSV 只能被一个进程写入，别用两个实例改同一份数据。
+
+### 命令行方式（开发 / 服务器）
+
 ```bash
 # 方式一：直接启动（默认 8787 端口，自动打开浏览器，仅本机访问）
 node server/server.js
@@ -18,6 +56,8 @@ node server/server.js --lan
 ```
 
 启动后浏览器访问 `http://127.0.0.1:8787`。`?view=projects` 直跳视图，`?theme=cyber` 直切主题。
+
+> 服务本身**零第三方依赖**，Node 18+ 直接跑，无需 `npm install`（`npm install` 只为打包桌面版）。
 
 ### 📱 手机 / 平板访问（局域网模式）
 
@@ -50,6 +90,12 @@ New-NetFirewallRule -DisplayName "ProjectMonitor 8787" -Direction Inbound -Local
 
 ### 1. 项目配置与追踪
 - 为每个项目登记**本地文件夹路径**与**代码仓库地址**。
+- **批量登记（v1.5）**：只给一个**总目录**（例如 `C:\Work`），系统向下扫描它的子目录，把其中的 **git 仓库**
+  列成候选清单，勾选即批量纳入监控。已在系统里的会自动标记并跳过，导入时按路径去重，可选「导入后立即扫描一次」。
+  **扫描与导入全程只读**，不会修改被扫描目录里的任何文件。
+  输入框旁的「浏览…」按钮可直接唤起**系统的文件夹选择窗口**，选完自动填入并开始扫描 ——
+  桌面版走原生对话框；浏览器访问时由本机服务代弹；手机 / 局域网访问会禁用按钮并说明原因
+  （窗口会弹在电脑屏幕上，点的人看不见）。
 - 定时扫描（默认 30 分钟，可改）各项目，刷新：文件数、代码行数、最近修改的文件、git 分支、最近提交、未提交文件数、领先/落后远端。
 - 每次扫描生成一段**人话结论**并写入 `data/scans.csv` 历史，例如：
   > 文件数 +12、代码行 +380；新增提交「完成扫描引擎」；最近改动集中在 scanner.js；工作区干净；健康度 82（健康）。
@@ -118,18 +164,95 @@ New-NetFirewallRule -DisplayName "ProjectMonitor 8787" -Direction Inbound -Local
 
 ```
 ProjectMonitor/
-├── docs/            方案与界面设计文档（MD）
-├── data/            CSV 数据（默认不入库，见 .gitignore 说明）
+├── desktop/         桌面壳（Electron 主进程）
+│   ├── main.js      单实例 / 托盘 / 窗口 / 开机自启 / 数据导入
+│   └── build/       打包用图标（icon.ico 多尺寸 + tray.ico）
 ├── server/          本地服务（零依赖 Node）
-│   ├── server.js    入口
-│   └── lib/         csv / store / scanner / git / prompt / dispatcher / scheduler
+│   ├── server.js    入口：CLI 与可嵌入 createServer() 双模式
+│   └── lib/         csv / store / scanner / discover / git / prompt / dispatcher / scheduler
 ├── web/             前端（index.html + theme.css + app.js）
-├── tests/           API 冒烟测试
+├── tools/           构建辅助脚本（make-icons.py 生成图标）
+├── docs/            方案与界面设计文档（MD）
+├── tests/           测试（api-test.js 接口 / desktop-embed.js 嵌入契约 / desktop-main-smoke.js 主进程无 GUI 冒烟）
+├── data/            CSV 数据（默认不入库，见 .gitignore 说明）
+├── dist/            electron-builder 产出的安装包（不入库）
 ├── logs/            运行日志（不入库）
 ├── backups/         CSV 自动备份（不入库）
+├── package.json     构建配置与 electron-builder 打包配置
+├── .npmrc           npm 国内镜像（含 Electron 二进制镜像）
 ├── config.default.json   默认配置（入库）
 └── config.local.json     本地密钥与覆盖（不入库，需自行创建）
 ```
+
+### 桌面壳架构（为什么这样搭）
+
+本项目的服务**零第三方依赖**，因此它可以直接被 Electron 主进程 `require` 成模块，不需要 `child_process` 起子进程 —— 没有僵尸进程、没有 PID 管理、没有端口冲突。
+
+```
+Electron 主进程 (desktop/main.js)
+   │  require('../server/server').createServer({ baseDir, port: 0, ... })
+   ▼
+内嵌 HTTP 服务 (127.0.0.1:<系统分配端口>)  ←── BrowserWindow.loadURL()
+```
+
+三个关键点：
+
+1. **`port: 0`** —— 端口交给系统分配，彻底告别 `8788/8789` 顺延重试；拿到的真实端口再交给 `loadURL`。
+2. **`baseDir` 注入** —— 打包后代码在只读的 `app.asar` 内，`data/backups/logs/config.local.json` 必须落到 `app.getPath('userData')`，否则一写就崩。
+3. **前端零改动** —— `web/` 通过 `http://127.0.0.1:<port>` 加载，API 全是相对路径（`/api/...`），一行都不用改。
+
+### 打包与排障
+
+**构建命令：**
+
+```bash
+npm install          # 装 electron / electron-builder（构建期工具）
+npm run dist         # 产出 dist/ProjectMonitor-Setup-1.6.2.exe
+```
+
+`dependencies` 恒为空 —— 安装包里不含任何 `node_modules`，服务运行时零第三方依赖。
+
+**三个踩过的坑：**
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| `npm install` 跑完但启动报 `Cannot read properties of undefined` | Electron 的 postinstall 未执行，`node_modules/electron/dist` 是空的 | 手动执行 `node node_modules/electron/install.js` |
+| 构建报 `Response code 502` | 镜像瞬时故障（非本地问题） | 重跑 `npm run dist` 即可 |
+| 双击弹出 `ReferenceError: ICON_ICO is not defined`（1.6.0 已修复） | 主进程里引用了未定义的标识符 —— 这类代码**只在真实 GUI 路径才执行**，接口测试碰不到 | 跑 `node tests/desktop-main-smoke.js` 能在无 GUI 环境复现 |
+
+**.npmrc 已配置国内镜像**（registry + Electron 二进制 + electron-builder 二进制），直连 GitHub 在国内基本不可用。
+
+**「双击图标没反应」怎么查：**
+
+桌面版是 GUI 程序、没有控制台，启动期异常不会有任何可见输出。因此所有关键节点与异常都写进：
+
+```
+%APPDATA%\ProjectMonitor\logs\desktop.log
+```
+
+排查顺序：先看这个文件，再看同目录的 `server.log`。典型内容与含义：
+
+| 日志停在 | 含义 |
+|---|---|
+| `模块加载完成` 之后无后续 | 单实例锁被占用，已有实例在跑（去看那个实例） |
+| `单实例锁已获得` 之后无 `bootstrap` | Electron 自身初始化失败 |
+| `内嵌服务已启动` 之后无 `主窗口已创建` | **先看有没有 `启动失败（onFatal）` 行**：有 → 是 `createWindow` 里的代码错误（日志带完整堆栈）；没有 → 才是图形环境异常（GPU/显示会话问题），见下 |
+| `ready-to-show：启动成功` | 启动链路完整 |
+
+> 排查时别只看「日志停在哪一步」就下结论。曾经因为 `onFatal` 只弹窗不写日志，把 `createWindow` 抛出的 `ReferenceError` 误判成「虚拟机起不了窗口」。现在 `onFatal` 会先落盘再弹窗，日志里一定留得下。
+
+**关于 GPU**：主进程默认带 `--disable-gpu-sandbox` 启动。原因是实测发现，在虚拟机、远程桌面、显卡驱动异常等环境下，Chromium 的 GPU 进程会因沙箱受限而起不来，Electron 随之 `FATAL: GPU process isn't usable. Goodbye.` 直接退出 —— 现象就是双击没反应。关掉 GPU 沙箱这一层不影响渲染性能（GPU 照常使用），但能让这类故障消失；渲染进程沙箱保持开启。
+
+实测参数矩阵：
+
+| 启动参数 | 结果 |
+|---|---|
+| 默认 | ❌ FATAL，起不来 |
+| `--disable-gpu` | ❌ 依然 FATAL（关硬件加速解决不了） |
+| `--disable-gpu-sandbox` | ✅ 正常（当前默认） |
+| `--in-process-gpu` | ✅ 正常 |
+
+若仍起不来，可用 `PM_DISABLE_GPU=1` 环境变量或 `--disable-gpu` 参数彻底切到软件渲染。
 
 ---
 
@@ -155,14 +278,36 @@ ProjectMonitor/
 ## 测试
 
 ```bash
+# 接口冒烟 —— 需要一个运行中的实例，参数是它监听的端口
 node tests/api-test.js 8787
+
+# 桌面嵌入契约 —— 自带隔离实例（port:0 + 独立数据目录），可直接跑
+node tests/desktop-embed.js
+
+# 桌面主进程冒烟 —— 无需 GUI，可直接跑
+node tests/desktop-main-smoke.js
 ```
 
-覆盖 14 组：健康检查、启动引导、设置读写、项目 CRUD、路径校验、扫描引擎、提交检索、任务与提示词、派发执行、夜间调度、总览仪表盘、数据导出、清理、异常路径。
+`api-test.js` 覆盖 21 组：健康检查、启动引导、设置读写、项目 CRUD、路径校验、扫描引擎、提交检索、任务与提示词、派发执行、夜间调度、总览仪表盘、数据导出、清理、异常路径、AI Harness 探测、Harness 选用、会话 ID、目录扫描导入、扫描结论生成。
+
+> 测试会真实写 CSV、跑 git 与扫描。若本机已有正在使用的实例，建议另起一个「独立端口 + 独立数据目录」的实例再跑（`tests/api-test.js` 支持传端口），避免动到在用数据。
+
+**`desktop-main-smoke.js` 解决的是哪一类问题**
+
+`createWindow` / `createTray` / `refreshTrayMenu` 以及各个菜单回调，**只在真实 GUI 环境才会被执行** —— 接口测试碰不到，`node --check` 只查语法、不查未定义变量。曾经就有一个 `ReferenceError: ICON_ICO is not defined` 因此通过了当时全部 174 项测试、顺利打进安装包，直到用户双击那一刻才弹出错误框。
+
+这个测试给 `require('electron')` 注入一份假实现，在纯 Node 里把 `main.js` 完整加载并触发 `bootstrap`，把窗口创建、图标解析、托盘菜单构建、每个菜单项的回调全部走一遍。任何未定义标识符都会变成一次 `onFatal` → `dialog.showErrorBox`，被测试捕获。**GUI 相关的代码改动，务必跑它。**
 
 ---
 
 ## 常见问题
+
+**Q：我有一堆项目散在一个大目录下，怎么快速登记？**
+A：项目页（或总览页 / 设置页）点「扫描目录导入」→ 点「浏览…」唤起系统的文件夹选择窗口（也可以直接粘贴路径）→「开始扫描」。
+系统会向下钻取（默认 2 层）把遇到的 **git 仓库**列成候选，默认勾好还没登记的，点「导入选中」即可。
+仓库嵌得深就把「下钻深度」调到 3-4 层；有非 git 的项目目录就勾上「包含非 git 项目目录」
+（只认含 `package.json` / `go.mod` / `index.html` 这类特征文件的目录）。已在系统里的会标「已在系统中」并自动跳过，
+全程只读，不会改动被扫描的目录。
 
 **Q：扫描不到 git 提交？**
 A：确认该目录是 git 仓库且已有至少一次提交。刚 `git init` 尚无提交的仓库读不到分支与 log，属正常现象。
@@ -171,7 +316,16 @@ A：确认该目录是 git 仓库且已有至少一次提交。刚 `git init` �
 A：服务没启动。在项目目录执行 `node server/server.js`。
 
 **Q：端口被占用？**
-A：服务会自动在 8787-8791 范围内顺延找空闲端口，实际端口看启动日志。
+A：命令行版会自动在 8787-8791 范围内顺延找空闲端口，实际端口看启动日志。桌面版则把端口交给系统分配（`port: 0`），不会冲突。
+
+**Q：桌面版的数据在哪？和开发目录的是一份吗？**
+A：不是同一份。桌面版数据在 `%APPDATA%\ProjectMonitor\`，开发目录是项目根下的 `data/`。用托盘菜单「导入旧数据…」可从开发目录迁移过去。
+
+**Q：点了窗口的 × 之后，夜间调度还会跑吗？**
+A：会。× 只是把窗口收进托盘，进程不退出，调度器继续工作。真正退出的入口是托盘菜单里的「退出」。若托盘图标创建失败（图标缺失等异常），程序会降级为「关窗即退出」。
+
+**Q：团队成员的电脑要装 Node 吗？**
+A：不用。安装包里已内置 Electron（含 Node 运行时）；服务本身也零第三方依赖，所以安装包不含任何 `node_modules`。
 
 **Q：想换 AI 供应商？**
 A：设置 → AI 派发，填 OpenAI 兼容的 API 地址 + 模型名 + Key 即可（如 DeepSeek：`https://api.deepseek.com/v1` / `deepseek-chat`）。
