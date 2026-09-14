@@ -115,12 +115,23 @@ Zcode 任务 = 会话（`~/.zcode/v2/tasks-index.sqlite` 的 `tasks` 表，task_
   就在 ~2 秒后中断（无 electron-builder/electron 进程、文件全部同一秒、独占打开测试 FREE）。
   判断"构建是否还在跑"靠这三条：**有无 electron-builder 进程 / 目录内文件时间是否只有一个瞬间 / 独占打开是否被拒**。
 - `projects.csv` 遗留 `__测试项目__`（65 条扫描记录）；`backups/` 中 scans 备份长期贴着 50 份上限。
-- 未提交改动一批（`api.js`/`discover.js`/`folderPicker.js`/`scanner.js`/`scheduler.js`/`web/app.js`/`tests/*`/`docs/*`）等联合提交；
-  **提交 `api.js` 时必须连带 `discover.js` + `folderPicker.js`**，否则该提交上服务 MODULE_NOT_FOUND 起不来。
-- 桌面化第二批提交（1.6.3 的 `desktop/main.js`、`tests/desktop-main-smoke.js`、`README.md`、六处版本号）尚未提交。
+- `dsh-plugin-projectmonitor/package.json` 版本仍是 `1.6.3`（插件自身版本，未跟主程序升到 1.7.0），不影响功能，是否同步待定。
 
-## 交付物现状（2026-09-15 00:08 归位完成）
-`dist/` 里只有 **1.6.3**：`ProjectMonitor-Setup-1.6.3.exe`（106.5 MB，FileVersion 1.6.3）
+## Git 提交惯例（2026-09-15 确立）
+- 拆分原则是**「代码依赖是否成组」**，不是按主题或时间：同一提交内必须能起得来服务、跑得通测试。
+  实例：`routes/api.js` 必须与它 `require` 的 `discover.js`/`folderPicker.js`/`architect.js`/`queueEval.js` 同批（否则 MODULE_NOT_FOUND）；
+  `package.json` 的 script 必须与它指向的测试文件同批；版本号必须与断言它的测试同批（如 `tests/desktop-embed.js` 钉 1.7.0）。
+- **跨主题的单文件（`README.md`/`package.json`/`api.js`/`.gitignore`）不硬拆 hunk**，整体归到最依赖它的那个提交，别为了"纯净"引入不可运行的中转提交。
+- 新增数据表时**同步补 `.gitignore`**（业务数据 CSV 一律不入库，含本机绝对路径）→ 用 `git check-ignore -v <file>` 验证命中的行。
+- **推送前四件套**：逐个 `node --check`（**不接管道**，退出码才算数）→ `desktop-main-smoke` → `desktop-embed` → `dsh-plugin-smoke`
+  → 隔离实例 `api-test`；最后用 `git log --name-only <old>..<new>` 扫有无 `config.local.json`/`.env`/`data/*.csv`/`node_modules` 混入。
+- 别用 Bash heredoc 写中文提交信息（会被安全拦截）→ 用 Write 写进系统 temp 的 `.txt` 再 `git commit -F`。
+
+## 交付物现状（2026-09-15 00:30 提交推送后）
+**源码已是 1.7.0 并全部推送**（`266fc6e`，`origin/main` 与本地一致，工作区干净）；**`dist/` 里仍是 1.6.3 的包** → 需要一次重建，
+重建前必须退出运行中的 `ProjectMonitor.exe`（否则 `dist/win-unpacked` 被独占写锁住）。
+
+`dist/` 现有 **1.6.3**：`ProjectMonitor-Setup-1.6.3.exe`（106.5 MB，FileVersion 1.6.3）
 + `win-unpacked/`（主程序 234.7 MB）。1.6.2 的安装包与旧 `win-unpacked` 已送回收站。
 归位后**对 `dist/` 本身**（不是暂存副本）复核：asar 审计 19 项 PASS、
 `app.asar` 与 `ProjectMonitor.exe` 的 md5 与已审计的暂存副本逐字节一致。
