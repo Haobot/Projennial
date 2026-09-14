@@ -44,7 +44,7 @@ const { Scheduler } = require('./lib/scheduler');
 const api = require('./routes/api');
 const { nowStr, toInt, fmtDate } = require('./lib/util');
 
-const VERSION = '1.6.2';
+const VERSION = '1.7.0';
 
 /** 只读资源根：web/、config.default.json 打包含在 asar 内，只能读不能写 */
 const ROOT = path.resolve(__dirname, '..');

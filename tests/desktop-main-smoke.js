@@ -76,6 +76,7 @@ const captured = {
   ipcHandlers: {},      // ipcMain.handle 注册的通道
   openDialogs: [],      // showOpenDialog 收到的参数
   openDialogReply: null,// 下一条 showOpenDialog 的返回值（用来测「用户真的选了」）
+  msgReply: null,       // showMessageBox 的 response：数字=按钮下标，'last'=最后一个，null=0
   bridges: {}           // contextBridge.exposeInMainWorld 暴露出去的对象
 };
 
@@ -165,7 +166,13 @@ const fakeDialog = {
   showErrorBox(title, content) { captured.fatal.push({ title, content }); },
   showMessageBox(opts) {
     captured.messages.push(opts);
-    return Promise.resolve({ response: 0, checkboxChecked: false });
+    // 默认选第 0 个按钮（沿用既有用例的假设）；需要时用 msgReply 指定按钮下标，
+    // 'last' 表示「最后一个按钮」（通常就是「稍后」，用来避免顺手重启服务）。
+    const n = Array.isArray(opts && opts.buttons) ? opts.buttons.length : 1;
+    let response = 0;
+    if (captured.msgReply === 'last') response = Math.max(0, n - 1);
+    else if (typeof captured.msgReply === 'number') response = captured.msgReply;
+    return Promise.resolve({ response, checkboxChecked: false });
   },
   // 真实 API 有两种调用形态：showOpenDialog(opts) 与 showOpenDialog(win, opts)
   showOpenDialog(a, b) {
@@ -352,6 +359,35 @@ require.cache[MOCK_ID] = {
       '当前白名单：' + patterns.filter(p => !String(p).startsWith('!')).join(', '));
   }
 
+  // 但白名单只是「声明」，真正会伤到用户的是「文件有没有真的进 asar」。
+  // 两者可能不一致：被后面的 ! 排除规则吃掉、文件改名、或构建用了旧配置 ——
+  // 结果都是打包后 preload 不存在，页面拿不到 pmDesktop，点「选择目录」静默无反应。
+  // 所以这里直接开箱检查构建产物（无产物时跳过，不让没构建的环境误红）。
+  // ⚠️ asar 的条目在 Windows 下是反斜杠（\desktop\preload.js），比较前必须归一化，
+  //    否则会写出「恒为假」的断言 —— 看着红了，其实测的是路径分隔符。
+  {
+    const ASAR = path.join(__dirname, '..', 'dist', 'win-unpacked', 'resources', 'app.asar');
+    let entries = null;
+    if (fs.existsSync(ASAR)) {
+      try {
+        entries = require('@electron/asar').listPackage(ASAR).map(p => String(p).replace(/\\/g, '/'));
+      } catch (e) { entries = null; }
+    }
+    if (entries) {
+      const has = (rel) => entries.some(p => p === '/' + rel || p === rel);
+      const built = new Date(fs.statSync(ASAR).mtime).toLocaleString('zh-CN', { hour12: false });
+      ok('打包产物 app.asar 内确实含 desktop/preload.js', has('desktop/preload.js'),
+        '条目 ' + entries.length + ' 个，构建于 ' + built);
+      ok('（防恒真自检）该匹配对不存在的条目返回 false', !has('desktop/__absent__.js'));
+      ok('打包产物未夹带 data / backups / logs / config.local / docs / tests',
+        !entries.some(p => /\/(data|backups|logs)(\/|$)/.test(p) || /config\.local/.test(p)
+          || /^\/docs(\/|$)/.test(p) || /^\/tests(\/|$)/.test(p)),
+        entries.filter(p => /\/(data|backups|logs)(\/|$)|config\.local|^\/docs|^\/tests/.test(p)).join(', ') || '无');
+    } else {
+      console.log('  · 跳过 asar 产物检查（' + (fs.existsSync(ASAR) ? '读取失败' : '尚无构建产物') + '）');
+    }
+  }
+
   section('6. 菜单交互全部走一遍（覆盖 GUI 回调）');
   function findItem(kw) { return tpl.find(i => String(i.label || '').includes(kw)); }
 
@@ -387,6 +423,108 @@ require.cache[MOCK_ID] = {
 
   ok('全程未触发 onFatal', captured.fatal.length === 0,
     captured.fatal.map(f => f.content.split('\n')[0]).join(' ; '));
+
+  section('6b. 导入旧数据：先备份、备份不成即中止（回归）');
+  // 「导入」是覆盖写。原先既不备份、复制失败也静默跳过 —— 点错目录就把桌面版
+  // 自己攒的数据盖没且无从追查。这一节盯四件事：
+  //   A) 备份失败时必须**一个字节都不改**（宁可什么都不做）
+  //   B) 正常导入必须留下「导入前」内容的快照，且「打开备份目录」按钮真的能用
+  //   C) 目标目录为空时不产生空备份目录
+  //
+  // 探针文件用 zz_ 前缀：**内嵌服务只读写它自己那几张表**（projects/tasks/…），
+  // 拿它不认得的文件名当探针，断言才不会被服务自身的写盘干扰
+  // （第一版用 projects.csv 作探针，就被服务按自己的表结构重写掉了 → 假红）。
+  const DATA_DIR = path.join(USER_DATA, 'data');
+  const BACKUP_ROOT = path.join(USER_DATA, 'import-backups');
+  const SRC_DIR = path.join(TMP, 'legacy-data');
+  const P_EXIST = 'zz_probe_existing.csv';   // 两侧都有：考的是覆盖前有没有留档
+  const P_NEW = 'zz_probe_new.csv';          // 只在源侧有：考的是备份不该包含它
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(SRC_DIR, { recursive: true });
+  const readLog = () => (fs.existsSync(LOG_FILE) ? fs.readFileSync(LOG_FILE, 'utf8') : '');
+  const listBackups = () => { try { return fs.readdirSync(BACKUP_ROOT); } catch (e) { return []; } };
+  const rd = (p) => fs.readFileSync(p, 'utf8');
+
+  // ---- 场景 A：备份失败 → 必须原样不动 ----
+  fs.writeFileSync(path.join(DATA_DIR, P_EXIST), '导入前A\n');
+  fs.writeFileSync(path.join(SRC_DIR, P_EXIST), '导入后B\n');
+  // 用一个同名「文件」挡住备份目录，制造可复现的备份失败（比改权限可靠、跨平台一致）
+  try { fs.rmSync(BACKUP_ROOT, { recursive: true, force: true }); } catch (e) { }
+  fs.writeFileSync(BACKUP_ROOT, 'blocker');
+
+  const msgA = captured.messages.length;
+  captured.openDialogReply = { canceled: false, filePaths: [SRC_DIR] };
+  captured.msgReply = 'last';   // 选「稍后」，别顺手重启服务干扰后续断言
+  try { await findItem('导入旧数据').click(); } catch (e) { ok('备份失败路径不抛错', false, String(e.message)); }
+  captured.openDialogReply = null;
+  captured.msgReply = null;
+
+  ok('备份失败时弹出「导入已中止」',
+    captured.messages.slice(msgA).some(m => String(m.title || '').includes('已中止')),
+    JSON.stringify(captured.messages.slice(msgA).map(m => m.title)));
+  ok('备份失败时目标数据一个字节都没动',
+    rd(path.join(DATA_DIR, P_EXIST)) === '导入前A\n',
+    JSON.stringify(rd(path.join(DATA_DIR, P_EXIST))));
+  ok('备份失败已写进日志（不静默）', /导入前备份失败/.test(readLog()),
+    readLog().trim().split('\n').slice(-2).join(' | '));
+
+  // ---- 场景 B：正常导入 → 留下「导入前」的快照，且「打开备份目录」按钮可用 ----
+  if (fs.existsSync(BACKUP_ROOT) && !fs.statSync(BACKUP_ROOT).isDirectory()) fs.rmSync(BACKUP_ROOT, { force: true });
+  fs.writeFileSync(path.join(SRC_DIR, P_NEW), '只在源侧\n');
+  const msgB = captured.messages.length;
+  const openedBefore = captured.pathsOpened.length;
+  captured.openDialogReply = { canceled: false, filePaths: [SRC_DIR] };
+  captured.msgReply = 1;        // 点「打开备份目录」
+  try { await findItem('导入旧数据').click(); } catch (e) { ok('正常导入不抛错', false, String(e.message)); }
+  captured.openDialogReply = null;
+  captured.msgReply = null;
+
+  const snaps = listBackups();
+  const snapDir = snaps.length ? path.join(BACKUP_ROOT, snaps[snaps.length - 1]) : '';
+  ok('导入前生成了备份目录', snaps.length >= 1, JSON.stringify(snaps));
+  ok('备份里存的是「导入前」的内容（这才叫可回退）',
+    !!snapDir && fs.existsSync(path.join(snapDir, P_EXIST)) && rd(path.join(snapDir, P_EXIST)) === '导入前A\n',
+    snapDir && fs.existsSync(path.join(snapDir, P_EXIST)) ? JSON.stringify(rd(path.join(snapDir, P_EXIST))) : '（无备份文件）');
+  ok('备份里不含只在源侧存在的文件',
+    !!snapDir && !fs.existsSync(path.join(snapDir, P_NEW)),
+    snapDir ? '备份内容：' + fs.readdirSync(snapDir).join(', ') : '（无备份目录）');
+  ok('（恒真自检）不存在的备份文件必须判为不存在',
+    !!snapDir && !fs.existsSync(path.join(snapDir, '绝不可能存在-' + Date.now() + '.csv')));
+  ok('导入后目标数据已更新',
+    rd(path.join(DATA_DIR, P_EXIST)) === '导入后B\n' && fs.existsSync(path.join(DATA_DIR, P_NEW)),
+    JSON.stringify(rd(path.join(DATA_DIR, P_EXIST))));
+  ok('结果弹窗标注了备份位置',
+    !!snapDir && captured.messages.slice(msgB).some(m => String(m.detail || '').includes(snapDir)),
+    JSON.stringify(captured.messages.slice(msgB).map(m => m.detail)));
+  ok('点「打开备份目录」真的把备份目录打开了',
+    !!snapDir && captured.pathsOpened.slice(openedBefore).includes(snapDir),
+    JSON.stringify(captured.pathsOpened.slice(openedBefore)));
+  ok('导入汇总写进日志（成功 2、失败 0）', /成功 2、失败 0/.test(readLog()),
+    readLog().trim().split('\n').slice(-1).join(''));
+
+  // ---- 场景 C：目标目录为空 → 无需备份，也不留空备份目录 ----
+  // 目标目录被内嵌服务占着，永远不可能真的「为空」——把整个目录挪走、换一个空目录，
+  // 测完再挪回来。msgReply='last' 保证这期间不会重启服务（否则服务会往空目录回写）。
+  const HOLD = path.join(TMP, 'data-hold');
+  try { fs.rmSync(HOLD, { recursive: true, force: true }); } catch (e) { }
+  fs.renameSync(DATA_DIR, HOLD);
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const snapsBefore = listBackups().length;
+  const msgC = captured.messages.length;
+  captured.openDialogReply = { canceled: false, filePaths: [SRC_DIR] };
+  captured.msgReply = 'last';
+  try { await findItem('导入旧数据').click(); } catch (e) { ok('空目录导入不抛错', false, String(e.message)); }
+  captured.openDialogReply = null;
+  captured.msgReply = null;
+  ok('目标目录为空时不产生空备份目录', listBackups().length === snapsBefore,
+    snapsBefore + ' → ' + listBackups().length);
+  ok('结果弹窗说明「目标目录原本为空，无需备份」',
+    captured.messages.slice(msgC).some(m => /原本为空/.test(String(m.detail || ''))),
+    JSON.stringify(captured.messages.slice(msgC).map(m => m.detail)));
+  // 还原：把真正在用的数据目录挪回去
+  try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch (e) { }
+  fs.renameSync(HOLD, DATA_DIR);
+  ok('（自检）场景 C 结束后数据目录已还原', fs.existsSync(path.join(DATA_DIR, P_EXIST)));
 
   section('7. 生命周期');
   ok('启动开关包含 disable-gpu-sandbox', captured.switches.includes('disable-gpu-sandbox'),

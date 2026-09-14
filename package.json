@@ -1,7 +1,7 @@
 {
   "name": "project-monitor",
   "productName": "ProjectMonitor",
-  "version": "1.6.2",
+  "version": "1.7.0",
   "description": "本地多项目管理控制台 —— 集中追踪 AI 编码项目的进展",
   "author": "Harry",
   "license": "MIT",
@@ -11,6 +11,8 @@
     "start": "node server/server.js",
     "start:lan": "node server/server.js --lan",
     "test": "node tests/api-test.js",
+    "test:dsh-plugin": "node tests/dsh-plugin-smoke.js",
+    "dsh:sync": "node tools/sync-dsh-plugin.js",
     "desktop": "electron .",
     "dist": "electron-builder --win nsis --x64"
   },

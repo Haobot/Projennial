@@ -406,6 +406,7 @@ function refreshTrayMenu() {
     { type: 'separator' },
     { label: '打开数据目录', click: () => openPath(app.getPath('userData')) },
     { label: '打开日志文件', click: () => openPath(path.join(app.getPath('userData'), 'logs')) },
+    { label: '打开导入备份目录', click: () => openPath(importBackupRoot()) },
     { label: '导入旧数据…', click: importLegacyData },
     { label: '重启服务', click: () => restartServer() },
     { type: 'separator' },
@@ -508,6 +509,76 @@ async function restartServer() {
   }
 }
 
+// ============================================================
+// 导入旧数据
+//
+// 「导入」是**覆盖写**：同名 CSV 直接被 copyFile 盖掉。原先既不备份、复制失败也
+// 只是静默跳过 —— 一旦点错目录，桌面版自己攒的数据就被盖没，且事后无从追查。
+// 现在两条保证：
+//   ① 备份先行：先把目标目录整体快照并**逐个校验字节数**，校验不过就中止导入，
+//      目标目录保持原样（宁可什么都不做，也不做不可回退的覆盖）。
+//   ② 复制后同样校验；失败项逐条写日志并显示在结果弹窗，不再静默吞掉。
+//
+// 备份落在 userData/import-backups/<时间戳>/，**刻意与服务的 backups/ 分开** ——
+// 后者按「<表名>-<时间戳>.csv」前缀做保留策略清理，混在一起迟早互相误伤。
+// ============================================================
+const IMPORT_BACKUP_DIRNAME = 'import-backups';
+
+function stampCompact(d = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+function importBackupRoot() {
+  return path.join(app.getPath('userData'), IMPORT_BACKUP_DIRNAME);
+}
+
+function fmtBytes(n) {
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+  return (n / 1024 / 1024).toFixed(1) + ' MB';
+}
+
+/** 取一个尚不存在的备份子目录：同一秒内连点两次也不会互相覆盖 */
+function uniqueBackupDir() {
+  const base = stampCompact();
+  let dir = path.join(importBackupRoot(), base);
+  for (let i = 2; fs.existsSync(dir); i++) dir = path.join(importBackupRoot(), `${base}-${i}`);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+/**
+ * 把 destDir 下的 *.csv 整体快照一份。
+ * @returns {null|{dir:string, files:string[], bytes:number}} 目标目录没有 CSV 时返回 null（首次导入无需备份）
+ * @throws  备份或校验失败时抛错 —— 调用方**必须中止导入**
+ */
+function backupDataDir(destDir) {
+  let entries = [];
+  try { entries = fs.readdirSync(destDir); } catch (e) { return null; } // 目录还不存在 = 空
+  const files = entries.filter(f => f.toLowerCase().endsWith('.csv'));
+  if (!files.length) return null;
+
+  const dir = uniqueBackupDir();
+  let bytes = 0;
+  try {
+    for (const f of files) {
+      const src = path.join(destDir, f);
+      const dst = path.join(dir, f);
+      fs.copyFileSync(src, dst);
+      const a = fs.statSync(src).size;
+      const b = fs.statSync(dst).size;
+      if (a !== b) throw new Error(`备份校验失败：${f}（源 ${a} 字节，备份 ${b} 字节）`);
+      bytes += b;
+    }
+  } catch (e) {
+    // 半截备份比没有备份更危险 —— 它会被误当成"可以回退的存档"，直接删掉
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e2) { }
+    throw e;
+  }
+  return { dir, files, bytes };
+}
+
 /**
  * 导入旧数据：从用户选的目录里找出 *.csv 复制进 userData/data。
  * 兼容两种选法 —— 直接选 data 目录，或选它的上一级。
@@ -539,22 +610,83 @@ async function importLegacyData() {
   const destDir = path.join(app.getPath('userData'), 'data');
   try { fs.mkdirSync(destDir, { recursive: true }); } catch (e) { }
 
-  const copied = [];
-  for (const f of files) {
-    try {
-      await fsp.copyFile(path.join(srcDir, f), path.join(destDir, f));
-      copied.push(f);
-    } catch (e) { }
+  // ① 备份先行：不成功就什么都不改
+  let backup = null;
+  try {
+    backup = backupDataDir(destDir);
+  } catch (e) {
+    const msg = String((e && e.message) || e);
+    logDesk(`导入旧数据：已中止（导入前备份失败，未改动任何数据）—— ${msg}`);
+    dialog.showMessageBox({
+      type: 'error',
+      title: '导入已中止',
+      message: '导入前的备份失败，为避免覆盖后无法回退，本次没有改动任何数据',
+      detail: `${msg}\n\n目标目录：${destDir}`,
+      buttons: ['知道了']
+    });
+    return;
   }
 
+  // ② 复制：逐条校验，失败项收进 failed，绝不静默吞掉
+  const copied = [];
+  const failed = [];
+  for (const f of files) {
+    const src = path.join(srcDir, f);
+    const dst = path.join(destDir, f);
+    try {
+      await fsp.copyFile(src, dst);
+      const a = fs.statSync(src).size;
+      const b = fs.statSync(dst).size;
+      if (a !== b) throw new Error(`校验不一致（源 ${a} 字节，落地 ${b} 字节）`);
+      copied.push(f);
+    } catch (e) {
+      failed.push({ file: f, reason: String((e && e.message) || e) });
+    }
+  }
+
+  // ③ 汇总必须落日志 —— 否则失败项不查日志就永远看不见
+  logDesk('导入旧数据：源 ' + srcDir + ' → 目标 ' + destDir +
+    '；成功 ' + copied.length + '、失败 ' + failed.length + '（共 ' + files.length + '）' +
+    (backup
+      ? '；导入前已备份 ' + backup.files.length + ' 个文件 / ' + fmtBytes(backup.bytes) + ' → ' + backup.dir
+      : '；目标目录原本为空、无需备份'));
+  if (failed.length) {
+    logDesk('导入失败明细：' + failed.map(x => x.file + '（' + x.reason + '）').join('；'));
+  }
+
+  const detail = [];
+  detail.push('源目录：' + srcDir);
+  detail.push('目标目录：' + destDir);
+  detail.push('');
+  if (backup) {
+    detail.push('导入前备份：' + backup.files.length + ' 个文件 / ' + fmtBytes(backup.bytes));
+    detail.push('  ' + backup.dir);
+  } else {
+    detail.push('导入前备份：目标目录原本为空，无需备份');
+  }
+  if (failed.length) {
+    detail.push('');
+    detail.push('⚠ 有 ' + failed.length + ' 个文件未能导入：');
+    failed.slice(0, 5).forEach(x => detail.push('  ' + x.file + ' —— ' + x.reason));
+    if (failed.length > 5) detail.push('  …另有 ' + (failed.length - 5) + ' 个，详见日志');
+  }
+  detail.push('');
+  detail.push('需要重启服务后生效。');
+
+  const buttons = ['立即重启'];
+  if (backup) buttons.push('打开备份目录');
+  buttons.push('稍后');
+
   const ret = await dialog.showMessageBox({
-    type: 'info',
-    title: '导入完成',
-    message: `已复制 ${copied.length} 个数据文件`,
-    detail: `目标：${destDir}\n\n需要重启服务后生效。`,
-    buttons: ['立即重启', '稍后']
+    type: failed.length ? 'warning' : 'info',
+    title: failed.length ? '导入完成（有失败项）' : '导入完成',
+    message: '已复制 ' + copied.length + ' 个数据文件' +
+      (failed.length ? '，' + failed.length + ' 个失败' : ''),
+    detail: detail.join('\n'),
+    buttons
   });
   if (ret.response === 0) await restartServer();
+  else if (backup && ret.response === buttons.indexOf('打开备份目录')) openPath(backup.dir);
 }
 
 // ============================================================
