@@ -13,7 +13,13 @@
 - `dependencies` 永远为空（Electron 仅构建期）
 
 ## 环境与运行（动手前必读）
-- **本项目在 `C:\NAS\...`，是网络盘**（SMB，后端 `\\192.168.3.223\HDD`）→ 见「网络盘」条目。
+- **本项目已从网络盘迁到本地盘：`C:\Dev\OPC\ProjectMonitor`**（原 `C:\NAS\HWP-HDD\_dev-NAS\OPC\ProjectMonitor`，SMB 后端 `\\192.168.3.223\HDD`）。
+  「网络盘上改数据文件后必须重启服务」那条**已不适用**（本地盘无此问题），但历史排查记录保留在「网络盘」条目里。
+  ⚠️ 老路径 `C:\NAS\HWP-HDD\_dev-NAS\OPC\ProjectMonitor` 现在是一个**指向本地仓库的目录联接**。
+  它是一次**无中断修复**留下的：2026-09-20 发现 dsh 里跑着的插件进程 ROOT 仍指着这个已删除的路径
+  （实测判据：`/api/*` 全正常、**所有静态资源 404** —— 代码在内存里，只有读盘的操作会失败），
+  接上联接后静态资源立刻恢复，**不必重启 dsh**。profile 的 `link:` 已改指 `C:/Dev/...`，
+  所以**重启 dsh 之后这个联接就没用了，可以删**（留着也无害，只是别误以为它还在生效）。
 - **改 `server/**` 或 `data/*.csv` 后必须重启服务**：模块级常量无热加载；网络盘上外部改写数据文件还会让服务永久写不进去。
 - **命令行实例是易失的**：由「后台 shell 任务」托管的 `node server/server.js --lan` 会**随任务被回收而终止**
   （实测 18:02 启动、23:04 被回收，进程自身无任何报错）。
@@ -45,6 +51,32 @@
   否则结论写成「最近改动集中在 scans.csv.39024.tmp」，`file_count` 也被瞬时 tmp 污染出假增量。`walk(opts.excludePatterns)` 可覆盖。
 - **`scheduler.reportScanResults()`（2026-09-14 修）**：`scanTick` 与夜间轮次都走它，强制输出「成功 N、失败 M、未返回 K（共 T）」
   + 逐条 `扫描失败 · <项目名>：<原因>`；返回非数组也报「没拿到扫描结果」。
+
+## dsh 插件（dsh-plugin-projectmonitor）
+- **装的是「内嵌副本」，不是引用**：`pm/` 由 `npm run dsh:sync` 从 `server/`、`web/` 复制。改了源头没重跑 sync，
+  界面会**静默**跑旧代码（不报错）。`tests/dsh-plugin-smoke.js` 第 1 组逐字节比对，不一致直接判失败 —— 这是唯一的哨兵。
+- **profile 里记的是仓库绝对路径**：`~/.dsh/profiles/web/package.json` 的 `dependencies` 是
+  `"dsh-plugin-projectmonitor": "link:C:/.../dsh-plugin-projectmonitor"`。**仓库搬家后必须重新
+  `dsh plugin --profile web add <新路径>`**，否则 junction 悬空、插件加载不到。
+- **「重启了但代码没变」的判断法**：`GET /pm/info` 或内嵌服务的 `/api/health` 回传 `rootDir` ——
+  它直接告诉你**运行中的进程加载的是哪一份副本**。2026-09-20 就是靠它发现活实例的 rootDir
+  还指着已删除的 NAS 路径（表现为：`/api/*` 全正常，但**所有静态资源 404**，因为 `WEB_DIR` 不存在；
+  代码在内存里，只有读盘的操作会失败）。
+- **改后端代码必须重启 dsh**：插件代码在 dsh 进程启动时 require 进内存。但**静态前端是每次请求现读盘**的，
+  所以换掉 `pm/web/` 不用重启就能生效（本次靠这条做了无中断修复）。
+- **打开 `/pm/` 看到兜底页**是设计行为不是崩溃：路由先注册、服务后启动，页面会写清 phase / 原因 / 直连地址。
+- 测试桩：`PM_PICKER_FAKE=<路径>`（目录选择器）、`PM_REVEAL_FAKE=1`（打开数据目录）。
+  **两个都必设**，不设会真的在用户屏幕上弹窗 / 弹资源管理器。
+
+## 路径与展示类老坑（2026-09-20 修）
+- **`rootDir` ≠ `dataDir`**：`rootDir` 是只读程序根（打包后在 asar 内、插件里指向插件副本），
+  `dataDir` 才是 CSV 真正落盘处。设置页「服务器信息 → 数据目录」曾错显示 `rootDir`，
+  用户照着去找 CSV 会扑空。`/api/health` 现在两个都回。
+- **「打开 data 目录」曾经是个死按钮**（只弹 toast 什么都不做，且文案「项目根目录下的 data 文件夹」在桌面版/插件下是错的）。
+  现走 `POST /api/system/open-data-dir`（`server/lib/reveal.js`），与 folderPicker 同一条安全边界：
+  只放行 loopback、路径只取服务自己算的 `app.dataDir`、测试桩 `PM_REVEAL_FAKE`。
+- **仓库里的硬编码绝对路径**：`tests/api-test.js` 曾有 4 处 `C:\NAS\...`，搬家后指向不存在的目录。
+  已改为 `PROJ_ROOT = path.resolve(__dirname, '..')` / `PROJ_WEB`。**新增测试别再写死本机路径**。
 
 ## Harness 元层
 只做编排/上下文/提示词，执行交给本机 Harness。已接入 claude / codebuddy / kimi / codex / zcode（智谱 0.16.5）。
@@ -115,7 +147,7 @@ Zcode 任务 = 会话（`~/.zcode/v2/tasks-index.sqlite` 的 `tasks` 表，task_
   就在 ~2 秒后中断（无 electron-builder/electron 进程、文件全部同一秒、独占打开测试 FREE）。
   判断"构建是否还在跑"靠这三条：**有无 electron-builder 进程 / 目录内文件时间是否只有一个瞬间 / 独占打开是否被拒**。
 - `projects.csv` 遗留 `__测试项目__`（65 条扫描记录）；`backups/` 中 scans 备份长期贴着 50 份上限。
-- `dsh-plugin-projectmonitor/package.json` 版本仍是 `1.6.3`（插件自身版本，未跟主程序升到 1.7.0），不影响功能，是否同步待定。
+- ~~`dsh-plugin-projectmonitor/package.json` 版本仍是 `1.6.3`~~ **已解决（2026-09-20）**：升到 1.7.0 并同步进提交。
 
 ## Git 提交惯例（2026-09-15 确立）
 - 拆分原则是**「代码依赖是否成组」**，不是按主题或时间：同一提交内必须能起得来服务、跑得通测试。

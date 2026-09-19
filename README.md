@@ -99,8 +99,20 @@ dsh plugin --profile web add <仓库>\dsh-plugin-projectmonitor
 dsh web               # 重启后访问 http://localhost:<port>/pm/
 ```
 
-原理与桌面壳相同（`createServer()` 内嵌进宿主进程，port:0 免冲突），UI 经 `/pm` 路由的 iframe 承载。
-数据目录独立（`%USERPROFILE%\.dsh\projectmonitor-data\`），与桌面版互不干扰。
+原理与桌面壳相同（`createServer()` 内嵌进宿主进程，port:0 免冲突），UI 经 `/pm` 路由的 iframe 承载，
+顶部 30px 状态栏带「在新标签页打开」。
+
+**不会白屏**：`/pm/` 每次渲染前探测内嵌服务的 `/api/health` —— 健康才嵌 iframe；启动中显示「正在启动…」并自动重试；
+起不来 / 无响应则显示兜底页（原因 + 直连地址 + 重试按钮）。路由先注册、服务后启动，所以任何时刻打开 `/pm/` 都能看到状态。
+`GET /pm/info` 返回实时状态 JSON（`phase` / `healthy` / `version` / `url` / `baseDir`）。
+
+数据目录独立（`%USERPROFILE%\.dsh\projectmonitor-data\`），与桌面版互不干扰 ——
+设置页「服务器信息 → 数据目录」显示的就是它，可用「打开 data 目录」一键定位。
+
+> **插件包是内嵌副本，不是引用**：`dsh-plugin-projectmonitor/pm/` 由 `npm run dsh:sync` 从 `server/`、`web/` 复制而来。
+> 改了源头没重跑 sync，界面会静默用旧代码；`dsh-plugin-smoke` 会逐字节比对并在不一致时直接判失败。
+> 另外 profile 里记的是**仓库绝对路径**（`link:`），仓库搬家后要重新 `dsh plugin --profile web add <新路径>`，否则插件加载不到。
+
 详见 `dsh-plugin-projectmonitor/README.md`；契约测试：`npm run test:dsh-plugin`。
 
 ---
