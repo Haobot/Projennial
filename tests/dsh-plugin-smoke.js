@@ -104,7 +104,7 @@ function makeCtx() {
 }
 
 /** 直接调用插件注册的 /pm 路由 handler（模拟 dsh webServer 把请求转给它） */
-function callRoute(ctx, pathname) {
+function callRoute(ctx, pathname, extraReq) {
   return new Promise((resolve) => {
     const res = {
       statusCode: 200,
@@ -116,7 +116,7 @@ function callRoute(ctx, pathname) {
         resolve({ status: this.statusCode, headers: this.headers, body: String(body || ''), json });
       }
     };
-    ctx._registered.handler({ url: pathname }, res);
+    ctx._registered.handler(Object.assign({ url: pathname }, extraReq || {}), res);
   });
 }
 
@@ -206,6 +206,109 @@ async function main() {
   ok('打出降级 warn 日志', !!warnLog, warnLog ? warnLog[1] : '无');
   ok('未注册任何路由', ctx2._registered === null);
   await ctx2._effectDispose();
+
+  // ============================================================
+  section('5. 兜底页：内嵌服务起不来时 /pm 不白屏（真失败，不是假 ctx）');
+  // 伪造一个必然失败的启动：把数据目录挂在一个「文件」下面，
+  // Store 构造里的 mkdirSync 会 ENOTDIR → createServer 拒绝 → phase=failed。
+  // 这条走的是真实启动路径，能证明「路由先注册、服务后启动」确实成立。
+  const blockRoot = mkTmp('block');
+  const blocker = path.join(blockRoot, 'iam-a-file');
+  fs.writeFileSync(blocker, 'x');
+  process.env.DSH_PM_DATA_DIR = path.join(blocker, 'data');
+  const ctx3 = makeCtx();
+  let apply3Threw = null;
+  try { plugin.apply(ctx3); } catch (e) { apply3Threw = e; }
+  ok('启动失败时 apply 也不抛异常（异常不冒泡拖垮 profile）', !apply3Threw, apply3Threw && String(apply3Threw.message));
+
+  let waited3 = 0;
+  while (!ctx3._registered && waited3 < 5000) { await new Promise(r => setTimeout(r, 50)); waited3 += 50; }
+  ok('启动失败也注册了 /pm 路由（所以能看到兜底页而不是 dsh 的 404）',
+    !!ctx3._registered && ctx3._registered.path === '/pm');
+
+  // 等 phase 落定到 failed
+  let info3 = null, waited3b = 0;
+  while (waited3b < 8000) {
+    info3 = await callRoute(ctx3, '/pm/info');
+    if (info3.json && info3.json.phase === 'failed') break;
+    await new Promise(r => setTimeout(r, 100)); waited3b += 100;
+  }
+  ok('/pm/info 报 phase=failed', !!info3.json && info3.json.phase === 'failed', info3.json && info3.json.phase);
+  ok('/pm/info 带上失败原因', !!(info3.json && info3.json.error), info3.json && String(info3.json.error).slice(0, 120));
+  ok('/pm/info 的 ok=false', info3.json && info3.json.ok === false);
+  ok('失败时 healthy=false', info3.json && info3.json.healthy === false);
+
+  const fb = await callRoute(ctx3, '/pm/');
+  ok('/pm/ 仍返回 200 兜底页（不是 404、不是空白 iframe）', fb.status === 200 && !fb.body.includes('iframe src='));
+  ok('兜底页写明「启动失败」并带原因', fb.body.includes('启动失败') && fb.body.includes('iam-a-file'));
+  ok('兜底页给出排查入口 /pm/info', fb.body.includes('/pm/info'));
+  ok('兜底页有「重试」按钮', fb.body.includes('重试'));
+  await ctx3._effectDispose();
+  rmrf(blockRoot);
+
+  // ============================================================
+  section('6. 渲染纯函数：转义、直连出口、探测超时（_internals 定点验证）');
+  const it = plugin._internals;
+  ok('导出 _internals 供定点验证', !!it && typeof it.wrapHtml === 'function' && typeof it.fallbackHtml === 'function');
+
+  const wrap2 = it.wrapHtml('http://127.0.0.1:9999', '9.9.9');
+  ok('包装页含「在新标签页打开」且指向内嵌服务',
+    wrap2.includes('在新标签页打开') && wrap2.includes('href="http://127.0.0.1:9999"') && wrap2.includes('target="_blank"'));
+  ok('包装页顶栏带版本', wrap2.includes('9.9.9'));
+  // 自带 favicon：否则浏览器会向 dsh 外壳要 /favicon.ico 拿到 404，控制台一直有一条红
+  ok('包装页自带 favicon 指向内嵌服务', wrap2.includes('rel="icon" href="http://127.0.0.1:9999/icon.svg"'));
+
+  // 错误信息可能夹带路径/引号/标签 —— 必须转义，否则兜底页自己成了注入点
+  const hostile = it.fallbackHtml({
+    title: '<script>alert(1)</script>',
+    reason: '路径 <img src=x onerror=alert(2)> "引号"',
+    url: 'http://127.0.0.1:1/?a="b"',
+    baseDir: 'C:\\x&y',
+    version: '1.0'
+  });
+  ok('兜底页转义 title 里的标签', !hostile.includes('<script>alert(1)') && hostile.includes('&lt;script&gt;'));
+  ok('兜底页转义 reason 里的标签', !hostile.includes('<img src=x') && hostile.includes('&lt;img'));
+  ok('兜底页转义属性里的引号', !hostile.includes('href="http://127.0.0.1:1/?a="b""'));
+  ok('兜底页转义 baseDir 里的 &', hostile.includes('C:\\x&amp;y'));
+
+  // 探测必须收敛：没人监听 → ok:false 且给原因，绝不抛、绝不挂死
+  const t0 = Date.now();
+  const dead = await it.probeHealth('http://127.0.0.1:1', 800);
+  ok('probeHealth 对死端口返回 ok:false 且带原因', dead.ok === false && !!dead.reason, dead.reason);
+  ok('probeHealth 不挂死（<2s）', Date.now() - t0 < 2000, (Date.now() - t0) + 'ms');
+
+  // ============================================================
+  section('7. 远程访问：别给一个注定打不开的 iframe');
+  // 内嵌服务只监听宿主回环地址。远程浏览器的 127.0.0.1 指的是它自己，
+  // 而服务端健康探测却一定是好的 —— 只看探测结果就会渲染一个坏掉的 iframe。
+  const baseDir3 = mkTmp('c');
+  process.env.DSH_PM_DATA_DIR = baseDir3;
+  const ctx4 = makeCtx();
+  plugin.apply(ctx4);
+  let waited4 = 0;
+  while (!ctx4._registered && waited4 < 5000) { await new Promise(r => setTimeout(r, 50)); waited4 += 50; }
+  let info4 = null, w4 = 0;
+  while (w4 < 8000) {
+    info4 = await callRoute(ctx4, '/pm/info');
+    if (info4.json && info4.json.phase === 'ready') break;
+    await new Promise(r => setTimeout(r, 100)); w4 += 100;
+  }
+  ok('（前置）服务已就绪', !!info4.json && info4.json.phase === 'ready', info4.json && info4.json.phase);
+
+  for (const [addr, label] of [['127.0.0.1', 'IPv4 回环'], ['::1', 'IPv6 回环'], ['::ffff:127.0.0.1', 'IPv4-mapped 回环']]) {
+    const p = await callRoute(ctx4, '/pm/', { socket: { remoteAddress: addr } });
+    ok(label + '访问 → 正常嵌 iframe', p.status === 200 && p.body.includes('iframe src='), addr);
+  }
+  const remotePage = await callRoute(ctx4, '/pm/', { socket: { remoteAddress: '192.168.3.50' } });
+  ok('远程访问 → 不嵌 iframe', remotePage.status === 200 && !remotePage.body.includes('iframe src='));
+  ok('远程访问 → 写明只能在宿主机打开', remotePage.body.includes('只能在 DSH 所在的那台电脑上打开'));
+  ok('远程访问 → 不显示无意义的重试/直连按钮',
+    !remotePage.body.includes('>重试<') && !remotePage.body.includes('直接打开内嵌服务'));
+  ok('远程访问 → 提醒不要暴露到局域网', remotePage.body.includes('没有访问口令'));
+  ok('远程访问 → /pm/info 仍如实报 healthy（服务端视角没坏）',
+    (await callRoute(ctx4, '/pm/info')).json.healthy === true);
+  await ctx4._effectDispose();
+  rmrf(baseDir3);
 
   rmrf(baseDir); rmrf(baseDir2);
 

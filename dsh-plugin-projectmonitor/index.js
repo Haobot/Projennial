@@ -83,6 +83,7 @@ function wrapHtml(url, version) {
   return `<!doctype html>
 <html lang="zh-CN">
 <head><meta charset="utf-8"><title>ProjectMonitor ${esc(version)}</title>
+${url ? `<link rel="icon" href="${esc(url)}/icon.svg">` : ''}
 <style>${SHELL_CSS}</style>
 </head>
 <body>
@@ -102,19 +103,23 @@ function wrapHtml(url, version) {
  * 兜底页：内嵌服务起不来 / 起不来时用。
  * 目标是把「为什么打不开」和「下一步怎么做」直接写在页面上，而不是留一页空白。
  */
-function fallbackHtml({ title, reason, url, baseDir, version, starting }) {
-  const direct = url
+function fallbackHtml({ title, reason, url, baseDir, version, starting, remote, hint }) {
+  // 远程来访时直连地址与重试都没意义（127.0.0.1 指的是对方那台机器），只讲清怎么办
+  const direct = url && !remote
     ? `<div class="row"><span class="k">直连地址</span><span><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></span></div>`
     : '';
-  const actions = starting
-    ? `<div class="actions"><a class="btn primary" href="">刷新</a></div>`
-    : `<div class="actions">
+  const actions = remote
+    ? ''
+    : (starting
+      ? `<div class="actions"><a class="btn primary" href="">刷新</a></div>`
+      : `<div class="actions">
       <a class="btn primary" href="">重试</a>
       ${url ? `<a class="btn" href="${esc(url)}" target="_blank" rel="noopener">直接打开内嵌服务 ↗</a>` : ''}
-    </div>`;
+    </div>`);
   return `<!doctype html>
 <html lang="zh-CN">
 <head><meta charset="utf-8"><title>ProjectMonitor</title>
+${url && !remote ? `<link rel="icon" href="${esc(url)}/icon.svg">` : ''}
 <meta http-equiv="${starting ? 'refresh" content="2' : 'x-none'}">
 <style>${SHELL_CSS}</style>
 </head>
@@ -131,15 +136,25 @@ function fallbackHtml({ title, reason, url, baseDir, version, starting }) {
   ${baseDir ? `<div class="row"><span class="k">数据目录</span><span><code>${esc(baseDir)}</code></span></div>` : ''}
   ${version ? `<div class="row"><span class="k">版本</span><span><code>v${esc(version)}</code></span></div>` : ''}
   ${actions}
-  <div class="hint">
-    常见原因：内嵌服务尚未启动完成；插件副本 <code>pm/</code> 缺失（改完 server/、web/ 后要跑
+  <div class="hint">${hint !== undefined ? hint : `常见原因：内嵌服务尚未启动完成；插件副本 <code>pm/</code> 缺失（改完 server/、web/ 后要跑
     <code>node tools/sync-dsh-plugin.js</code>）；dsh 重启后旧进程残留。<br>
-    排查入口：<a href="/pm/info" target="_blank" rel="noopener">/pm/info</a> 返回插件与内嵌服务的实时状态 JSON。
-  </div>
+    排查入口：<a href="/pm/info" target="_blank" rel="noopener">/pm/info</a> 返回插件与内嵌服务的实时状态 JSON。`}</div>
 </div>
 </body>
 </html>
 `;
+}
+
+/**
+ * 请求是否来自「别的机器」。
+ * 内嵌服务只监听 DSH 宿主的 127.0.0.1 —— 远程浏览器那里的 127.0.0.1 指的是它自己，
+ * iframe 必然连不上，而服务端的健康探测却是好的（探测在服务端跑）。
+ * 拿不到连接信息时按本机处理：测试的假 ctx 就走这条，别把默认值变成"远程"。
+ */
+function isRemoteClient(req) {
+  const ra = req && req.socket && req.socket.remoteAddress;
+  if (!ra) return false;
+  return !/^(::1$|::ffff:127\.|127\.)/.test(String(ra));
 }
 
 /** 探测内嵌服务健康；任何异常都收敛成 {ok:false, reason}，绝不抛 */
@@ -276,6 +291,21 @@ export function apply(ctx) {
             return;
           }
 
+          // 远程访问：iframe 指向的 127.0.0.1 是「对方那台机器」，必然打不开。
+          // 服务端探测是好的，所以只看探测结果会给出一个坏掉的 iframe —— 这里直接说清楚。
+          if (isRemoteClient(req)) {
+            sendHtml(res, fallbackHtml({
+              title: 'ProjectMonitor 只能在 DSH 所在的那台电脑上打开',
+              reason: '内嵌的 ProjectMonitor 只监听宿主机回环地址（' + state.inst.url + '），'
+                + '你当前是从另一台设备访问 DSH 的，那台设备上的 127.0.0.1 并不是这台电脑。',
+              url: state.inst.url, baseDir, version: state.version, remote: true,
+              hint: '怎么办：在运行 dsh 的这台电脑上打开 <code>' + esc('http://127.0.0.1') + '</code> 对应端口的 <code>/pm/</code>；'
+                + '或者直接用桌面版 / 局域网版 ProjectMonitor（它们各自带访问控制）。<br>'
+                + '不建议把内嵌服务直接暴露到局域网 —— 它没有访问口令。'
+            }));
+            return;
+          }
+
           const health = await probeHealth(state.inst.url);
           if (!health.ok) {
             sendHtml(res, fallbackHtml({
@@ -310,3 +340,10 @@ export function apply(ctx) {
     };
   }, 'projectmonitor: embedded server');
 }
+
+/**
+ * 定点验证通道：把纯函数露出来给测试直接断言（渲染结果、转义、探测超时行为）。
+ * 与 server/lib/folderPicker.js 的 `_internals.buildScript()` 同一套做法 ——
+ * 不属于对外契约，插件代码自身不要依赖它。
+ */
+export const _internals = { wrapHtml, fallbackHtml, probeHealth, BAR_H, PROBE_TIMEOUT_MS };
