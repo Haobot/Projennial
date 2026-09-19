@@ -7,7 +7,9 @@
  *  2. parseAssessment  容错解析 AI 输出（```json 块 → 首尾花括号 → JSONL 逐行），
  *                      降级思路参照 dispatcher.extractSessionId；全部失败返回 null
  *  3. matchAndApply    按 title 模糊匹配（trim + 大小写不敏感）把评估结果回写到现有队列项，
- *                      不新建、不删除；AI 提到的未知 title 忽略并记录在返回里
+ *                      不新建、不删除；AI 提到的未知 title 忽略并记录在返回里；
+ *                      同名项（规范化后重复）不自动匹配，连同原因记入 unmatched；
+ *                      AI 给出非法 priority/complexity 时保留队列项原有值
  *
  * 定位：ProjectMonitor 只做编排、上下文组装与提示词生成，评估本身复用现有派发通道执行。
  */
@@ -141,13 +143,23 @@ function matchAndApply(items, assessment) {
   const out = { applied: [], unmatched: [], overview: String((assessment && assessment.overview) || '') };
   if (!Array.isArray(raw)) return out;
 
+  // 同名项（规范化后重复）不自动匹配：无法确定评估结果该给谁，交给用户人工处理
   const byNorm = new Map();
-  for (const it of items) byNorm.set(normTitle(it.title), it);
+  const dupes = new Set();
+  for (const it of items) {
+    const k = normTitle(it.title);
+    if (dupes.has(k)) continue;
+    if (byNorm.has(k)) { dupes.add(k); byNorm.delete(k); } else byNorm.set(k, it);
+  }
 
   raw.forEach((a, idx) => {
     if (!a || typeof a !== 'object') return;
-    const hit = byNorm.get(normTitle(a.title));
-    if (!hit) { out.unmatched.push(String((a && a.title) || '(无标题)')); return; }
+    const nk = normTitle(a.title);
+    const hit = byNorm.get(nk);
+    if (!hit) {
+      out.unmatched.push(String((a && a.title) || '(无标题)') + (dupes.has(nk) ? '（存在同名队列项，未自动匹配）' : ''));
+      return;
+    }
 
     // depends_on 存的是队列项 id：AI 给的是标题，这里按标题解析回 id；未知标题丢弃
     const depTitles = Array.isArray(a.depends_on) ? a.depends_on : String(a.depends_on || '').split(',');
@@ -161,8 +173,9 @@ function matchAndApply(items, assessment) {
     const cx = toInt(a.complexity, 0);
     const patch = {
       status: 'evaluated',
-      priority: PRIORITIES.includes(pri) ? pri : '',
-      complexity: cx >= 1 && cx <= 5 ? cx : 0,
+      // AI 给出非法值时保留队列项原有值，而不是静默清空（便于用户发现评估异常）
+      priority: PRIORITIES.includes(pri) ? pri : String(hit.priority || ''),
+      complexity: cx >= 1 && cx <= 5 ? cx : toInt(hit.complexity, 0),
       depends_on: depIds.join(','),
       ai_summary: trunc(String(a.summary || ''), 2000),
       dev_prompt: trunc(String(a.dev_prompt || ''), 8000),

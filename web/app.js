@@ -824,7 +824,6 @@
 
   /** api / cli 通道评估结果弹窗：AI 建议 + 可编辑字段，保存时写回 */
   function openQueueEvalModal(pid, assessment) {
-    const items = queueSorted(state.queue);
     const raw = (assessment && assessment.items) || [];
     const overview = (assessment && assessment.overview) || '';
     let body = '';
@@ -840,7 +839,7 @@
         '</select></div>' +
         '<div class="field"><label class="field-label">复杂度 1-5</label><input class="input qe-cx" type="number" min="0" max="5" value="' + esc(num(a.complexity)) + '"></div>' +
         '</div>' +
-        '<div class="field"><label class="field-label">依赖项（逗号分隔的队列项标题）</label><input class="input qe-dep" value="' + esc(depTitles.join('，').replace(/，/g, ', ')) + '"></div>' +
+        '<div class="field"><label class="field-label">依赖项（逗号分隔的队列项标题）</label><input class="input qe-dep" value="' + esc(depTitles.join(', ')) + '"></div>' +
         '<div class="field"><label class="field-label">评估说明</label><textarea class="textarea qe-sum">' + esc(a.summary || '') + '</textarea></div>' +
         '<div class="field"><label class="field-label">开发提示词</label><textarea class="textarea mono qe-dev" style="min-height:110px">' + esc(a.dev_prompt || '') + '</textarea></div>' +
         '</div>';
@@ -1221,7 +1220,10 @@
     try {
       const h = await api('/api/health');
       const el = $('#svcInfo');
-      if (el) el.innerHTML = '版本 ' + esc(h.version) + ' · Node ' + esc(h.node) + '<br>已运行 ' + h.uptime + ' 秒<br>数据目录 <span class="mono">' + esc(h.rootDir) + '</span>';
+      // rootDir 是只读程序根（打包后落在 asar 内），dataDir 才是 CSV 真正所在 ——
+      // 旧服务只回 rootDir，保留兜底但不改变优先级。
+      const dataDir = h.dataDir || h.rootDir;
+      if (el) el.innerHTML = '版本 ' + esc(h.version) + ' · Node ' + esc(h.node) + '<br>已运行 ' + h.uptime + ' 秒<br>数据目录 <span class="mono">' + esc(dataDir) + '</span>';
     } catch (e) { }
   }
 
@@ -2144,7 +2146,12 @@
         return;
       }
       if (el('#btnOpenData')) {
-        toast('数据目录：项目根目录下的 data 文件夹', 'info');
+        // 以前这里只弹一句提示、什么都不打开。改为请本机服务用系统文件管理器定位到真实数据目录；
+        // 非本机访问（手机/局域网）服务端会 403，错误里带着路径，用户仍能手动打开。
+        try {
+          const r = await api('/api/system/open-data-dir', { method: 'POST' });
+          toast('已打开数据目录：' + r.path, 'ok');
+        } catch (err) { toast(err.message, 'err'); }
         return;
       }
       if (el('#btnClearDemo')) {

@@ -13,6 +13,7 @@ const git = require('../lib/git');
 const scanner = require('../lib/scanner');
 const discover = require('../lib/discover');
 const folderPicker = require('../lib/folderPicker');
+const reveal = require('../lib/reveal');
 const promptLib = require('../lib/prompt');
 const dispatcher = require('../lib/dispatcher');
 const architect = require('../lib/architect');
@@ -252,7 +253,10 @@ async function handle(req, res, app, urlObj) {
         version: app.version,
         uptime: Math.round(process.uptime()),
         node: process.version,
+        // rootDir 是只读的程序根（打包后是 asar 内路径），dataDir 才是 CSV 真正落盘的地方。
+        // 两个都给：前端展示「数据目录」要用 dataDir，排查问题时 rootDir 也有用。
         rootDir: app.rootDir,
+        dataDir: app.dataDir,
         time: nowStr()
       });
     }
@@ -322,6 +326,29 @@ async function handle(req, res, app, urlObj) {
         }
         const r = await folderPicker.pickFolder({ defaultPath, title: '选择要扫描的总目录' });
         return ok(res, r);
+      }
+    }
+
+    /**
+     * 打开数据目录（用系统文件管理器定位到 CSV 所在目录）
+     *
+     * 与 pick-folder 同一条安全边界：效果是「在机主屏幕上弹一个窗口」，
+     * 所以只放行 loopback，非本机一律 403；路径也不从请求体取，
+     * 只用服务自己算出来的 app.dataDir。
+     */
+    if (pathname === '/api/system/open-data-dir') {
+      if (method === 'GET') {
+        const sup = reveal.isSupported();
+        return ok(res, { supported: sup.ok, reason: sup.reason, message: sup.message, fake: sup.fake, path: app.dataDir });
+      }
+      if (method === 'POST') {
+        const remote = (req.socket && req.socket.remoteAddress) || '';
+        if (!folderPicker.isLoopback(remote)) {
+          return fail(res, '只能在本机操作：无法从远程设备打开电脑上的文件夹。数据目录是 ' + app.dataDir, 403);
+        }
+        const r = reveal.revealFolder(app.dataDir);
+        if (!r.ok) return fail(res, r.message);
+        return ok(res, { path: r.path, fake: !!r.fake });
       }
     }
 
@@ -874,9 +901,12 @@ async function handle(req, res, app, urlObj) {
       if (!sub && method === 'PATCH') {
         const b = await readBody(req);
         const patch = {};
-        for (const f of ['title', 'description', 'status', 'priority', 'depends_on', 'ai_summary', 'dev_prompt']) {
+        for (const f of ['title', 'description', 'status', 'priority', 'depends_on']) {
           if (b[f] !== undefined) patch[f] = String(b[f]);
         }
+        // 长文本与 apply 路径（queueEval.matchAndApply）保持一致的截断策略
+        if (b.ai_summary !== undefined) patch.ai_summary = trunc(String(b.ai_summary), 2000);
+        if (b.dev_prompt !== undefined) patch.dev_prompt = trunc(String(b.dev_prompt), 8000);
         if (b.complexity !== undefined) patch.complexity = Math.max(0, Math.min(5, toInt(b.complexity, 0)));
         if (b.sort_order !== undefined) patch.sort_order = toInt(b.sort_order, toInt(item.sort_order, 0));
         if (patch.title !== undefined && !patch.title.trim()) return fail(res, '功能标题不能为空');
@@ -892,6 +922,10 @@ async function handle(req, res, app, urlObj) {
       }
       if (!sub && method === 'DELETE') {
         const n = await app.store.remove('feature_queue', r => r.id === id);
+        // 顺带清理同项目其它项 depends_on 里指向该项的悬空 id
+        await app.store.update('feature_queue',
+          r => r.project_id === item.project_id && String(r.depends_on || '').split(',').includes(id),
+          r => ({ depends_on: String(r.depends_on || '').split(',').filter(x => x !== id).join(',') }));
         return ok(res, { deleted: n });
       }
       if (sub === 'confirm' && method === 'POST') {
@@ -900,9 +934,15 @@ async function handle(req, res, app, urlObj) {
         return ok(res, rows2.find(q => q.id === id));
       }
       if (sub === 'to-task' && method === 'POST') {
-        // 转任务仅在「已确认」后允许：评估建议 → 用户拍板 → 才进入执行队列
-        if (item.status !== 'confirmed') {
-          return fail(res, '仅「已确认」的队列项才能转为任务，请先确认该项评估结果');
+        // 转任务仅在「已确认」后允许：评估建议 → 用户拍板 → 才进入执行队列。
+        // CAS 式状态翻转：先把 confirmed 原子地改成 doing，成功才建任务。
+        // 双击 / 多标签页并发时只有一个请求能拿到翻转权，不会重复建任务。
+        const flipped = await app.store.update('feature_queue', r => r.id === id && r.status === 'confirmed', { status: 'doing' });
+        if (!flipped) {
+          const cur = (await app.store.read('feature_queue')).find(q => q.id === id);
+          return fail(res, cur && cur.status === 'doing'
+            ? '该队列项已转为任务，请勿重复操作'
+            : '仅「已确认」的队列项才能转为任务，请先确认该项评估结果');
         }
         const now = nowStr();
         const row = {
@@ -918,8 +958,13 @@ async function handle(req, res, app, urlObj) {
           dispatch_channel: '',
           run_count: 0, is_demo: 0, created_at: now, updated_at: now
         };
-        await app.store.append('tasks', [row]);
-        await app.store.update('feature_queue', r => r.id === id, { status: 'doing' });
+        try {
+          await app.store.append('tasks', [row]);
+        } catch (e) {
+          // 建任务失败时把状态还回去，避免队列项卡在 doing
+          await app.store.update('feature_queue', r => r.id === id, { status: 'confirmed' });
+          throw e;
+        }
         const tasks2 = await app.store.read('tasks');
         const rows2 = await app.store.read('feature_queue');
         return ok(res, { task: tasks2[tasks2.length - 1], item: rows2.find(q => q.id === id) });

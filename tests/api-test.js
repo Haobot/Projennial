@@ -8,6 +8,11 @@
 
 const http = require('http');
 const architect = require('../server/lib/architect');
+// 项目根与「无 .md 的子目录」用相对定位，别硬编码绝对路径：
+// 仓库曾整体从网络盘 C:\NAS\... 迁到本地盘，硬编码路径会让测试指向不存在的目录。
+const PATH_MOD = require('path');
+const PROJ_ROOT = PATH_MOD.resolve(__dirname, '..');
+const PROJ_WEB = PATH_MOD.join(PROJ_ROOT, 'web');
 const PORT = parseInt(process.argv[2], 10) || 8787;
 const HOST = '127.0.0.1';
 
@@ -58,6 +63,13 @@ function section(t) { console.log(`\n── ${t} ──`); }
   check('GET /api/health 返回 200', r.status === 200, 'status=' + r.status);
   check('健康检查含 version', r.body && r.body.ok && !!r.body.data.version);
   check('健康检查含 rootDir', r.body && r.body.data && !!r.body.data.rootDir);
+  // dataDir 才是 CSV 真正落盘的地方（rootDir 是只读程序根，打包后在 asar 内）——
+  // 设置页曾把 rootDir 当「数据目录」显示，用户照着去找 CSV 会扑空。
+  check('健康检查含 dataDir（CSV 真实目录）', r.body && r.body.data && !!r.body.data.dataDir,
+    r.body && r.body.data && r.body.data.dataDir);
+  check('dataDir 是绝对路径且以 data 结尾',
+    !!(r.body.data && r.body.data.dataDir) && /^([A-Za-z]:[\\/]|\/)/.test(r.body.data.dataDir) && /[\\/]data$/.test(r.body.data.dataDir),
+    r.body && r.body.data && r.body.data.dataDir);
 
   // 2 引导
   section('2. 启动引导');
@@ -85,7 +97,7 @@ function section(t) { console.log(`\n── ${t} ──`); }
   const projectCount = r.body.data.length;
   check('项目数 ≥4（示例数据）', projectCount >= 4, '实际 ' + projectCount);
 
-  r = await req('POST', '/api/projects', { name: '__测试项目__', folder_path: 'C:\\NAS\\HWP-HDD\\_dev-NAS\\OPC\\ProjectMonitor\\web', priority: 'P2' });
+  r = await req('POST', '/api/projects', { name: '__测试项目__', folder_path: PROJ_WEB, priority: 'P2' });
   check('POST 创建项目成功', r.body.ok && r.body.data && r.body.data.id, JSON.stringify(r.body).slice(0, 200));
   const testPid = r.body.ok && r.body.data ? r.body.data.id : null;
 
@@ -96,7 +108,7 @@ function section(t) { console.log(`\n── ${t} ──`); }
 
   // 5 路径校验
   section('5. 路径校验');
-  r = await req('POST', '/api/projects/validate-path', { path: 'C:\\NAS\\HWP-HDD\\_dev-NAS\\OPC\\ProjectMonitor' });
+  r = await req('POST', '/api/projects/validate-path', { path: PROJ_ROOT });
   check('有效路径校验通过', r.body.data && r.body.data.valid === true, JSON.stringify(r.body.data));
   check('识别为 git 仓库', r.body.data && r.body.data.isGit === true);
   r = await req('POST', '/api/projects/validate-path', { path: 'Z:\\绝对不存在的路径\\xxx' });
@@ -252,7 +264,7 @@ function section(t) { console.log(`\n── ${t} ──`); }
   check('无 .md 时预览文件数为 0', r.body.data.mdPreview && r.body.data.mdPreview.fileCount === 0);
 
   // 有 .md 的项目（仓库根目录：README + docs/）
-  r = await req('POST', '/api/projects', { name: '__架构测试__', folder_path: 'C:\\NAS\\HWP-HDD\\_dev-NAS\\OPC\\ProjectMonitor', priority: 'P2' });
+  r = await req('POST', '/api/projects', { name: '__架构测试__', folder_path: PROJ_ROOT, priority: 'P2' });
   const archPid = r.body.ok && r.body.data ? r.body.data.id : null;
   check('创建架构测试项目', !!archPid, JSON.stringify(r.body).slice(0, 160));
 
@@ -761,7 +773,7 @@ function section(t) { console.log(`\n── ${t} ──`); }
   //    覆盖：CRUD / manual 评估提示词 / apply 回写 / 标题匹配容错（大小写+空白）/
   //          未知标题记录 / 解析失败报错 / depends_on 保存与标题→id 解析 / to-task 联动。
   section('25. 目标队列');
-  r = await req('POST', '/api/projects', { name: '__队列测试项目__', folder_path: 'C:\\NAS\\HWP-HDD\\_dev-NAS\\OPC\\ProjectMonitor\\web' });
+  r = await req('POST', '/api/projects', { name: '__队列测试项目__', folder_path: PROJ_WEB });
   check('创建队列测试项目', r.body.ok && r.body.data && r.body.data.id, JSON.stringify(r.body).slice(0, 160));
   const qPid = r.body.ok && r.body.data ? r.body.data.id : null;
 
@@ -873,6 +885,52 @@ function section(t) { console.log(`\n── ${t} ──`); }
   check('任务表已包含转出的任务', (r.body.data || []).some(t => t.id === qTask.id));
   if (qTask.id) await req('DELETE', '/api/tasks/' + qTask.id);
 
+  // 回归：to-task 的 CAS 保护——重复 / 并发不再静默复制任务
+  r = await req('POST', '/api/queue/' + qA.id + '/to-task');
+  check('重复 to-task 被拒绝（已是 doing）', r.body.ok === false && /已转为任务/.test(r.body.error || ''),
+    JSON.stringify(r.body).slice(0, 140));
+
+  // 悬空依赖清理：删除被依赖的项后，其它项 depends_on 里的 id 被剔除
+  await req('PATCH', '/api/queue/' + qB.id, { depends_on: qA.id });
+  r = await req('DELETE', '/api/queue/' + qA.id);
+  check('DELETE 被依赖的队列项', r.body.ok && r.body.data.deleted === 1);
+  r = await req('GET', '/api/queue?project_id=' + qPid);
+  const qaB2 = (r.body.data || []).find(x => x.id === qB.id);
+  check('删除后 depends_on 悬空 id 被清理', qaB2 && qaB2.depends_on === '', qaB2 && qaB2.depends_on);
+
+  // 并发 to-task：3 个并发请求只允许 1 个成功，任务表只多一条
+  r = await req('POST', '/api/queue', { project_id: qPid, title: '并发转任务项' });
+  const qD = r.body.ok ? r.body.data : null;
+  if (qD) await req('POST', '/api/queue/' + qD.id + '/confirm');
+  const qBefore = await req('GET', '/api/tasks');
+  const nBefore = ((qBefore.body.data || []).filter(t => t.title === '并发转任务项')).length;
+  const conc = qD ? await Promise.all([1, 2, 3].map(() => req('POST', '/api/queue/' + qD.id + '/to-task'))) : [];
+  const nOk = conc.filter(x => x.body.ok).length;
+  r = await req('GET', '/api/tasks');
+  const nAfter = ((r.body.data || []).filter(t => t.title === '并发转任务项')).length;
+  check('并发 to-task 只有一个成功', nOk === 1, 'ok=' + nOk);
+  check('并发 to-task 只建一条任务', nAfter - nBefore === 1, `before=${nBefore} after=${nAfter}`);
+
+  // 同名项不自动匹配：无法确定评估结果归属，连同原因记入 unmatched
+  r = await req('POST', '/api/queue', { project_id: qPid, title: '同名功能' });
+  const qE1 = r.body.ok ? r.body.data : null;
+  r = await req('POST', '/api/queue', { project_id: qPid, title: '同名功能' });
+  const qE2 = r.body.ok ? r.body.data : null;
+  if (qE1 && qE2) {
+    r = await req('POST', '/api/queue/apply', { project_id: qPid, assessment: { items: [{ title: '同名功能', priority: 'P1', complexity: 1, depends_on: [], summary: 's', dev_prompt: 'p', sort_order: 9 }] } });
+    check('同名项不自动匹配并记入 unmatched',
+      r.body.ok && r.body.data.applied === 0 && (r.body.data.unmatched || []).some(u => /同名功能/.test(u) && /未自动匹配/.test(u)),
+      JSON.stringify(r.body.data).slice(0, 200));
+  }
+
+  // AI 给出非法 priority / complexity 时保留队列项原有值，不静默清空
+  r = await req('POST', '/api/queue/apply', { project_id: qPid, assessment: { items: [{ title: '数据导出', priority: 'urgent', complexity: 9, depends_on: [], summary: '', dev_prompt: '', sort_order: 1 }] } });
+  const qbKeep = ((await req('GET', '/api/queue?project_id=' + qPid)).body.data || []).find(x => x.id === qB.id);
+  check('非法评估值保留旧值（priority/complexity）',
+    qbKeep && qbKeep.priority === 'P1' && parseInt(qbKeep.complexity, 10) === 1,
+    JSON.stringify(qbKeep && { p: qbKeep.priority, c: qbKeep.complexity }));
+
+
   r = await req('DELETE', '/api/queue/' + qC.id);
   check('DELETE 队列项', r.body.ok && r.body.data.deleted === 1);
   r = await req('GET', '/api/queue/不存在的ID');
@@ -883,6 +941,27 @@ function section(t) { console.log(`\n── ${t} ──`); }
   r = await req('GET', '/api/queue?project_id=' + qPid);
   check('删除项目后队列清空（级联）', r.body.ok && r.body.data.length === 0, '剩余 ' + (r.body.data || []).length);
   await req('POST', '/api/settings', { dispatch_channel: qChanBefore || 'manual' });
+
+  // 26 打开数据目录（效果在「机器外部」：会弹出系统文件管理器）
+  //    按 folderPicker 定下的规矩：**先 GET 探测桩标记，非桩模式显式跳过** ——
+  //    否则跑一次接口测试就会在用户屏幕上刷出一堆资源管理器窗口。
+  section('26. 打开数据目录');
+  r = await req('GET', '/api/system/open-data-dir');
+  check('GET 能力探测返回 supported/fake',
+    r.status === 200 && r.body.ok && typeof r.body.data.supported === 'boolean', JSON.stringify(r.body).slice(0, 140));
+  check('探测回传的是数据目录而非程序根',
+    !!(r.body.data && r.body.data.path) && /[\\/]data$/.test(r.body.data.path), r.body.data && r.body.data.path);
+
+  if (r.body.data && r.body.data.fake) {
+    const openRes = await req('POST', '/api/system/open-data-dir');
+    check('桩模式下 POST 成功并回传路径',
+      openRes.body.ok === true && !!openRes.body.data.path, JSON.stringify(openRes.body).slice(0, 160));
+    check('打开的就是 /api/health 报的 dataDir',
+      openRes.body.ok && openRes.body.data.path === (await req('GET', '/api/health')).body.data.dataDir,
+      openRes.body.ok ? openRes.body.data.path : '');
+  } else {
+    console.log('  （跳过 26b：未设 PM_REVEAL_FAKE，真调用会在屏幕上弹出资源管理器窗口）');
+  }
 
   // 汇总
   console.log(`\n${'='.repeat(46)}`);

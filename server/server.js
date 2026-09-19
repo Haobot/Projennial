@@ -363,6 +363,9 @@ async function createServer(opts = {}) {
   }
 
   const server = http.createServer(async (req, res) => {
+    // Node ≥ 18 默认 requestTimeout = 300s，会把长评估 / 长派发请求（最长可到 20 分钟）掐断，
+    // 而子进程里的 dispatch 仍在跑——表现为「评估失败」却查不到原因。关闭它，超时由派发层自己管。
+    server.requestTimeout = 0;
     const t0 = Date.now();
     try {
       const host = (req.headers.host || '').split(':')[0];
