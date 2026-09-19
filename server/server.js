@@ -75,7 +75,10 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.png': 'image/png',
-  '.woff2': 'font/woff2'
+  '.woff2': 'font/woff2',
+  // 少了这条，manifest 会以 application/octet-stream 下发，
+  // 严格的浏览器直接忽略它 →「添加到主屏幕」失效（PWA 是本项目的既有能力）
+  '.webmanifest': 'application/manifest+json; charset=utf-8'
 };
 
 // ---------------- 纯函数工具 ----------------
@@ -423,6 +426,14 @@ async function createServer(opts = {}) {
       let st = null;
       try { st = await fsp.stat(file); } catch (e) { st = null; }
       if (!st || !st.isFile()) {
+        // 静态资源（图片/脚本/字体/manifest）不存在 → 直接 404。
+        // 拿 index.html 顶上会让浏览器把一坨 HTML 当图片/脚本解析（控制台一片红），
+        // PWA manifest 也会因此解析失败；前端是查询串路由（?view=xxx），不需要按路径兜底。
+        if (ASSET_EXT.has(path.extname(file).toLowerCase())) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Not Found');
+          return;
+        }
         // SPA 兜底
         try {
           const html = await fsp.readFile(path.join(WEB_DIR, 'index.html'), 'utf8');

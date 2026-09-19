@@ -963,6 +963,42 @@ function section(t) { console.log(`\n── ${t} ──`); }
     console.log('  （跳过 26b：未设 PM_REVEAL_FAKE，真调用会在屏幕上弹出资源管理器窗口）');
   }
 
+  // 27 静态资源与 MIME
+  //    守两条：① .webmanifest 必须带 manifest+json，否则严格的浏览器直接忽略它、
+  //    「添加到主屏幕」失效；② 找不到的静态资源必须 404，不能拿 index.html 顶上
+  //    （浏览器会把 HTML 当图片/脚本解析，控制台一片红）。
+  section('27. 静态资源与 MIME');
+  function rawReq(method, path) {
+    // 同 req()：Node 的 http.request 对未转义的非 ASCII 路径直接抛 ERR_UNESCAPED_CHARACTERS，
+    // 中文路径必须只编码原始字符（再整个 encodeURI 一次会双重编码）
+    let safe = path;
+    try { safe = path.replace(/[^\x21-\x7E]/gu, (c) => encodeURIComponent(c)); } catch (err) { safe = path; }
+    return new Promise((resolve) => {
+      const r = http.request({ host: HOST, port: PORT, path: safe, method }, (res) => {
+        let d = ''; res.on('data', c => d += c);
+        res.on('end', () => resolve({ status: res.statusCode, ct: res.headers['content-type'] || '', text: d }));
+      });
+      r.on('error', () => resolve({ status: 0, ct: '', text: '' }));
+      r.end();
+    });
+  }
+  let raw = await rawReq('GET', '/manifest.webmanifest');
+  check('manifest 以 manifest+json 下发（PWA 可安装）',
+    raw.status === 200 && /application\/manifest\+json/.test(raw.ct), raw.status + ' ' + raw.ct);
+  raw = await rawReq('GET', '/app.js');
+  check('app.js 以 javascript 下发', raw.status === 200 && /javascript/.test(raw.ct), raw.ct);
+  raw = await rawReq('GET', '/theme.css');
+  check('theme.css 以 text/css 下发', raw.status === 200 && /text\/css/.test(raw.ct), raw.ct);
+  raw = await rawReq('GET', '/不存在的脚本.js');
+  check('缺失的 .js 直接 404（不拿 index.html 顶）',
+    raw.status === 404 && !raw.text.includes('<html'), raw.status + ' len=' + raw.text.length);
+  raw = await rawReq('GET', '/favicon.ico');
+  check('缺失的 .ico 直接 404（不再回一坨 HTML）',
+    raw.status === 404 && !raw.text.includes('<html'), raw.status + ' len=' + raw.text.length);
+  raw = await rawReq('GET', '/不存在的前端路由');
+  check('无扩展名的前端路由仍走 SPA 兜底（200 HTML）',
+    raw.status === 200 && raw.text.includes('<html'), raw.status);
+
   // 汇总
   console.log(`\n${'='.repeat(46)}`);
   console.log(`通过 ${pass} 项，失败 ${fail} 项`);
