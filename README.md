@@ -109,6 +109,18 @@ dsh web               # 重启后访问 http://localhost:<port>/pm/
 数据目录独立（`%USERPROFILE%\.dsh\projectmonitor-data\`），与桌面版互不干扰 ——
 设置页「服务器信息 → 数据目录」显示的就是它，可用「打开 data 目录」一键定位。
 
+**可配置**：插件声明了 Cordis `Config`（Standard Schema v1，手写零依赖），支持 `dataDir` 与 `port`，
+按 profile 的 `cordis.patch.yml` 以条目 id 覆盖：
+
+```yaml
+- id: projectmonitor
+  config: { dataDir: 'D:\pm-data', port: 8790 }
+```
+
+优先级 `插件配置 → 环境变量 DSH_PM_DATA_DIR → 默认位置`；当前生效的是哪一级看 `/pm/info` 的 `dataDirSource`。
+配置写错 dsh 会**拒绝启动并逐条报出原因**（含字段路径），不会带着错配置静默运行。
+注意 dsh 的「插件清单」页是**只读投影**，不显示也不编辑配置值；详见插件 README。
+
 > **插件包是内嵌副本，不是引用**：`dsh-plugin-projectmonitor/pm/` 由 `npm run dsh:sync` 从 `server/`、`web/` 复制而来。
 > 改了源头没重跑 sync，界面会静默用旧代码；`dsh-plugin-smoke` 会逐字节比对并在不一致时直接判失败。
 > 另外 profile 里记的是**仓库绝对路径**（`link:`），仓库搬家后要重新 `dsh plugin --profile web add <新路径>`，否则插件加载不到。

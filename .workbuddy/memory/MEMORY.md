@@ -65,6 +65,22 @@
 - **改后端代码必须重启 dsh**：插件代码在 dsh 进程启动时 require 进内存。但**静态前端是每次请求现读盘**的，
   所以换掉 `pm/web/` 不用重启就能生效（本次靠这条做了无中断修复）。
 - **打开 `/pm/` 看到兜底页**是设计行为不是崩溃：路由先注册、服务后启动，页面会写清 phase / 原因 / 直连地址。
+- **插件配置走 `cordis.patch.yml`，不是 GUI**（2026-09-20 查清，别再被问第二次）：
+  - Cordis 的 `Config` 契约是 **Standard Schema v1**（`{'~standard':{version,vendor,validate}}`），
+    见 `cordis/src/fiber.ts:resolveConfig` —— 有 `issues` 就抛 `ValidationError`，否则用返回的 `value`；
+    **不支持异步校验**（返回 Promise 会 `throw new TypeError`）。手写这几十行即可，**不需要引任何依赖**
+    （本机装的 dsh 里没有 window/function 型导出 Config 的先例，全是 Service 的 `static Config`）。
+  - 配置写在哪：profile 的 `cordis.patch.yml`，**按 loader 条目 id**：
+    `- id: projectmonitor` + `config: {dataDir, port}`。测试期用 `dsh --profile web --patch <file>` 覆盖，
+    **不必改用户的 profile 文件**。
+  - ⚠️ **配置校验失败会让整个 dsh 起不来**（`dsh: plugin tree failed to load: failed to apply loader entry
+    projectmonitor ... invalid config`），这是 cordis 的既定策略，不是 bug。所以 patch 写错的表现是
+    「dsh 打不开」而不是「插件不生效」—— 报错里带着逐条原因与字段路径，照它改。
+  - **dsh 的「插件清单」页是只读投影**（`dsh-host-plugin-inventory` README 明写「不能启用、停用、添加或移除插件」，
+    条目只有 entryId/moduleName/enabled/fiberPhase，**根本不含配置值**；UI 里那行「配置状态：已启用」就是启用标签本身）。
+    **「插件配置」页**才是真编辑器，但它要求插件在 Host 侧注册 settings 命名空间**并自带手写的 React client bundle**
+    （`dsh.client` lazy-CJS factory；产它的构建预设未随 npm 发布）。所以「把配置放到 dsh 界面里改」对小插件来说
+    是**一个独立项目**，不是加 schema 就能有的 —— 别承诺。
 - 测试桩：`PM_PICKER_FAKE=<路径>`（目录选择器）、`PM_REVEAL_FAKE=1`（打开数据目录）。
   **两个都必设**，不设会真的在用户屏幕上弹窗 / 弹资源管理器。
 
