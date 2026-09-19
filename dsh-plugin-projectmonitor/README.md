@@ -47,18 +47,55 @@ dir %USERPROFILE%\.dsh\profiles\web\node_modules\dsh-plugin-projectmonitor
 dsh web
 ```
 
-冒烟测试（无需安装 dsh，21 项：vendor 一致性、启动、路由、dispose、降级）：
+冒烟测试（无需安装 dsh，61 项：vendor 一致性、启动、路由、dispose、降级、兜底页真失败、
+远程访问、渲染转义、配置 schema 与优先级）：
 
 ```bash
 node tests/dsh-plugin-smoke.js
 ```
 
-## 数据目录
+## 配置
 
-默认 `%USERPROFILE%\.dsh\projectmonitor-data\`，与桌面版 `%APPDATA%\ProjectMonitor\` **相互独立**
-（CSV 存储只有进程内锁，两个进程同时写同一份数据会丢更新）。
+插件声明了 Cordis `Config`（Standard Schema v1），**按 profile 的 `cordis.patch.yml` 以 loader 条目 id 覆盖**：
 
-用环境变量 `DSH_PM_DATA_DIR` 覆盖，例如指向桌面版数据目录实现共享 —— 但必须保证同一时刻只有一个实例在写。
+```yaml
+# ~/.dsh/profiles/web/cordis.patch.yml
+- id: projectmonitor
+  config:
+    dataDir: 'D:\pm-data'   # CSV 数据目录；留空则按下方的优先级回退
+    port: 8790               # 内嵌服务端口；0（默认）= 由系统分配
+```
+
+| 字段 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `dataDir` | string | `''` | CSV 数据目录。留空 = 逐级回退 |
+| `port` | integer 0-65535 | `0` | 内嵌服务端口。`0` = 系统分配（默认，永不冲突）；写死端口便于直接访问/加书签，被占用时自动 +1 重试 |
+
+改了 patch 之后**要重启 dsh**（配置在插件启动时解析）。
+
+> ⚠️ **配置写错会让 dsh 整个起不来**，不是静默忽略 —— 校验失败时 dsh 会拒绝装载插件树并打印
+> 逐条原因与字段路径（例：`unknown 配置项 datDir (at datDir)`）。这是 cordis 的既定策略：宁可
+> 起不来，也不带着错配置半死不活。看到这种报错就改 patch 里的键名/取值，别去翻插件代码。
+>
+> 拼错的键**故意**不放过：静默失效的配置项是最难查的一类问题。
+
+### 数据目录的优先级
+
+`插件配置 dataDir` → `环境变量 DSH_PM_DATA_DIR` → `默认 %USERPROFILE%\.dsh\projectmonitor-data\`
+
+当前生效的是哪一级、以及实际落在哪，直接看 `GET /pm/info` 的 `baseDir` 与 `dataDirSource`
+（`插件配置` / `环境变量 DSH_PM_DATA_DIR` / `默认位置`）—— 数据目录找错地方时一眼看出是谁定的。
+
+与桌面版 `%APPDATA%\ProjectMonitor\` **相互独立**（CSV 存储只有进程内锁，两个进程同时写同一份数据会丢更新）。
+想共享就显式指向同一目录，但必须保证同一时刻只有一个实例在写。
+
+### 这个配置会出现在 dsh 的哪个界面里？
+
+- **「插件清单」标签页**：只会显示 loader 条目（id / 模块名 / 启用状态 / Cordis 挂载状态），
+  **不显示也不支持编辑配置值** —— 该投影在 DSH 里被明确设计为只读。
+- **「插件配置」标签页**：要出现在那里，插件必须在 Host 侧注册 settings 命名空间、**并自带一份
+  手写的 React 客户端 bundle**（dsh.client 的 lazy-CJS factory 格式；产它的构建预设未随 npm 发布）。
+  本插件没有做这一层，所以那个标签页里不会有它。
 
 ## 结构与原理
 

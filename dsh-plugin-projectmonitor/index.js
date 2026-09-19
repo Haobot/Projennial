@@ -31,6 +31,63 @@ export const name = 'dsh-plugin-projectmonitor';
 // webServer 是 web profile 的核心服务，声明它是安全的；运行时空值守卫仍保留。
 export const inject = ['webServer'];
 
+/**
+ * Cordis 配置 schema（Standard Schema v1）。
+ *
+ * 为什么手写而不引依赖：Standard Schema 是一份**接口约定**，不是库 ——
+ * cordis 只认 `Config['~standard'].validate()` 这一个契约（见 cordis/src/fiber.ts
+ * 的 resolveConfig：有 issues 就抛 ValidationError，否则用返回的 value）。
+ * 手写这几十行既满足契约，又不给插件加任何依赖 —— 与本项目「零第三方依赖」口径一致。
+ *
+ * 配置写在哪：profile 的 `cordis.patch.yml`，按 loader 条目 id 覆盖：
+ *   - id: projectmonitor
+ *     config:
+ *       dataDir: 'D:\\pm-data'
+ *       port: 8790
+ */
+export const Config = {
+  '~standard': {
+    version: 1,
+    vendor: 'dsh-plugin-projectmonitor',
+    validate(value) {
+      const input = (value && typeof value === 'object' && !Array.isArray(value)) ? value : {};
+      const issues = [];
+      const out = {};
+
+      // dataDir：留空 = 逐级回退（插件配置 → 环境变量 DSH_PM_DATA_DIR → 默认位置）
+      if (input.dataDir === undefined || input.dataDir === null) {
+        out.dataDir = '';
+      } else if (typeof input.dataDir !== 'string') {
+        issues.push({ message: 'dataDir 必须是字符串', path: ['dataDir'] });
+      } else {
+        out.dataDir = input.dataDir.trim();
+      }
+
+      // port：0 = 交给系统分配（默认）；写了固定端口方便直接访问/加书签，
+      // 被占用时 createServer 会自己 +1 重试，全占满才失败（那时兜底页会说清原因）
+      if (input.port === undefined || input.port === null) {
+        out.port = 0;
+      } else {
+        const n = Number(input.port);
+        if (!Number.isInteger(n) || n < 0 || n > 65535) {
+          issues.push({ message: 'port 必须是 0-65535 的整数（0 = 由系统分配）', path: ['port'] });
+        } else {
+          out.port = n;
+        }
+      }
+
+      // 未知键直接报错：拼错的配置项静默失效是最难查的一类问题
+      for (const k of Object.keys(input)) {
+        if (k !== 'dataDir' && k !== 'port') {
+          issues.push({ message: '未知配置项 ' + k + '（本插件只认 dataDir / port）', path: [k] });
+        }
+      }
+
+      return issues.length ? { issues } : { value: out };
+    }
+  }
+};
+
 const require = createRequire(import.meta.url);
 // pm/ 子树带独立的 package.json 标记（{"type":"commonjs"}），由 tools/sync-dsh-plugin.js 生成，
 // 确保这里的 require 按 CommonJS 加载 ProjectMonitor（插件包根本身是 ESM）。
@@ -202,10 +259,17 @@ function sendHtml(res, html) {
   res.end(html);
 }
 
-export function apply(ctx) {
+export function apply(ctx, config) {
   ctx.effect(() => {
-    const baseDir = process.env.DSH_PM_DATA_DIR
+    const cfg = config || {};
+    // 优先级：插件配置 > 环境变量 DSH_PM_DATA_DIR > 默认位置。
+    // 三者的来源记下来，/pm/info 会回传 —— 数据目录找错地方时一眼看出是谁定的。
+    const baseDir = cfg.dataDir
+      || process.env.DSH_PM_DATA_DIR
       || path.join(homedir(), '.dsh', 'projectmonitor-data');
+    const dataDirSource = cfg.dataDir ? '插件配置'
+      : (process.env.DSH_PM_DATA_DIR ? '环境变量 DSH_PM_DATA_DIR' : '默认位置');
+    const wantPort = Number.isInteger(cfg.port) ? cfg.port : 0;
 
     // 启动状态机：路由先注册，所以任何时刻 /pm/ 都能说清自己处于哪一步
     const state = { phase: 'starting', error: '', inst: null, version: '' };
@@ -215,7 +279,7 @@ export function apply(ctx) {
       try {
         const inst = await createServer({
           baseDir,
-          port: 0,
+          port: wantPort,
           noBrowser: true,
           quiet: true,
           onLog: (line) => log(ctx, 'info', '[projectmonitor] ' + line)
@@ -223,7 +287,7 @@ export function apply(ctx) {
         state.inst = inst;
         state.version = (inst.app && inst.app.version) || '';
         state.phase = 'ready';
-        log(ctx, 'info', `[projectmonitor] 内嵌服务已就绪：${inst.url}（数据目录：${baseDir}）`);
+        log(ctx, 'info', `[projectmonitor] 内嵌服务已就绪：${inst.url}（数据目录：${baseDir}，来源：${dataDirSource}）`);
         return inst;
       } catch (err) {
         state.phase = 'failed';
@@ -268,7 +332,9 @@ export function apply(ctx) {
               error: state.error || health.reason || '',
               version: state.version,
               url: state.inst ? state.inst.url : '',
-              baseDir
+              baseDir,
+              dataDirSource,
+              port: state.inst ? state.inst.port : wantPort
             }, null, 2));
             return;
           }

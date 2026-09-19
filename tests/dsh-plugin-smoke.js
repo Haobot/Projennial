@@ -310,6 +310,50 @@ async function main() {
   await ctx4._effectDispose();
   rmrf(baseDir3);
 
+  // ============================================================
+  section('8. Cordis 配置 schema（Standard Schema v1）与优先级');
+  const std = plugin.Config && plugin.Config['~standard'];
+  ok('导出 Config 且是 standard-schema 形状', !!std && typeof std.validate === 'function');
+  ok('声明 version=1 与 vendor', !!std && std.version === 1 && typeof std.vendor === 'string',
+    std && (std.version + ' / ' + std.vendor));
+
+  const vres = std.validate({ dataDir: ' D:\\pm  ', port: '8790' });
+  ok('validate 不同步返回 Promise（cordis 不支持异步校验）', !(vres && typeof vres.then === 'function'));
+  ok('接受合法配置：去空白 + 接受数字字符串',
+    !vres.issues && vres.value.dataDir === 'D:\\pm' && vres.value.port === 8790, JSON.stringify(vres.value));
+
+  const empty = std.validate(undefined);
+  ok('无配置时填默认值（dataDir 空串 / port 0）',
+    !empty.issues && empty.value.dataDir === '' && empty.value.port === 0, JSON.stringify(empty.value));
+
+  const bad1 = std.validate({ port: 99999 });
+  ok('越界 port 被拒且带字段路径', !!bad1.issues && bad1.issues[0].path[0] === 'port', JSON.stringify(bad1.issues));
+  const bad2 = std.validate({ datDir: 'typo' });
+  ok('拼错的键被拒（不静默失效）', !!bad2.issues && /datDir/.test(bad2.issues[0].message), JSON.stringify(bad2.issues));
+  const bad3 = std.validate({ dataDir: 123 });
+  ok('dataDir 非字符串被拒', !!bad3.issues, JSON.stringify(bad3.issues));
+
+  // 配置要真的被 apply 用上，并且压过环境变量（此处 env 仍指向上面的 baseDir）
+  const baseDir5 = mkTmp('cfg');
+  process.env.DSH_PM_DATA_DIR = baseDir;
+  const ctx5 = makeCtx();
+  plugin.apply(ctx5, { dataDir: baseDir5, port: 0 });
+  let w5 = 0, info5 = null;
+  while (!ctx5._registered && w5 < 5000) { await new Promise(r => setTimeout(r, 50)); w5 += 50; }
+  let w5b = 0;
+  while (w5b < 8000) {
+    info5 = await callRoute(ctx5, '/pm/info');
+    if (info5.json && info5.json.phase === 'ready') break;
+    await new Promise(r => setTimeout(r, 100)); w5b += 100;
+  }
+  ok('配置里的 dataDir 生效（压过 DSH_PM_DATA_DIR）',
+    !!info5.json && info5.json.baseDir === baseDir5, info5.json && info5.json.baseDir);
+  ok('回传数据目录来源为「插件配置」', !!info5.json && info5.json.dataDirSource === '插件配置',
+    info5.json && info5.json.dataDirSource);
+  ok('CSV 落在配置指定的目录', fs.existsSync(path.join(baseDir5, 'data', 'projects.csv')));
+  await ctx5._effectDispose();
+  rmrf(baseDir5);
+
   rmrf(baseDir); rmrf(baseDir2);
 
   // ============================================================
