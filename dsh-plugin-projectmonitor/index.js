@@ -5,12 +5,15 @@
  *   1. 用 createRequire 加载内嵌的 ProjectMonitor 服务（CJS），在 dsh 进程内
  *      启动于 127.0.0.1:<系统分配端口>（port:0，永不冲突）；
  *   2. 通过 dsh 的 webServer 服务注册 /pm 路由 —— 一个 iframe 包装页，
- *      让 dsh Web UI（http://localhost:5173/pm/）里直接使用 ProjectMonitor 完整界面。
+ *      让 dsh Web UI（http://localhost:<port>/pm/）里直接使用 ProjectMonitor 完整界面。
  *      选 iframe 而非路径反代：ProjectMonitor 前端用根绝对路径 fetch('/api/...')，
  *      独立源承载前端可一行不改（与桌面壳同思路）。
  *   3. 插件卸载（dispose）时优雅关闭内嵌服务，释放端口。
  *
  * 健壮性约定：
+ *   - **路由先注册、服务后启动**：注册不依赖启动结果，所以「内嵌服务起不来」也能
+ *     在 /pm/ 上看到一张说明原因的兜底页，而不是 dsh 的 404 或一页空白 iframe。
+ *   - /pm/ 每次渲染前探一次内嵌服务的 /api/health，健康才嵌 iframe；不健康走兜底页。
  *   - 不声明 inject：ctx.webServer 缺失时降级为只打印内嵌 URL，不影响 dsh 其余功能；
  *   - 启动失败只打日志，绝不让异常冒泡拖垮整个 profile；
  *   - 数据目录默认 %USERPROFILE%\.dsh\projectmonitor-data（独立，避免与桌面版
@@ -19,6 +22,7 @@
 
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
+import http from 'node:http';
 import path from 'node:path';
 
 export const name = 'dsh-plugin-projectmonitor';
@@ -32,14 +36,143 @@ const require = createRequire(import.meta.url);
 // 确保这里的 require 按 CommonJS 加载 ProjectMonitor（插件包根本身是 ESM）。
 const { createServer } = require('./pm/server/server.js');
 
-const WRAP_HTML = `<!doctype html>
+/** 顶栏高度（px）：既是「在新标签页打开」的落点，也让内嵌页有明确身份 */
+const BAR_H = 30;
+/** 健康探测超时：宁可走兜底页，也不能让 /pm/ 挂住 */
+const PROBE_TIMEOUT_MS = 1500;
+/** 请求打到 /pm 时，若服务还在启动，最多为它等多久再决定渲染什么 */
+const START_WAIT_MS = 4000;
+
+const esc = (s) => String(s == null ? '' : s)
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+const SHELL_CSS = `
+  :root{color-scheme:dark}
+  html,body{margin:0;height:100%;background:#0b0b0f;color:#c9c9d4;
+    font:13px/1.5 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  a{color:#a08cff}
+  .bar{height:${BAR_H}px;display:flex;align-items:center;gap:8px;padding:0 10px;box-sizing:border-box;
+    background:#15151c;border-bottom:1px solid #26262f;user-select:none}
+  .dot{width:7px;height:7px;border-radius:50%;background:#3ddc84;flex:none}
+  .dot.bad{background:#ff5d5d}
+  .dot.wait{background:#e0b341}
+  .name{font-weight:600;color:#ececf2}
+  .ver{color:#7d7d8c}
+  .sp{flex:1}
+  .open{color:#a08cff;text-decoration:none;padding:3px 9px;border:1px solid #33334a;border-radius:6px}
+  .open:hover{background:#22222e}
+  iframe{border:0;width:100%;height:calc(100vh - ${BAR_H}px);display:block;background:#0b0b0f}
+  .page{padding:32px;max-width:720px}
+  h1{font-size:17px;margin:0 0 6px;color:#ececf2}
+  .sub{color:#8b8b9a;margin:0 0 18px}
+  .row{margin:10px 0;display:flex;gap:10px;align-items:baseline}
+  .k{color:#7d7d8c;min-width:74px;flex:none}
+  code{background:#1b1b24;border:1px solid #2b2b36;border-radius:5px;padding:1px 6px;
+    font-family:ui-monospace,Consolas,monospace;font-size:12px;word-break:break-all}
+  .actions{margin-top:22px;display:flex;gap:10px}
+  .btn{display:inline-block;padding:6px 14px;border-radius:7px;border:1px solid #33334a;
+    background:#1b1b24;color:#dcdce6;cursor:pointer;text-decoration:none;font-size:13px}
+  .btn:hover{background:#242432}
+  .btn.primary{background:#3a2f7a;border-color:#4a3c99;color:#efeeff}
+  .btn.primary:hover{background:#453890}
+  .hint{color:#7d7d8c;font-size:12px;margin-top:20px;line-height:1.7}
+`;
+
+/** 包装页：顶栏（状态 + 版本 + 新标签打开）+ 全高 iframe */
+function wrapHtml(url, version) {
+  return `<!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><title>ProjectMonitor</title>
-<style>html,body{margin:0;height:100%}iframe{border:0;width:100vw;height:100vh;display:block}</style>
+<head><meta charset="utf-8"><title>ProjectMonitor ${esc(version)}</title>
+<style>${SHELL_CSS}</style>
 </head>
-<body><iframe src="__PM_URL__" title="ProjectMonitor"></iframe></body>
+<body>
+<div class="bar">
+  <span class="dot" title="内嵌服务正常"></span>
+  <span class="name">ProjectMonitor</span><span class="ver">${esc(version)}</span>
+  <span class="sp"></span>
+  <a class="open" href="${esc(url)}" target="_blank" rel="noopener">在新标签页打开 ↗</a>
+</div>
+<iframe src="${esc(url)}" title="ProjectMonitor"></iframe>
+</body>
 </html>
 `;
+}
+
+/**
+ * 兜底页：内嵌服务起不来 / 起不来时用。
+ * 目标是把「为什么打不开」和「下一步怎么做」直接写在页面上，而不是留一页空白。
+ */
+function fallbackHtml({ title, reason, url, baseDir, version, starting }) {
+  const direct = url
+    ? `<div class="row"><span class="k">直连地址</span><span><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></span></div>`
+    : '';
+  const actions = starting
+    ? `<div class="actions"><a class="btn primary" href="">刷新</a></div>`
+    : `<div class="actions">
+      <a class="btn primary" href="">重试</a>
+      ${url ? `<a class="btn" href="${esc(url)}" target="_blank" rel="noopener">直接打开内嵌服务 ↗</a>` : ''}
+    </div>`;
+  return `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>ProjectMonitor</title>
+<meta http-equiv="${starting ? 'refresh" content="2' : 'x-none'}">
+<style>${SHELL_CSS}</style>
+</head>
+<body>
+<div class="bar">
+  <span class="dot ${starting ? 'wait' : 'bad'}"></span>
+  <span class="name">ProjectMonitor</span>
+  ${starting ? '' : '<span class="ver">内嵌服务不可用</span>'}
+</div>
+<div class="page">
+  <h1>${esc(title)}</h1>
+  <p class="sub">${esc(reason)}</p>
+  ${direct}
+  ${baseDir ? `<div class="row"><span class="k">数据目录</span><span><code>${esc(baseDir)}</code></span></div>` : ''}
+  ${version ? `<div class="row"><span class="k">版本</span><span><code>v${esc(version)}</code></span></div>` : ''}
+  ${actions}
+  <div class="hint">
+    常见原因：内嵌服务尚未启动完成；插件副本 <code>pm/</code> 缺失（改完 server/、web/ 后要跑
+    <code>node tools/sync-dsh-plugin.js</code>）；dsh 重启后旧进程残留。<br>
+    排查入口：<a href="/pm/info" target="_blank" rel="noopener">/pm/info</a> 返回插件与内嵌服务的实时状态 JSON。
+  </div>
+</div>
+</body>
+</html>
+`;
+}
+
+/** 探测内嵌服务健康；任何异常都收敛成 {ok:false, reason}，绝不抛 */
+function probeHealth(url, timeoutMs = PROBE_TIMEOUT_MS) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const fin = (v) => { if (!settled) { settled = true; resolve(v); } };
+    let req;
+    try {
+      req = http.get(url + '/api/health', (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (c) => { body += c; if (body.length > 16384) { try { req.destroy(); } catch (e) { } } });
+        res.on('end', () => {
+          let json = null;
+          try { json = JSON.parse(body); } catch (e) { }
+          const ok = res.statusCode === 200 && !!(json && json.ok);
+          fin({
+            ok,
+            status: res.statusCode,
+            reason: ok ? '' : `健康检查返回 HTTP ${res.statusCode}`,
+            data: (json && json.data) || null
+          });
+        });
+      });
+    } catch (e) { return fin({ ok: false, reason: String((e && e.message) || e) }); }
+    req.setTimeout(timeoutMs, () => {
+      try { req.destroy(); } catch (e) { }
+      fin({ ok: false, reason: `健康检查超时（>${timeoutMs}ms）` });
+    });
+    req.on('error', (e) => fin({ ok: false, reason: String((e && e.message) || e) }));
+  });
+}
 
 function log(ctx, level, msg) {
   const l = ctx && ctx.logger;
@@ -49,58 +182,131 @@ function log(ctx, level, msg) {
   } catch (e) { /* 日志失败不影响功能 */ }
 }
 
+function sendHtml(res, html) {
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(html);
+}
+
 export function apply(ctx) {
   ctx.effect(() => {
     const baseDir = process.env.DSH_PM_DATA_DIR
       || path.join(homedir(), '.dsh', 'projectmonitor-data');
 
-    let inst = null;
+    // 启动状态机：路由先注册，所以任何时刻 /pm/ 都能说清自己处于哪一步
+    const state = { phase: 'starting', error: '', inst: null, version: '' };
     let disposeRoute = null;
 
     const started = (async () => {
-      inst = await createServer({
-        baseDir,
-        port: 0,
-        noBrowser: true,
-        quiet: true,
-        onLog: (line) => log(ctx, 'info', '[projectmonitor] ' + line)
-      });
-
-      if (ctx.webServer && typeof ctx.webServer.register === 'function') {
-        disposeRoute = ctx.webServer.register({
-          kind: 'prefix',
-          path: '/pm',
-          handler: (req, res) => {
-            const url = new URL(req.url, 'http://localhost');
-            // /pm/info → 返回内嵌服务真实地址（JSON），供外部发现/直连
-            if (url.pathname === '/pm/info' || url.pathname === '/pm/info/') {
-              res.writeHead(200, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({ ok: true, url: inst.url, baseDir }));
-              return;
-            }
-            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-            res.end(WRAP_HTML.replace('__PM_URL__', inst.url));
-          }
+      try {
+        const inst = await createServer({
+          baseDir,
+          port: 0,
+          noBrowser: true,
+          quiet: true,
+          onLog: (line) => log(ctx, 'info', '[projectmonitor] ' + line)
         });
-        log(ctx, 'info', `[projectmonitor] 已在 dsh Web UI 注册 /pm 路由（数据目录：${baseDir}）`);
-      } else {
-        log(ctx, 'warn', '[projectmonitor] dsh 无 webServer 服务，仅内嵌启动；请直接访问 ' + inst.url);
+        state.inst = inst;
+        state.version = (inst.app && inst.app.version) || '';
+        state.phase = 'ready';
+        log(ctx, 'info', `[projectmonitor] 内嵌服务已就绪：${inst.url}（数据目录：${baseDir}）`);
+        return inst;
+      } catch (err) {
+        state.phase = 'failed';
+        state.error = String((err && err.message) || err);
+        log(ctx, 'warn', '[projectmonitor] 内嵌服务启动失败：' + state.error);
+        throw err;
       }
-      log(ctx, 'info', '[projectmonitor] 服务地址：' + inst.url);
     })();
+    // 启动结果收敛成 settle：成功/失败都不抛，等待方据此决定渲染什么
+    const settle = started.then(() => 'ready', () => 'failed');
+    // 吞掉 rejection：启动失败已在上面记了日志，不能让未处理拒绝冒泡拖垮 profile
+    settle.catch(() => { });
 
-    started.catch((err) => {
-      log(ctx, 'warn', '[projectmonitor] 启动失败（不影响 dsh 其他功能）：' + (err && err.message || err));
-    });
+    /** 等启动落定，最多 ms 毫秒；超时返回 'timeout'（服务仍可能稍后起来） */
+    async function waitSettle(ms) {
+      let timer = null;
+      const timeout = new Promise((r) => { timer = setTimeout(() => r('timeout'), ms); });
+      try { return await Promise.race([settle, timeout]); }
+      finally { if (timer) clearTimeout(timer); }
+    }
+
+    const hasWebServer = !!(ctx.webServer && typeof ctx.webServer.register === 'function');
+
+    if (hasWebServer) {
+      disposeRoute = ctx.webServer.register({
+        kind: 'prefix',
+        path: '/pm',
+        handler: async (req, res) => {
+          const url = new URL(req.url, 'http://localhost');
+
+          // 刚开机就来访问：先给启动一点时间，别急着甩「正在启动…」页
+          if (state.phase === 'starting') await waitSettle(START_WAIT_MS);
+
+          // /pm/info → 插件与内嵌服务的实时状态（JSON），供发现/直连/排查
+          if (url.pathname === '/pm/info' || url.pathname === '/pm/info/') {
+            const health = state.inst ? await probeHealth(state.inst.url) : { ok: false, reason: state.error || '尚未启动' };
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({
+              ok: state.phase === 'ready',
+              phase: state.phase,
+              healthy: !!health.ok,
+              error: state.error || health.reason || '',
+              version: state.version,
+              url: state.inst ? state.inst.url : '',
+              baseDir
+            }, null, 2));
+            return;
+          }
+
+          if (state.phase === 'starting') {
+            sendHtml(res, fallbackHtml({
+              title: 'ProjectMonitor 正在启动…',
+              reason: '内嵌服务已开始启动，页面会在 2 秒后自动重试。',
+              url: '', baseDir, version: '', starting: true
+            }));
+            return;
+          }
+
+          if (state.phase === 'failed') {
+            sendHtml(res, fallbackHtml({
+              title: 'ProjectMonitor 内嵌服务启动失败',
+              reason: state.error || '未知原因',
+              url: '', baseDir, version: state.version, starting: false
+            }));
+            return;
+          }
+
+          const health = await probeHealth(state.inst.url);
+          if (!health.ok) {
+            sendHtml(res, fallbackHtml({
+              title: 'ProjectMonitor 内嵌服务无响应',
+              reason: health.reason || '健康检查未通过',
+              url: state.inst.url, baseDir, version: state.version, starting: false
+            }));
+            return;
+          }
+
+          sendHtml(res, wrapHtml(state.inst.url, state.version));
+        }
+      });
+      log(ctx, 'info', `[projectmonitor] 已在 dsh Web UI 注册 /pm 路由（数据目录：${baseDir}）`);
+    } else {
+      // 降级：没有 webServer 就没地方挂路由，至少等服务起来把直连地址打出来
+      settle.then(() => {
+        if (state.inst) log(ctx, 'warn', '[projectmonitor] dsh 无 webServer 服务，仅内嵌启动；请直接访问 ' + state.inst.url);
+      }).catch(() => { });
+    }
 
     // Cordis effect 返回值即 dispose：卸载插件时关路由、关服务
     return () => {
       return started
-        .then(() => {
+        .then((inst) => {
           if (typeof disposeRoute === 'function') disposeRoute();
           return inst && inst.close();
         })
-        .catch(() => { });
+        .catch(() => {
+          if (typeof disposeRoute === 'function') disposeRoute();
+        });
     };
   }, 'projectmonitor: embedded server');
 }
