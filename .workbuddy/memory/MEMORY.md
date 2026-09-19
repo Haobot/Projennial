@@ -68,6 +68,33 @@
 - 测试桩：`PM_PICKER_FAKE=<路径>`（目录选择器）、`PM_REVEAL_FAKE=1`（打开数据目录）。
   **两个都必设**，不设会真的在用户屏幕上弹窗 / 弹资源管理器。
 
+## 在隔离的真实 dsh 里验收插件（2026-09-20 立）
+**配方**（不碰用户的 dsh，也不用装第二个 profile）：
+```powershell
+$env:DSH_PM_DATA_DIR='<系统 temp 下的独立目录>'   # ⚠ 必设！见下方教训
+node "$env:APPDATA\npm\node_modules\@deepseek-ai\dsh\lib\bin.js" --profile web --port 3099 --no-open
+# 然后打 http://127.0.0.1:3099/pm/info → 应回 phase/healthy/version
+```
+这是**唯一**能证明「插件在真 Cordis 进程里加载成功」的手段（假 ctx 冒烟测不出 inject 解析、
+路由重复注册这类问题）。用真浏览器开 `/pm/`，Playwright 能跨源进子 frame 断言界面真的渲染了。
+- 重启用户的 dsh 会**终止本会话**（agent 跑在 dsh 进程内）→ 所以做了 `tools/restart-dsh-web.ps1`
+  （带 `-DryRun`；会校验监听进程命令行含 dsh，避免杀错端口；重启后自检 /pm/info 并打印结果）。
+- ⚠️ **实测踩过**：起测试实例时漏设 `DSH_PM_DATA_DIR`，于是**两个进程同时对着用户的
+  `~/.dsh/projectmonitor-data` 扫描写盘**。事后核对：476 条扫描记录 id 全唯一、每个项目恰好 119 条、
+  无 `*.tmp` 残留 → 没丢更新，但这是侥幸。**起第二个实例前先确认这个变量已设。**
+- 校验数据是否被写坏的正确姿势：用 `server/lib/csv.js` 的 `toObjects(parse(text))`
+  （**parse 返回二维数组，toObjects 要喂 parse 的结果**，直接喂原始文本会 `table[0].map is not a function`），
+  再查 id 唯一性 + 每项目记录数是否均衡 + 有无 tmp 残留。
+
+## PowerShell 5.1 环境（本机只有它，没有 pwsh）
+- 调用方式 `powershell -NoProfile -ExecutionPolicy Bypass -File xxx.ps1`；**`pwsh` 命令不存在**。
+- **.ps1 里有中文就必须带 UTF-8 BOM**，否则 5.1 按 ANSI 读 → 乱码 → 甚至解析报
+  「Missing closing '}' in statement block」。而**用 edit 工具改完文件会把 BOM 丢掉**，
+  改完必须补回：`node -e "...writeFileSync(p,'\uFEFF'+s)"`。
+- 起子进程别用 `Start-Process dsh`（会解析到 .ps1，可能被记事本打开）→ 用
+  `Start-Process node -ArgumentList @(<dsh 的 bin.js 绝对路径>, '--profile','web','--port','3080')`。
+  也别写成 `--profile web web`：多出来的 `web` 会变成传给 profile 的位置参数。
+
 ## 路径与展示类老坑（2026-09-20 修）
 - **`rootDir` ≠ `dataDir`**：`rootDir` 是只读程序根（打包后在 asar 内、插件里指向插件副本），
   `dataDir` 才是 CSV 真正落盘处。设置页「服务器信息 → 数据目录」曾错显示 `rootDir`，
@@ -77,6 +104,12 @@
   只放行 loopback、路径只取服务自己算的 `app.dataDir`、测试桩 `PM_REVEAL_FAKE`。
 - **仓库里的硬编码绝对路径**：`tests/api-test.js` 曾有 4 处 `C:\NAS\...`，搬家后指向不存在的目录。
   已改为 `PROJ_ROOT = path.resolve(__dirname, '..')` / `PROJ_WEB`。**新增测试别再写死本机路径**。
+- **静态资源的 MIME 与 404 语义**（2026-09-20）：`.webmanifest` 缺 MIME → 以 `application/octet-stream`
+  下发，严格浏览器直接忽略它、「添加到主屏幕」失效；找不到的静态资源一律拿 `index.html` 顶上 →
+  浏览器把 HTML 当图片/脚本解析。现在：manifest 走 `application/manifest+json`，
+  `ASSET_EXT` 里的后缀缺失就直接 404，无扩展名的前端路由才走 SPA 兜底。
+- **`tests/api-test.js` 里新增裸 `http.request` 时记得编码非 ASCII 路径**，否则
+  `ERR_UNESCAPED_CHARACTERS` 直接把测试脚本打挂（本次第 27 组踩到，照 `req()` 的写法补）。
 
 ## Harness 元层
 只做编排/上下文/提示词，执行交给本机 Harness。已接入 claude / codebuddy / kimi / codex / zcode（智谱 0.16.5）。
