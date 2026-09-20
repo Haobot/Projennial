@@ -178,6 +178,7 @@ Zcode 任务 = 会话（`~/.zcode/v2/tasks-index.sqlite` 的 `tasks` 表，task_
 
 ## 已踩坑 · 外部程序与 Windows
 - **子进程超时**：`child.kill` 只杀外壳，孙进程持 stdout → `close` 永不触发 → 必须按进程树杀（`taskkill /PID <pid> /T /F`）。
+- **npm 全局包的 .cmd 包装在 shell:false 下无法执行，且回退会撞「迟到 close」竞态（2026-09-21 实锤，dsh 测试联通失败）**：argv 模式 spawn 一个 .cmd，先触发 `'error'`(ENOENT)、紧接着再补一个 `close`(-4058)。若只在 'error' 里做 shell 回退、没拦掉旧 child 的迟到 close，Promise 会被 -4058 提前 resolve、把回退结果吞掉。正解：`spawnCli` 用「代际计数 + 一次性 settle」，事件回调按代际忽略旧 child 的迟到 close，close 里再补 -4058/193 兜底改走 shell。
 - **后台服务禁止用管道启动**（`node server.js | head`）→ 管道关闭致 EPIPE → health 正常但 bootstrap 永久挂起。
 - **调用外部程序别读 stdout，写文件再读**（PowerShell stdout 在本机经常收不到）：`folderPicker` 一律写临时文件再读（`replace(/^\uFEFF/,'')`）；
   传脚本别拼命令行，用 `-EncodedCommand`（Base64/UTF-16LE）一次绕开所有转义层。
