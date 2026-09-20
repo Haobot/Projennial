@@ -51,6 +51,7 @@
   否则结论写成「最近改动集中在 scans.csv.39024.tmp」，`file_count` 也被瞬时 tmp 污染出假增量。`walk(opts.excludePatterns)` 可覆盖。
 - **`scheduler.reportScanResults()`（2026-09-14 修）**：`scanTick` 与夜间轮次都走它，强制输出「成功 N、失败 M、未返回 K（共 T）」
   + 逐条 `扫描失败 · <项目名>：<原因>`；返回非数组也报「没拿到扫描结果」。
+- **`analyzer.js`（v1.8）· 项目分析**：夜间/手动对每个项目做结构化评估（软件/技术栈、功能、安全、效率、指标），只读收集依赖清单 + 复用 architect 收 .md；结果入 `analyses` 表（每项目一行 upsert）。调度器在 `night_analyze_enabled=1` 且 `night_channel` 为 api/cli 时执行，**每项目每天至多一次**。
 
 ## dsh 插件（dsh-plugin-projectmonitor）
 - **装的是「内嵌副本」，不是引用**：`pm/` 由 `npm run dsh:sync` 从 `server/`、`web/` 复制。改了源头没重跑 sync，
@@ -225,7 +226,7 @@ Zcode 任务 = 会话（`~/.zcode/v2/tasks-index.sqlite` 的 `tasks` 表，task_
   就在 ~2 秒后中断（无 electron-builder/electron 进程、文件全部同一秒、独占打开测试 FREE）。
   判断"构建是否还在跑"靠这三条：**有无 electron-builder 进程 / 目录内文件时间是否只有一个瞬间 / 独占打开是否被拒**。
 - `projects.csv` 遗留 `__测试项目__`（65 条扫描记录）；`backups/` 中 scans 备份长期贴着 50 份上限。
-- ~~`dsh-plugin-projectmonitor/package.json` 版本仍是 `1.6.3`~~ **已解决（2026-09-20）**：升到 1.7.0 并同步进提交。
+- ~~`dsh-plugin-projectmonitor/package.json` 版本仍是 `1.6.3`~~ **已解决（2026-09-20）**：升到 1.7.0 并同步进提交；2026-09-21 随「项目分析 v1.8」再升到 **1.8.0**（六处同步，见 `2026-09-21.md`）。
 
 ## Git 提交惯例（2026-09-15 确立）
 - 拆分原则是**「代码依赖是否成组」**，不是按主题或时间：同一提交内必须能起得来服务、跑得通测试。
