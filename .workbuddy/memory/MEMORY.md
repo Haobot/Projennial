@@ -111,6 +111,35 @@ node "$env:APPDATA\npm\node_modules\@deepseek-ai\dsh\lib\bin.js" --profile web -
   `Start-Process node -ArgumentList @(<dsh 的 bin.js 绝对路径>, '--profile','web','--port','3080')`。
   也别写成 `--profile web web`：多出来的 `web` 会变成传给 profile 的位置参数。
 
+## dsh 客户端插件（浏览器半侧）—— 2026-09-20 打通
+**结论：不需要任何构建链。** 客户端 bundle 就是手写的普通 JS：
+```js
+window.__ModuleLoader__.load({
+  id: '<包名>',
+  factory: (require) => { const React = require('react'); /* … */ return { inject, apply }; }
+});
+```
+`tsdown` 只是 DSH 仓库自己的便利工具；模块系统只认「调 load({id, factory})、factory 里 require」这一个契约。
+所以**不写 JSX**（那需要构建），一律 `React.createElement`。React 由外壳统一播种。
+
+**三个必踩的坑（冒烟测试第 9 组已钉死）：**
+1. `package.json` 必须声明 `exports["./client"]`，且 `files` 要含 `lib/`。Host 侧扫已启用的 Loader 条目 →
+   解析 `exports["./client"]` → 从 `/plugins/<包名>/client.js` 提供。漏了就**一点动静都没有**。
+2. **`dsh.client.inject` 里写的是「服务名」，不是包名。** 插槽注册表就叫 `'slots'`。
+   写成 `@deepseek-ai/dsh-client-runtime` 之类包名 → 插件永远 `pending (waiting for services: …)`，
+   而且**整个 web 启动会报 `N entry did not activate`**（实测踩过，报错信息很长很像内核崩了，其实就这一处）。
+3. bundle 里**只能 require 外壳播种的模块**（React 与 `react/jsx-runtime`）。构建期有纯度门禁，手写没有。
+4. 改完**必须重启 dsh**（bundle 在页面加载时取）。
+
+**查插槽最权威的地方**：`dsh-cordis-client-runner/lib/client.js` 里内嵌了一整份**插槽目录**
+（每个 slot 的 `kind` / `scope` / `replaceRisk` / `registerOptions` / 官方 `example`）。
+比翻各个 ui-* 包的 .d.ts 快得多。用过的两个：
+- `sidebar.footer.action` —— 侧栏底部、设置按钮旁边的动作位（`kind:'list'`，`replaceRisk:'none'`）
+- `shell.overlay` —— **横跨整个框架的浮动层**（在各列之上、在各列滚动容器之外，且默认点击穿透直到条目自己声明 `pointer-events`）。
+  要放自己的浮层就用它，**别 createPortal 到 body**。
+清单型插槽（`kind:'list'`）注册时必须给 `id`，可选 `order` / `label`。
+注册形状：`ctx.slots.inject('<slot>', () => ctx.slots.register({name, id, order, label}, Component))`。
+
 ## 路径与展示类老坑（2026-09-20 修）
 - **`rootDir` ≠ `dataDir`**：`rootDir` 是只读程序根（打包后在 asar 内、插件里指向插件副本），
   `dataDir` 才是 CSV 真正落盘处。设置页「服务器信息 → 数据目录」曾错显示 `rootDir`，
