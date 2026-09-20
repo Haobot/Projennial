@@ -6,17 +6,25 @@
   "main": "index.js",
   "files": [
     "index.js",
+    "lib/",
     "pm/",
     "cordis.patch.yml",
     "README.md"
   ],
   "exports": {
     ".": "./index.js",
+    "./client": "./lib/client.js",
     "./package.json": "./package.json"
   },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "slots"
+      ]
     }
   },
   "license": "MIT",

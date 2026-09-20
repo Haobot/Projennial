@@ -96,8 +96,13 @@ New-NetFirewallRule -DisplayName "ProjectMonitor 8787" -Direction Inbound -Local
 ```bash
 npm run dsh:sync      # 生成插件包内嵌副本（改了 server/、web/ 后必须重跑）
 dsh plugin --profile web add <仓库>\dsh-plugin-projectmonitor
-dsh web               # 重启后访问 http://localhost:<port>/pm/
+dsh web               # 重启 dsh；重启后**侧栏底部**会出现 ProjectMonitor 入口，点它即可
 ```
+
+**怎么用**：不用记 URL —— dsh 侧栏底部（设置按钮上方）有一个 **ProjectMonitor 按钮**，
+点一下从右缘滑出抽屉，里面就是完整界面；抽屉可**全屏**、可拖宽、ESC 关闭。
+它是浮层，不挤压会话区，所以可以一边看 PM 一边继续和 AI 对话。
+地址 `/pm/` 仍然可用（配书签或贴给别人）。
 
 原理与桌面壳相同（`createServer()` 内嵌进宿主进程，port:0 免冲突），UI 经 `/pm` 路由的 iframe 承载，
 顶部 30px 状态栏带「在新标签页打开」。

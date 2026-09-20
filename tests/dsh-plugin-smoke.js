@@ -354,6 +354,71 @@ async function main() {
   await ctx5._effectDispose();
   rmrf(baseDir5);
 
+  // ============================================================
+  section('9. 客户端半侧（侧栏入口 + 滑出抽屉）的静态契约');
+  // 这一段钉的是「手写客户端 bundle」最容易踩死、又最难在服务端发现的三件事：
+  //   ① package.json 没声明 exports["./client"] → DSH 根本发现不了它；
+  //   ② dsh.client.inject 写了**包名**而不是**服务名** → 插件永远卡在 pending
+  //      （实测报 "pending (waiting for services: @deepseek-ai/...)"）；
+  //   ③ bundle 里 require 了外壳没播种的模块 → 加载即崩。
+  const pkg = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'package.json'), 'utf8'));
+  const clientRel = pkg.exports && pkg.exports['./client'];
+  ok('package.json 声明 exports["./client"]', typeof clientRel === 'string', String(clientRel));
+  ok('dsh.client.platform 为 web', pkg.dsh && pkg.dsh.client && pkg.dsh.client.platform === 'web');
+  ok('dsh.client.inject 用服务名 slots（不是包名）',
+    !!(pkg.dsh && pkg.dsh.client && Array.isArray(pkg.dsh.client.inject)
+      && pkg.dsh.client.inject.length === 1 && pkg.dsh.client.inject[0] === 'slots'),
+    JSON.stringify(pkg.dsh && pkg.dsh.client && pkg.dsh.client.inject));
+  ok('files 白名单包含 lib/（漏了就不进包）',
+    Array.isArray(pkg.files) && pkg.files.indexOf('lib/') >= 0, JSON.stringify(pkg.files));
+
+  const clientPath = path.join(PLUGIN_DIR, String(clientRel || 'lib/client.js').replace(/^\.\//, ''));
+  ok('客户端 bundle 存在', fs.existsSync(clientPath), clientRel);
+  let clientSrc = '';
+  try { clientSrc = fs.readFileSync(clientPath, 'utf8'); } catch (e2) { }
+  ok('bundle 走惰性 CJS factory 契约（window.__ModuleLoader__.load）',
+    clientSrc.indexOf('window.__ModuleLoader__.load(') >= 0 && clientSrc.indexOf('factory:') >= 0);
+  ok('bundle 注册的 id 与包名一致',
+    clientSrc.indexOf("id: 'dsh-plugin-projectmonitor'") >= 0);
+
+  // 只允许 base 里播种的模块；多 require 一个就可能在浏览器里直接崩
+  const ALLOWED = ['react', 'react/jsx-runtime'];
+  const reqs = [];
+  const reReq = /require\(\s*['"]([^'"]+)['"]\s*\)/g;
+  let mm;
+  while ((mm = reReq.exec(clientSrc)) !== null) if (reqs.indexOf(mm[1]) < 0) reqs.push(mm[1]);
+  const badReqs = reqs.filter((x) => ALLOWED.indexOf(x) < 0);
+  ok('bundle 只 require 外壳统一播种的模块', badReqs.length === 0,
+    badReqs.length ? ('越界: ' + badReqs.join(', ')) : reqs.join(', '));
+
+  ok('注册进 sidebar.footer.action（侧栏底部动作位）',
+    clientSrc.indexOf("'sidebar.footer.action'") >= 0);
+  ok('抽屉注册进 shell.overlay（框架级浮层，不是 portal 到 body）',
+    clientSrc.indexOf("'shell.overlay'") >= 0 && clientSrc.indexOf('createPortal') < 0);
+  ok('列表插槽的条目都带了必需的 id',
+    (clientSrc.match(/name: '(sidebar\.footer\.action|shell\.overlay)', id: '/g) || []).length === 2);
+
+  // 抽屉内嵌用 ?embed=1：宿主侧必须真的省掉那条顶栏，否则抽屉里会有两条杠
+  const ctx6 = makeCtx();
+  process.env.DSH_PM_DATA_DIR = mkTmp('emb');
+  plugin.apply(ctx6);
+  let w6 = 0;
+  while (!ctx6._registered && w6 < 5000) { await new Promise(r => setTimeout(r, 50)); w6 += 50; }
+  let w6b = 0, info6 = null;
+  while (w6b < 8000) {
+    info6 = await callRoute(ctx6, '/pm/info');
+    if (info6.json && info6.json.phase === 'ready') break;
+    await new Promise(r => setTimeout(r, 100)); w6b += 100;
+  }
+  const plain = await callRoute(ctx6, '/pm/');
+  const embed = await callRoute(ctx6, '/pm/?embed=1');
+  ok('普通 /pm/ 带顶栏', plain.body.indexOf('class="bar"') >= 0 && plain.body.indexOf('在新标签页打开') >= 0);
+  ok('?embed=1 省掉顶栏但仍嵌 iframe',
+    embed.body.indexOf('class="bar"') < 0 && embed.body.indexOf('iframe src=') >= 0);
+  ok('?embed=1 时 iframe 撑满高度',
+    embed.body.indexOf('iframe{height:100vh') >= 0);
+  await ctx6._effectDispose();
+
   rmrf(baseDir); rmrf(baseDir2);
 
   // ============================================================

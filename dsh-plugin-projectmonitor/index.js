@@ -135,21 +135,27 @@ const SHELL_CSS = `
   .hint{color:#7d7d8c;font-size:12px;margin-top:20px;line-height:1.7}
 `;
 
-/** 包装页：顶栏（状态 + 版本 + 新标签打开）+ 全高 iframe */
-function wrapHtml(url, version) {
-  return `<!doctype html>
-<html lang="zh-CN">
-<head><meta charset="utf-8"><title>ProjectMonitor ${esc(version)}</title>
-${url ? `<link rel="icon" href="${esc(url)}/icon.svg">` : ''}
-<style>${SHELL_CSS}</style>
-</head>
-<body>
+/**
+ * 包装页：顶栏（状态 + 版本 + 新标签打开）+ 全高 iframe
+ * `embed` 为真时省掉顶栏 —— 给 DSH 客户端插件的侧栏抽屉用：
+ * 抽屉自己已经有一条带刷新/全屏/关闭的操作栏，再嵌一条就是两条杠。
+ */
+function wrapHtml(url, version, embed) {
+  const bar = `
 <div class="bar">
   <span class="dot" title="内嵌服务正常"></span>
   <span class="name">ProjectMonitor</span><span class="ver">${esc(version)}</span>
   <span class="sp"></span>
   <a class="open" href="${esc(url)}" target="_blank" rel="noopener">在新标签页打开 ↗</a>
-</div>
+</div>`;
+  return `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>ProjectMonitor ${esc(version)}</title>
+${url ? `<link rel="icon" href="${esc(url)}/icon.svg">` : ''}
+<style>${SHELL_CSS}${embed ? 'iframe{height:100vh!important}' : ''}</style>
+</head>
+<body>
+${embed ? '' : bar}
 <iframe src="${esc(url)}" title="ProjectMonitor"></iframe>
 </body>
 </html>
@@ -382,7 +388,7 @@ export function apply(ctx, config) {
             return;
           }
 
-          sendHtml(res, wrapHtml(state.inst.url, state.version));
+          sendHtml(res, wrapHtml(state.inst.url, state.version, url.searchParams.get('embed') === '1'));
         }
       });
       log(ctx, 'info', `[projectmonitor] 已在 dsh Web UI 注册 /pm 路由（数据目录：${baseDir}）`);
