@@ -188,8 +188,14 @@ function spawnCli(cmd, stdinText, opts) {
   const stdinMode = !!o.stdinMode && !hasPlaceholder;
 
   return new Promise((resolve) => {
-    let child;
     const argv = stdinMode ? null : parseCmdLine(cmd);
+    let so = '', se = '', killed = false;
+    const MAX = 16 * 1024 * 1024;
+    let timer = null;
+    let generation = 0;        // 每次真正起子进程 +1；事件回调据此忽略「已换代的旧 child」的迟到 close
+    let shellFallbackTried = false;
+    let settled = false;
+
     const trySpawn = (useShell, target, args) => {
       try {
         return spawn(target, args, {
@@ -201,18 +207,15 @@ function spawnCli(cmd, stdinText, opts) {
       } catch (e) { return null; }
     };
 
-    if (stdinMode) child = trySpawn(true, cmd, []);
-    else child = trySpawn(false, argv[0], argv.slice(1));
-
-    if (!child) { resolve({ ok: false, output: '', error: '无法启动子进程' }); return; }
-
-    let so = '', se = '', killed = false, fallbackTried = false;
-    const MAX = 16 * 1024 * 1024;
-    const timer = setTimeout(() => { killed = true; killTree(child); }, timeoutMs);
+    const settle = (result) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(result);
+    };
 
     const finish = (code) => {
-      clearTimeout(timer);
-      resolve({
+      settle({
         ok: code === 0 && !killed,
         output: so,
         error: killed
@@ -221,40 +224,53 @@ function spawnCli(cmd, stdinText, opts) {
       });
     };
 
-    child.stdout.on('data', (c) => { if (so.length < MAX) so += c.toString(); });
-    child.stderr.on('data', (c) => { if (se.length < MAX) se += c.toString(); });
+    /**
+     * 真正起一个子进程。useShell=true 时按整串命令交给 cmd/sh（stdin 模式与 .cmd 回退用）；
+     * useShell=false 时按 argv 数组 spawn（内联模式，规避嵌套引号）。
+     */
+    const launch = (useShell, target, args, needStdin) => {
+      const gen = ++generation;
+      const c = trySpawn(useShell, target, args);
+      if (!c) { settle({ ok: false, output: '', error: '无法启动子进程' }); return; }
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => { killed = true; killTree(c); }, timeoutMs);
 
-    child.on('error', (e) => {
-      // npm 的 .cmd 包装在 shell:false 下无法执行，自动回退到 shell 模式
-      const msg = String((e && e.message) || e);
-      if (!stdinMode && !fallbackTried && /ENOENT|not found/i.test(msg)) {
-        fallbackTried = true;
-        clearTimeout(timer);
-        child = trySpawn(true, cmd, []);
-        if (!child) { resolve({ ok: false, output: '', error: msg }); return; }
-        attach(child, true);
-        return;
-      }
-      clearTimeout(timer);
-      resolve({ ok: false, output: so, error: (se + ' ' + msg).slice(0, 4000) });
-    });
-    child.on('close', finish);
-
-    function attach(c, needStdin) {
       c.stdout.on('data', (x) => { if (so.length < MAX) so += x.toString(); });
       c.stderr.on('data', (x) => { if (se.length < MAX) se += x.toString(); });
-      c.on('error', (e) => { clearTimeout(timer); resolve({ ok: false, output: so, error: (se + ' ' + String(e && e.message || e)).slice(0, 4000) }); });
-      c.on('close', finish);
+
+      c.on('error', (e) => {
+        if (gen !== generation) return; // 旧 child 的迟到事件，忽略
+        const msg = String((e && e.message) || e);
+        // npm 全局包的 .cmd/.bat 在 shell:false 下无法执行：先触发 'error'(ENOENT)，
+        // 紧接着还会补一个 close(-4058)。这里直接切 shell 回退，旧 child 的 close 会被 generation 拦掉。
+        if (!useShell && !shellFallbackTried && /ENOENT|not found/i.test(msg)) {
+          shellFallbackTried = true;
+          so = ''; se = '';
+          launch(true, cmd, [], false);
+          return;
+        }
+        settle({ ok: false, output: so, error: (se + ' ' + msg).slice(0, 4000) });
+      });
+
+      c.on('close', (code) => {
+        if (gen !== generation) return; // 已切到 shell 回退 child，旧 child 的 close 忽略
+        // 部分平台 .cmd/.bat 直接执行失败只表现为 close(-4058/193)、没有 'error'，兜底补一次 shell 回退
+        if (!useShell && !shellFallbackTried && (code === -4058 || code === 193)) {
+          shellFallbackTried = true;
+          so = ''; se = '';
+          launch(true, cmd, [], false);
+          return;
+        }
+        finish(code);
+      });
+
       if (needStdin && c.stdin) {
         c.stdin.on('error', () => { });
         try { c.stdin.write(stdinText || ''); c.stdin.end(); } catch (e) { }
       }
-    }
+    };
 
-    if (stdinMode && child.stdin) {
-      child.stdin.on('error', () => { });
-      try { child.stdin.write(stdinText || ''); child.stdin.end(); } catch (e) { }
-    }
+    launch(stdinMode, stdinMode ? cmd : argv[0], stdinMode ? [] : argv.slice(1), stdinMode);
   });
 }
 

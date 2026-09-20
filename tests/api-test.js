@@ -213,6 +213,27 @@ function section(t) { console.log(`\n── ${t} ──`); }
   check('执行结果已回写任务', afterTask && String(afterTask.last_result || '').length > 0);
   check('执行次数已累加', afterTask && parseInt(afterTask.run_count, 10) >= 1, 'run_count=' + (afterTask && afterTask.run_count));
 
+  // 9b spawnCli 对 npm 全局 .cmd 包装的回退（Windows 回归）
+  //    bug：dsh/kimi/codex 这类 npm 全局包的 .cmd 包装，argv 模式（shell:false）无法直接执行，
+  //    且 'error'(ENOENT) 之后还会补一个 close(-4058)，旧实现被这个迟到 close 提前 resolve 成失败。
+  section('9b. spawnCli .cmd 回退');
+  if (process.platform === 'win32') {
+    const fsMod = require('fs');
+    const osMod = require('os');
+    const { spawnCli } = require('../server/lib/util');
+    const cmdDir = fsMod.mkdtempSync(PATH_MOD.join(osMod.tmpdir(), 'pm-cmd-'));
+    fsMod.writeFileSync(PATH_MOD.join(cmdDir, 'fake-harness.cmd'), '@echo off\r\necho sess_pmtest-cmd-0001\r\n', 'utf8');
+    const oldPath = process.env.PATH;
+    process.env.PATH = cmdDir + PATH_MOD.delimiter + (oldPath || '');
+    const rc = await spawnCli('fake-harness', '', { cwd: cmdDir, timeoutMs: 20000, stdinMode: false });
+    process.env.PATH = oldPath;
+    fsMod.rmSync(cmdDir, { recursive: true, force: true });
+    check('.cmd 包装 argv 模式自动回退 shell', rc.ok === true && String(rc.output).includes('sess_pmtest-cmd-0001'),
+      JSON.stringify(rc).slice(0, 200));
+  } else {
+    console.log('  （跳过 9b：非 Windows 平台）');
+  }
+
   // 10 夜间调度
   section('10. 夜间调度');
   r = await req('POST', '/api/night/run');
