@@ -398,6 +398,26 @@ async function main() {
   ok('列表插槽的条目都带了必需的 id',
     (clientSrc.match(/name: '(sidebar\.footer\.action|shell\.overlay)', id: '/g) || []).length === 2);
 
+  // 抽屉头部图标化 + 点外部折叠 + 右缘拉杆（用户明确要的三条交互契约）
+  ok('头部操作按钮走 IconBtn（不再用文字按钮）',
+    clientSrc.indexOf('h(IconBtn,') >= 0 && clientSrc.indexOf("className: 'pm-btn'") < 0);
+  const icons = ['refresh', 'external', 'expand', 'shrink', 'close', 'pull'];
+  ok('图标定义齐全（刷新/新标签/全屏/还原/关闭/拉杆）',
+    icons.every((k) => clientSrc.indexOf(k + ": '") >= 0),
+    icons.filter((k) => clientSrc.indexOf(k + ": '") < 0).join(',') || 'all');
+  ok('图标按钮保留 title/aria（没有文字也能悬停提示 + 读屏）',
+    clientSrc.indexOf("'aria-label': props.title") >= 0 && clientSrc.indexOf('title: props.title') >= 0);
+  ok('点抽屉外部折叠（document mousedown 捕获阶段）',
+    clientSrc.indexOf("document.addEventListener('mousedown', onDown, true)") >= 0);
+  ok('外部点击排除抽屉/侧栏入口/拉杆自身（否则开了立刻被关掉）',
+    clientSrc.indexOf("closest('.pm-drawer')") >= 0 && clientSrc.indexOf("closest('.pm-entry')") >= 0
+      && clientSrc.indexOf("closest('.pm-handle')") >= 0);
+  ok('折叠态渲染右缘拉杆 .pm-handle', clientSrc.indexOf("className: 'pm-handle'") >= 0);
+  const flatCss = clientSrc.replace(/\s+/g, '');
+  ok('拉杆固定贴右缘且竖直居中', flatCss.indexOf('.pm-handle{position:fixed;right:0;top:50%') >= 0);
+  ok('拉杆自己声明 pointer-events:auto（shell.overlay 默认点击穿透）',
+    clientSrc.indexOf('.pm-handle{') >= 0 && clientSrc.indexOf('pointer-events:auto') >= 0);
+
   // 抽屉内嵌用 ?embed=1：宿主侧必须真的省掉那条顶栏，否则抽屉里会有两条杠
   const ctx6 = makeCtx();
   process.env.DSH_PM_DATA_DIR = mkTmp('emb');

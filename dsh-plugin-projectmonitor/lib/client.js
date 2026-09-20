@@ -76,10 +76,20 @@ window.__ModuleLoader__.load({
         border-bottom:1px solid rgba(255,255,255,.1);font-size:13px}
       .pm-title{font-weight:600;display:flex;align-items:center;gap:7px}
       .pm-sp{flex:1}
-      .pm-btn{border:1px solid rgba(255,255,255,.18);background:transparent;color:inherit;border-radius:7px;
-        height:26px;padding:0 9px;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;
-        text-decoration:none;display:inline-flex;align-items:center}
-      .pm-btn:hover{background:rgba(255,255,255,.1)}
+      .pm-ibtn{border:1px solid transparent;background:transparent;color:inherit;border-radius:7px;
+        width:26px;height:26px;padding:0;cursor:pointer;display:inline-flex;align-items:center;
+        justify-content:center;text-decoration:none;flex:none;box-sizing:border-box}
+      .pm-ibtn:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.2)}
+      .pm-ibtn:active{background:rgba(255,255,255,.18)}
+
+      /* 折叠后留在右缘中间的拉杆：随时把抽屉拉回来，不必绕回左下角的入口 */
+      .pm-handle{position:fixed;right:0;top:50%;transform:translateY(-50%);pointer-events:auto;
+        width:15px;height:66px;padding:0;cursor:pointer;color:#cfcfe0;
+        border:1px solid rgba(255,255,255,.16);border-right:0;border-radius:9px 0 0 9px;
+        background:rgba(20,20,26,.82);backdrop-filter:blur(6px);
+        display:flex;align-items:center;justify-content:center;box-sizing:border-box;
+        opacity:.5;transition:opacity .16s,background .16s,color .16s}
+      .pm-handle:hover{opacity:1;background:rgba(124,92,255,.45);color:#fff}
       .pm-grip{position:absolute;left:-3px;top:0;bottom:0;width:7px;cursor:col-resize;z-index:2}
       .pm-grip:hover{background:linear-gradient(90deg,rgba(124,92,255,.6),transparent)}
       .pm-body{flex:1;position:relative;background:#0b0b0f;min-height:0}
@@ -121,6 +131,26 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /* ---------------- 图标 ---------------- */
+    const ICONS = {
+      refresh: 'M20.5 12a8.5 8.5 0 1 1-2.5-6M20.5 3.5V9h-5.5',
+      external: 'M14.5 4H20v5.5M20 4l-8.5 8.5M18 14.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3.5',
+      expand: 'M4 9V4h5M20 15v5h-5M20 9V4h-5M4 15v5h5',
+      shrink: 'M9 4v5H4M15 20v-5h5M15 4v5h5M9 20v-5H4',
+      close: 'M6.5 6.5l11 11M17.5 6.5l-11 11',
+      pull: 'M14.5 6l-6 6 6 6'
+    };
+    /** 图标按钮：文字换成图标，但 title / aria-label 保留，悬停有说明、读屏也认得出 */
+    function IconBtn(props) {
+      const svg = h('svg', { width: 15, height: 15, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.9, strokeLinecap: 'round', strokeLinejoin: 'round' },
+        h('path', { d: ICONS[props.icon] }));
+      const base = { className: 'pm-ibtn', title: props.title, 'aria-label': props.title };
+      return props.href
+        ? h('a', Object.assign({}, base, { href: props.href, target: '_blank', rel: 'noopener' }), svg)
+        : h('button', Object.assign({}, base, { type: 'button', onClick: props.onClick }), svg);
+    }
+
     /* ---------------- 抽屉（shell.overlay） ---------------- */
     function Drawer() {
       const s = useS();
@@ -135,6 +165,21 @@ window.__ModuleLoader__.load({
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
+      }, [s.open]);
+
+      // 点抽屉以外的任何地方（左侧会话区、侧栏…）就折叠。
+      // iframe 里的点击不会冒泡到本文档，所以在 PM 界面里操作不会误关。
+      // 侧栏入口自己负责 toggle，这里跳过它，否则会「开了立刻又被关掉」。
+      React.useEffect(() => {
+        if (!s.open) return undefined;
+        const onDown = (e) => {
+          const t = e.target;
+          if (!t || !t.closest) return;
+          if (t.closest('.pm-drawer') || t.closest('.pm-entry') || t.closest('.pm-handle')) return;
+          setState({ open: false, full: false });
+        };
+        document.addEventListener('mousedown', onDown, true);
+        return () => document.removeEventListener('mousedown', onDown, true);
       }, [s.open]);
 
       // 打开时探一次内嵌服务健康，之后每 20s 一次
@@ -159,7 +204,20 @@ window.__ModuleLoader__.load({
         return () => window.removeEventListener('resize', onResize);
       }, []);
 
-      if (!s.open) return null;
+      // 折叠态：右缘中间留一个拉杆，点它就能把抽屉拉回来
+      if (!s.open) {
+        return h('button', {
+          className: 'pm-handle',
+          type: 'button',
+          title: '打开 ProjectMonitor',
+          'aria-label': '打开 ProjectMonitor',
+          onClick: () => setState({ open: true })
+        },
+          h('svg', { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+            strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' },
+            h('path', { d: ICONS.pull }))
+        );
+      }
 
       const onDown = (e) => {
         e.preventDefault();
@@ -192,14 +250,13 @@ window.__ModuleLoader__.load({
         h('div', { className: 'pm-head' },
           h('span', { className: 'pm-title' }, h('span', { className: 'pm-dot ' + dot }), 'ProjectMonitor'),
           h('span', { className: 'pm-sp' }),
-          h('button', { className: 'pm-btn', type: 'button', title: '重新加载内嵌界面',
-            onClick: () => setState({ nonce: state.nonce + 1 }) }, '刷新'),
-          h('a', { className: 'pm-btn', href: PM_URL, target: '_blank', rel: 'noopener',
-            title: '在新标签页打开完整界面' }, '新标签打开'),
-          h('button', { className: 'pm-btn', type: 'button', title: s.full ? '退出全屏' : '铺满整个窗口',
-            onClick: () => setState({ full: !state.full }) }, s.full ? '还原' : '全屏'),
-          h('button', { className: 'pm-btn', type: 'button', title: '关闭（ESC）',
-            onClick: () => setState({ open: false }) }, '关闭')
+          h(IconBtn, { icon: 'refresh', title: '重新加载内嵌界面',
+            onClick: () => setState({ nonce: state.nonce + 1 }) }),
+          h(IconBtn, { icon: 'external', title: '在新标签页打开完整界面', href: PM_URL }),
+          h(IconBtn, { icon: s.full ? 'shrink' : 'expand', title: s.full ? '退出全屏' : '铺满整个窗口',
+            onClick: () => setState({ full: !state.full }) }),
+          h(IconBtn, { icon: 'close', title: '关闭（ESC）',
+            onClick: () => setState({ open: false }) })
         ),
         h('div', { className: 'pm-body' },
           h('iframe', { key: s.nonce, className: 'pm-frame', src: frameUrl, title: 'ProjectMonitor' }))
