@@ -566,7 +566,7 @@ body { position: relative; }
   font-size: 12.5px; color: var(--text-2); cursor: pointer; white-space: nowrap;
 }
 .dp-opt input[type="checkbox"] { cursor: pointer; flex: 0 0 auto; }
-.dp-opt .select, .dp-opt .input { width: auto; min-width: 84px; height: 32px; font-size: 13px; }
+.dp-opt .select, .dp-opt .input { width: auto; min-width: 84px; height: 32px; font-size: 13px; padding: 6px 10px; }
 .dp-head {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   margin-bottom: 9px;
