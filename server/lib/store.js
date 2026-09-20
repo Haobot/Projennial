@@ -47,12 +47,17 @@ const SCHEMA = {
   ],
   night_runs: [
     'id', 'started_at', 'finished_at', 'trigger',
-    'scanned_projects', 'executed_tasks', 'succeeded', 'failed',
+    'scanned_projects', 'executed_tasks', 'succeeded', 'failed', 'analyzed_projects',
     'task_ids', 'summary'
   ],
   architectures: [
     'id', 'project_id', 'status', 'source_files', 'summary', 'mermaid',
     'analysis_md', 'channel', 'error', 'created_at', 'updated_at'
+  ],
+  analyses: [
+    'id', 'project_id', 'status', 'summary', 'software', 'functionality',
+    'security', 'efficiency', 'metrics', 'score', 'risks', 'suggestions',
+    'raw', 'channel', 'error', 'created_at', 'updated_at'
   ],
   feature_queue: [
     'id', 'project_id', 'title', 'description', 'status', 'priority', 'complexity',
@@ -69,6 +74,7 @@ const TABLE_FILE = {
   scans: 'scans.csv',
   night_runs: 'night_runs.csv',
   architectures: 'architectures.csv',
+  analyses: 'analyses.csv',
   feature_queue: 'feature_queue.csv',
   settings: 'settings.csv'
 };

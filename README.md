@@ -14,7 +14,7 @@
 
 ```bash
 npm install                  # 只装构建期工具（electron / electron-builder）
-npm run dist                 # 产出 dist/ProjectMonitor-Setup-1.7.0.exe
+npm run dist                 # 产出 dist/ProjectMonitor-Setup-1.8.0.exe
 ```
 
 **安装包特性：**
@@ -180,7 +180,13 @@ dsh web               # 重启 dsh；重启后**侧栏底部**会出现 ProjectM
 - 复用派发三通道做架构分析：manual 生成提示词供复制；cli / api 自动执行并把结果写入 `data/architectures.csv`（每项目一行，覆盖更新）。
 - 从 AI 输出中解析「架构说明」+ `mermaid` 代码块，前端用本地 Mermaid 渲染成架构图（按需加载、主题自适应、失败回退原始代码），帮助理解系统模块组成与相互关系。
 
-### 6. 远期规划（本期未实现）
+### 6. 项目分析（v1.8）
+- 对每个项目做一次结构化评估：**当前软件（技术栈）/ 程序功能 / 安全 / 执行效率 / 相关指标**，输出综合评分（0-100）、四维指标（成熟度 / 安全性 / 性能 / 可维护性）、风险点与改进建议。
+- 只读收集依赖清单（`package.json` / `go.mod` / `Cargo.toml` / `*.csproj` / `Dockerfile` 等）+ Markdown 文档作为评估依据，绝不修改被分析项目。
+- 两种触发：① 前端「分析」视图手动「开始分析」；② 夜间调度自动执行（`night_analyze_enabled` + `night_channel`，**每项目每天至多一次**，正好利用夜间模型半价 / 免费的窗口）。
+- 结果存 `data/analyses.csv`（每项目一行，覆盖更新），复用派发三通道（manual / cli / api）。
+
+### 7. 远期规划（本期未实现）
 任务复杂度评估 + 模型编排（方案设计用强模型、编码用便宜模型）→ 见 `docs/05-远期规划-模型编排.md`。
 
 ---
@@ -215,6 +221,7 @@ dsh web               # 重启 dsh；重启后**侧栏底部**会出现 ProjectM
 | `scans.csv` | 扫描历史快照（每次扫描的结论与指标） |
 | `night_runs.csv` | 夜间执行记录 |
 | `architectures.csv` | 项目架构分析记录（Markdown 梳理 + Mermaid 图） |
+| `analyses.csv` | 项目分析结果（软件 / 功能 / 安全 / 效率评估 + 评分 + 风险 / 建议） |
 | `feature_queue.csv` | 目标队列（功能排队 / AI 评估 / 开发提示词 / 转任务） |
 | `settings.csv` | 应用设置（键值表） |
 
@@ -269,7 +276,7 @@ Electron 主进程 (desktop/main.js)
 
 ```bash
 npm install          # 装 electron / electron-builder（构建期工具）
-npm run dist         # 产出 dist/ProjectMonitor-Setup-1.7.0.exe
+npm run dist         # 产出 dist/ProjectMonitor-Setup-1.8.0.exe
 ```
 
 `dependencies` 恒为空 —— 安装包里不含任何 `node_modules`，服务运行时零第三方依赖。
@@ -350,7 +357,7 @@ node tests/desktop-embed.js
 node tests/desktop-main-smoke.js
 ```
 
-`api-test.js` 共 28 节：健康检查、启动引导、设置读写、项目 CRUD、路径校验、扫描引擎、提交检索、并发去重、任务与提示词、派发执行、夜间调度、总览仪表盘、数据导出、清理、异常路径、AI Harness 探测、Harness 选用、会话 ID、端到端回写、目录扫描导入、扫描结论生成、系统目录选择器、扫描器排除规则、调度器失败上报、目标队列。
+`api-test.js` 共 28 节：健康检查、启动引导、设置读写、项目 CRUD、路径校验、扫描引擎、提交检索、并发去重、任务与提示词、派发执行、夜间调度、总览仪表盘、数据导出、清理、异常路径、AI Harness 探测、Harness 选用、会话 ID、端到端回写、目录扫描导入、扫描结论生成、系统目录选择器、扫描器排除规则、调度器失败上报、目标队列、项目分析。
 
 > 测试会真实写 CSV、跑 git 与扫描。若本机已有正在使用的实例，建议另起一个「独立端口 + 独立数据目录」的实例再跑（`tests/api-test.js` 支持传端口），避免动到在用数据。
 

@@ -137,6 +137,7 @@ class Scheduler {
       executed_tasks: 0,
       succeeded: 0,
       failed: 0,
+      analyzed_projects: 0,
       task_ids: '',
       summary: ''
     };
@@ -151,6 +152,34 @@ class Scheduler {
         scanned = this.reportScanResults(`夜间轮次扫描（${trigger}）`, projects, res).okCount;
       }
       record.scanned_projects = scanned;
+
+      // 1.5 夜间项目分析：每晚对每个项目做一次结构化评估（软件/功能/安全/效率/指标）。
+      //      只分析「今天还没分析过」的项目，避免同一晚多轮次重复烧钱；
+      //      manual 通道只生成提示词、不产生结果，直接跳过。
+      let analyzed = 0;
+      if (toBool(night.analyzeEnabled) && (night.channel || 'manual') !== 'manual') {
+        if (typeof this.ctx.analyzeFn !== 'function') {
+          this.log('夜间项目分析：analyzeFn 未接线，本轮跳过');
+        } else {
+          const today = nowStr().slice(0, 10);
+          const lastByProject = {};
+          for (const a of await this.ctx.store.read('analyses')) {
+            const prev = lastByProject[a.project_id];
+            if (!prev || String(a.updated_at).localeCompare(String(prev)) > 0) lastByProject[a.project_id] = String(a.updated_at || '');
+          }
+          const toAnalyze = projects.filter(p => String(lastByProject[p.id] || '').slice(0, 10) !== today);
+          if (toAnalyze.length) {
+            this.log(`夜间项目分析开始：${toAnalyze.length} 个项目待分析`);
+            const res = await this.ctx.analyzeFn(toAnalyze, night.channel);
+            const list = Array.isArray(res) ? res.filter(Boolean) : [];
+            analyzed = list.filter(x => x.ok === true).length;
+            const failed = list.filter(x => x.ok !== true);
+            this.log(`夜间项目分析完成：成功 ${analyzed}、失败 ${failed.length}（共 ${toAnalyze.length}）`);
+            for (const f of failed) this.log(`  分析失败 · ${f.name || f.id || '(未命名项目)'}：${f.error || '未知错误'}`);
+          }
+        }
+      }
+      record.analyzed_projects = analyzed;
 
       // 2. 选任务：todo/doing，非 demo，按 P0→P1→P2、due 升序
       const allTasks = await this.ctx.getTasks();
@@ -203,9 +232,10 @@ class Scheduler {
       record.failed = fail;
       record.task_ids = ids.join(',');
       record.finished_at = nowStr();
+      const analyzePart = analyzed > 0 ? `，项目分析 ${analyzed} 个` : '';
       record.summary = picked.length === 0
-        ? `扫描了 ${scanned} 个项目，没有待执行的任务。`
-        : `扫描 ${scanned} 个项目，派发 ${picked.length} 个任务：成功 ${ok}、失败 ${fail}。${fail > 0 ? '失败任务请检查派发通道配置。' : ''}`;
+        ? `扫描了 ${scanned} 个项目${analyzePart}，没有待执行的任务。`
+        : `扫描 ${scanned} 个项目${analyzePart}，派发 ${picked.length} 个任务：成功 ${ok}、失败 ${fail}。${fail > 0 ? '失败任务请检查派发通道配置。' : ''}`;
 
       await this.ctx.store.append('night_runs', [record]);
       this.log(`夜间轮次完成（${trigger}）：${record.summary}`);

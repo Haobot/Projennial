@@ -32,6 +32,7 @@
     detail: null,       // 当前打开的抽屉任务
     promptState: { style: 'continue', prompt: '', result: null },
     architecture: { projectId: '', record: null, mdPreview: null, prompt: '' },
+    analysis: { projectId: '', record: null, ctxPreview: null, prompt: '' },
     queue: [],            // 当前项目的目标队列（按 sort_order 排序后渲染）
     queueProject: '',     // 队列视图当前选中的项目
     queueOverview: '',    // 最近一次评估的整体架构关系说明（会话内横幅展示）
@@ -229,7 +230,8 @@
       filter: '<path d="M3 4h18l-7 8v7l-4-2v-5L3 4z"/>',
       up: '<path d="M12 19V5M5 12l7-7 7 7"/>',
       down: '<path d="M12 5v14M19 12l-7 7-7-7"/>',
-      flag: '<path d="M6 21V4"/><path d="M6 4h12.5l-2.6 3.5L18.5 11H6"/>'
+      flag: '<path d="M6 21V4"/><path d="M6 4h12.5l-2.6 3.5L18.5 11H6"/>',
+      gauge: '<path d="M4 15a8 8 0 0 1 16 0"/><path d="M12 15l3.5-3.5"/><circle cx="12" cy="15" r="1.5"/>'
     };
     return P + (M[name] || '') + '</svg>';
   }
@@ -286,6 +288,16 @@
           state.architecture.mdPreview = a.mdPreview;
         }
         renderArchitecture();
+      } else if (v === 'analysis') {
+        const p = await api('/api/projects');
+        state.projects = p;
+        if (!state.analysis.projectId && p.length) state.analysis.projectId = p[0].id;
+        if (state.analysis.projectId) {
+          const a = await api('/api/projects/' + state.analysis.projectId + '/analysis');
+          state.analysis.record = a.record;
+          state.analysis.ctxPreview = a.ctxPreview;
+        }
+        renderAnalysis();
       } else if (v === 'settings') {
         const [s, n] = await Promise.all([api('/api/settings'), api('/api/night/runs')]);
         state.settings = s; state.nightRuns = n;
@@ -319,7 +331,7 @@
     state.view = v;
     $$('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === v));
     $$('.tab-item').forEach(n => n.classList.toggle('active', n.dataset.view === v));
-    ['dashboard', 'projects', 'commits', 'tasks', 'queue', 'architecture', 'settings'].forEach(k => {
+    ['dashboard', 'projects', 'commits', 'tasks', 'queue', 'architecture', 'analysis', 'settings'].forEach(k => {
       const el = $('#view-' + k);
       if (el) el.classList.toggle('hide', k !== v);
     });
@@ -1016,6 +1028,121 @@
     } catch (e) {
       box.innerHTML = '<div class="muted mb8">Mermaid 渲染失败，显示原始代码：</div><pre class="arch-raw">' + esc(code) + '</pre>';
     }
+  }
+
+  // ---------------- 渲染：项目分析 ----------------
+  function renderAnalysis() {
+    const host = $('#view-analysis');
+    const an = state.analysis;
+    const projects = state.projects || [];
+    const channel = (state.settings || {}).dispatch_channel || 'manual';
+    const record = an.record;
+
+    let html = '<div class="page-head"><div>' +
+      '<div class="page-title">项目分析</div>' +
+      '<div class="page-sub">评估每个项目的当前软件（技术栈）、程序功能、安全、执行效率与相关指标</div>' +
+      '</div><div class="head-actions">' +
+      (projects.length ? '<select class="select" id="anProject">' +
+        projects.map(p => '<option value="' + esc(p.id) + '"' + (an.projectId === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') +
+        '</select>' : '') +
+      '</div></div>';
+
+    if (!projects.length) {
+      html += '<div class="glass card">' + emptyState('还没有项目。先在「项目」视图新增项目，再回来做项目分析。') + '</div>';
+      host.innerHTML = html;
+      return;
+    }
+
+    // 操作区
+    const chanHint = channel === 'manual'
+      ? '当前为<b>仅生成</b>模式：点击后生成评估提示词，复制到 AI 工具执行。也可在「设置 → 夜间调度」开启夜间自动分析（需配合 API / CLI 通道）。'
+      : '将通过已配置的 <b>' + esc(channel) + '</b> 通道自动执行评估，结果自动入库并渲染。';
+    const prev = an.ctxPreview;
+    html += '<div class="glass card mb16"><div class="card-head">' + icon('gauge', 17) + '<span class="card-title">项目分析</span></div>' +
+      '<div class="arch-chan hint">' + chanHint + '</div>' +
+      (prev ? '<div class="muted mt8" style="font-size:12px">将收集 ' + num(prev.manifestCount) + ' 份依赖清单、' + num(prev.docCount) + ' 份文档' +
+        (prev.manifests && prev.manifests.length ? '：<span class="arch-files">' + prev.manifests.map(f => '<code>' + esc(f) + '</code>').join(' ') + '</span>' : '') +
+        '</div>' : '') +
+      '<div class="mt8"><button class="btn btn-primary btn-sm" id="btnAnRun">' + icon('wand', 15) + (record ? ' 重新分析' : ' 开始分析') + '</button></div>' +
+      '</div>';
+
+    // manual 通道生成的提示词
+    if (an.prompt) {
+      html += '<div class="glass card mb16"><div class="card-head">' + icon('code', 17) + '<span class="card-title">评估提示词（复制到 AI 工具执行）</span>' +
+        '<span class="spacer"></span><button class="btn btn-sm" id="btnAnCopyPrompt">' + icon('copy', 15) + ' 复制</button></div>' +
+        '<pre class="arch-raw" id="anPromptText">' + esc(an.prompt) + '</pre></div>';
+    }
+
+    // 分析结果
+    if (record) {
+      const okRec = record.status === 'done';
+      html += '<div class="glass card mb16"><div class="card-head">' + icon('target', 17) + '<span class="card-title">分析结果</span>' +
+        '<span class="spacer"></span>' +
+        '<span class="pill ' + (okRec ? 'pill-accent' : 'pill-p0') + '">' + (okRec ? '成功' : '失败') + '</span>' +
+        (record.channel ? '<span class="pill">' + esc(record.channel) + '</span>' : '') +
+        (record.updated_at ? '<span class="muted" style="font-size:12px">更新于 ' + esc(relTime(record.updated_at)) + '</span>' : '') +
+        '</div>';
+      if (!okRec) {
+        html += '<div class="row" style="color:var(--danger)">' + icon('alert', 18) + '<span>' + esc(record.error || '分析失败') + '</span></div>';
+      } else {
+        // 综合评分 + 四维指标
+        const score = num(record.score);
+        let metrics = {};
+        try { metrics = JSON.parse(record.metrics || '{}'); } catch (e) { }
+        html += '<div class="an-head">' +
+          healthRing(score, '综合评分') +
+          '<div class="an-metrics">' +
+          Object.keys(metrics).map(k => {
+            const v = Math.max(0, Math.min(100, num(metrics[k])));
+            const c = v >= 80 ? 'var(--ok)' : v >= 60 ? 'var(--info)' : v >= 40 ? 'var(--warn)' : 'var(--danger)';
+            return '<div class="an-metric"><div class="an-metric-top"><span>' + esc(k) + '</span><b style="color:' + c + '">' + v + '</b></div>' +
+              '<div class="an-bar"><i style="width:' + v + '%;background:' + c + '"></i></div></div>';
+          }).join('') +
+          '</div></div>';
+
+        // 总览
+        if (record.summary) {
+          html += '<div class="an-section">' + icon('bolt', 15) + '总览</div>' +
+            '<div class="arch-summary">' + esc(record.summary).split(/\n{2,}/).map(x => '<p>' + x.replace(/\n/g, '<br>') + '</p>').join('') + '</div>';
+        }
+        // 四个评估维度
+        const sections = [
+          ['software', '当前软件 / 技术栈', 'chip'],
+          ['functionality', '程序功能', 'grid'],
+          ['security', '安全评估', 'alert'],
+          ['efficiency', '执行效率', 'bolt']
+        ];
+        for (const kv of sections) {
+          if (record[kv[0]]) {
+            html += '<div class="an-section">' + icon(kv[2], 15) + esc(kv[1]) + '</div>' +
+              '<div class="arch-summary">' + esc(record[kv[0]]).split(/\n{2,}/).map(x => '<p>' + x.replace(/\n/g, '<br>') + '</p>').join('') + '</div>';
+          }
+        }
+        // 风险
+        let risks = [];
+        try { risks = JSON.parse(record.risks || '[]'); } catch (e) { }
+        if (Array.isArray(risks) && risks.length) {
+          html += '<div class="an-section">' + icon('alert', 15) + '风险点</div><div class="an-list an-list-danger">' +
+            risks.map(r => '<div class="an-item">' + esc(r) + '</div>').join('') + '</div>';
+        }
+        // 建议
+        let sugs = [];
+        try { sugs = JSON.parse(record.suggestions || '[]'); } catch (e) { }
+        if (Array.isArray(sugs) && sugs.length) {
+          html += '<div class="an-section">' + icon('wand', 15) + '改进建议</div><div class="an-list">' +
+            sugs.map(s => '<div class="an-item">' + esc(s) + '</div>').join('') + '</div>';
+        }
+      }
+      if (record.raw) {
+        html += '<div class="mt8"><button class="btn btn-sm" data-an-toggle>' + icon('code', 15) + ' AI 输出原文</button></div>' +
+          '<pre class="arch-raw hide" id="anRawMd">' + esc(record.raw) + '</pre>';
+      }
+      html += '</div>';
+    } else if (!an.prompt) {
+      html += '<div class="glass card">' + emptyState('还没有分析结果。点击「开始分析」生成提示词，或配置 AI 通道后自动执行。') + '</div>';
+    }
+
+    host.innerHTML = html;
   }
 
   // ---------------- 渲染：设置 ----------------
@@ -1934,6 +2061,54 @@
         if (raw) raw.classList.toggle('hide');
         return;
       }
+      // 项目分析：开始 / 重新分析
+      if (el('#btnAnRun')) {
+        const btn = el('#btnAnRun');
+        const pid = state.analysis.projectId;
+        if (!pid) return toast('请先选择项目', 'err');
+        btn.disabled = true; const old = btn.innerHTML; btn.innerHTML = '分析中…';
+        try {
+          const r = await api('/api/projects/' + pid + '/analysis', { method: 'POST' });
+          if (r && r.prompt) {
+            // manual 通道：展示提示词供复制
+            state.analysis.prompt = r.prompt;
+            state.analysis.record = null;
+            renderAnalysis();
+            toast('提示词已生成，请复制到 AI 工具执行', 'ok');
+          } else {
+            state.analysis.prompt = '';
+            state.analysis.record = r.record;
+            if (r.record && r.record.status === 'done') {
+              renderAnalysis();
+              toast('项目分析完成', 'ok');
+            } else {
+              await refreshAll('analysis');
+              toast('分析未完成：' + ((r.record && r.record.error) || '未知原因'), 'err');
+            }
+          }
+        } catch (err) { toast('分析失败：' + err.message, 'err'); }
+        finally { btn.disabled = false; btn.innerHTML = old; }
+        return;
+      }
+      // 项目分析：复制提示词
+      if (el('#btnAnCopyPrompt')) {
+        try {
+          await navigator.clipboard.writeText(state.analysis.prompt || '');
+          toast('提示词已复制', 'ok');
+        } catch (err) {
+          const t = $('#anPromptText');
+          if (t) { const r = document.createRange(); r.selectNodeContents(t); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+          toast('复制失败，请手动全选复制', 'err');
+        }
+        return;
+      }
+      // 项目分析：展开 / 收起 AI 原文
+      const ant = el('[data-an-toggle]');
+      if (ant) {
+        const raw = $('#anRawMd');
+        if (raw) raw.classList.toggle('hide');
+        return;
+      }
       // 编辑 / 删除项目
       const ed = el('[data-edit]');
       if (ed) {
@@ -2201,6 +2376,13 @@
         state.architecture.prompt = '';
         refreshAll('architecture');
       }
+      if (id === 'anProject') {
+        state.analysis.projectId = e.target.value;
+        state.analysis.record = null;
+        state.analysis.ctxPreview = null;
+        state.analysis.prompt = '';
+        refreshAll('analysis');
+      }
     });
 
     // ESC 关闭
@@ -2242,7 +2424,7 @@
     const qp = new URLSearchParams(location.search);
     const urlView = qp.get('view');
     const urlTheme = qp.get('theme');
-    if (urlView && ['dashboard', 'projects', 'commits', 'tasks', 'queue', 'architecture', 'settings'].indexOf(urlView) >= 0) state.view = urlView;
+    if (urlView && ['dashboard', 'projects', 'commits', 'tasks', 'queue', 'architecture', 'analysis', 'settings'].indexOf(urlView) >= 0) state.view = urlView;
     if (urlTheme) { state.theme = urlTheme; document.documentElement.setAttribute('data-theme', urlTheme); }
 
     bindEvents();

@@ -37,6 +37,7 @@ data/night_runs.csv
 data/settings.csv
 data/architectures.csv
 data/feature_queue.csv
+data/analyses.csv
 
 # ---- 4. 依赖与构建产物 ----
 node_modules/

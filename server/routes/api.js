@@ -18,8 +18,9 @@ const promptLib = require('../lib/prompt');
 const dispatcher = require('../lib/dispatcher');
 const architect = require('../lib/architect');
 const queueEval = require('../lib/queueEval');
+const analyzer = require('../lib/analyzer');
 const harness = require('../lib/harness');
-const { newId, nowStr, fmtDate, todayStr, toInt, toBool, safeJson, trunc, normPath, daysBetween, relTime } = require('../lib/util');
+const { newId, nowStr, fmtDate, todayStr, toInt, toBool, safeJson, trunc, normPath, daysBetween, relTime, mapLimit } = require('../lib/util');
 
 // ---------------- 默认设置（扁平键，与 docs/02-数据字典.md 一致）----------------
 const DEFAULT_SETTINGS = {
@@ -41,6 +42,7 @@ const DEFAULT_SETTINGS = {
   night_max_parallel: '2',
   night_task_timeout_min: '20',
   night_channel: 'manual',
+  night_analyze_enabled: '0',
   dispatch_channel: 'manual',
   cli_command: '',
   cli_timeout_min: '20',
@@ -139,7 +141,8 @@ async function syncConfig(app) {
     intervalMin: toInt(s.night_interval_min, 60),
     maxParallel: toInt(s.night_max_parallel, 2),
     taskTimeoutMin: toInt(s.night_task_timeout_min, 20),
-    channel: s.night_channel
+    channel: s.night_channel,
+    analyzeEnabled: toBool(s.night_analyze_enabled)
   };
   app.config.dispatch = {
     channel: s.dispatch_channel,
@@ -238,6 +241,66 @@ async function seedDemo(app) {
 
   await app.store.append('tasks', tasks);
   return true;
+}
+
+// ---------------- 项目分析（v1.8）----------------
+/**
+ * 对单个项目做一次结构化分析（软件 / 功能 / 安全 / 效率 / 指标）。
+ * manual 通道只生成提示词、不落库；cli / api 通道派发执行并把结果 upsert 进 analyses 表。
+ * @returns {Promise<{prompt?:string, channel:string, record:Object|null, result?:Object}>}
+ */
+async function analyzeProject(app, project, channel, settings) {
+  const ctxVars = promptLib.buildVars(project, null);
+  const context = await analyzer.collectContext(project, app.config);
+  const prompt = analyzer.buildPrompt(project, ctxVars, context);
+  if (channel === 'manual') return { prompt, channel, record: null };
+
+  const res2 = await app.withCtx((ctx) => dispatcher.dispatch({
+    channel,
+    prompt,
+    cwd: project.folder_path,
+    project, task: null,
+    config: app.config,
+    configLocal: app.configLocal,
+    apiKey: (app.configLocal || {}).apiKey,
+    cliCommand: settings.cli_command,
+    apiBaseUrl: settings.api_base_url,
+    apiModel: settings.api_model,
+    timeoutMin: toInt(settings.cli_timeout_min, 20)
+  }));
+  const parsed = analyzer.parseAnalysis(res2.output || '');
+  const okRun = !!(res2.ok && parsed);
+  const now = nowStr();
+  const existing = (await app.store.read('analyses')).filter(r => r.project_id === project.id)
+    .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))[0];
+  const fields = analyzer.normalizeAnalysis(parsed || {});
+  const record = Object.assign({
+    id: existing ? existing.id : newId(),
+    project_id: project.id,
+    status: okRun ? 'done' : 'failed',
+    raw: trunc(res2.output || '', 64 * 1024),
+    channel,
+    error: okRun ? '' : (res2.error || (res2.ok ? 'AI 输出无法解析为结构化 JSON（需含 software/functionality/security/efficiency 字段）' : '派发执行失败')),
+    created_at: existing ? existing.created_at : now,
+    updated_at: now
+  }, fields);
+  await app.store.upsert('analyses', 'project_id', project.id, record);
+  return { record, result: res2, prompt };
+}
+
+/** 批量分析（夜间调度用）：逐个 try/catch，失败不抛，结果收在返回数组里 */
+async function analyzeAll(app, projects, channel) {
+  const settings = await getSettings(app);
+  const limit = Math.max(1, toInt((app.config.night && app.config.night.maxParallel) || 2, 2));
+  return mapLimit(projects, limit, async (project) => {
+    try {
+      const r = await analyzeProject(app, project, channel, settings);
+      const ok = !!(r && r.record && r.record.status === 'done');
+      return { id: project.id, name: project.name, ok, error: ok ? '' : ((r && r.record && r.record.error) || '分析失败') };
+    } catch (e) {
+      return { id: project.id, name: project.name, ok: false, error: String((e && e.message) || e) };
+    }
+  });
 }
 
 // ---------------- 路由 ----------------
@@ -556,6 +619,7 @@ async function handle(req, res, app, urlObj) {
         await app.store.remove('scans', r => r.project_id === id);
         await app.store.remove('commits', r => r.project_id === id);
         await app.store.remove('architectures', r => r.project_id === id);
+        await app.store.remove('analyses', r => r.project_id === id);
         await app.store.remove('feature_queue', r => r.project_id === id);
         return ok(res, { deleted: n });
       }
@@ -632,6 +696,28 @@ async function handle(req, res, app, urlObj) {
         };
         await app.store.upsert('architectures', 'project_id', id, record);
         return ok(res, { record, result: res2 });
+      }
+      if (sub === 'analysis' && method === 'GET') {
+        const rows = await app.store.read('analyses');
+        const record = rows.filter(r => r.project_id === id)
+          .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))[0] || null;
+        let ctxPreview = { manifests: [], docs: [] };
+        try {
+          const context = await analyzer.collectContext(project, app.config);
+          ctxPreview = {
+            manifestCount: context.manifests.length,
+            docCount: context.docs.length,
+            manifests: context.manifests.map(m => m.relPath),
+            docs: context.docs.map(d => d.relPath)
+          };
+        } catch (e) { /* 预览失败不阻断，POST 时再报 */ }
+        return ok(res, { record, ctxPreview });
+      }
+      if (sub === 'analysis' && method === 'POST') {
+        const settings = await getSettings(app);
+        const channel = settings.dispatch_channel || 'manual';
+        const r = await analyzeProject(app, project, channel, settings);
+        return ok(res, r);
       }
     }
 
@@ -1043,7 +1129,7 @@ async function handle(req, res, app, urlObj) {
     // ============ 数据管理 ============
     if (pathname === '/api/export' && method === 'GET') {
       const out = {};
-      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'architectures', 'feature_queue', 'settings']) {
+      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'architectures', 'analyses', 'feature_queue', 'settings']) {
         out[t] = await app.store.read(t);
       }
       const settings = await getSettings(app);
@@ -1105,4 +1191,4 @@ function maskKey(k) {
   return k.slice(0, 4) + '*'.repeat(Math.min(12, k.length - 8)) + k.slice(-4);
 }
 
-module.exports = { handle, getSettings, saveSettings, syncConfig, seedDemo, DEFAULT_SETTINGS };
+module.exports = { handle, getSettings, saveSettings, syncConfig, seedDemo, analyzeProject, analyzeAll, DEFAULT_SETTINGS };

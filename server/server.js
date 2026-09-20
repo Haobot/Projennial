@@ -44,7 +44,7 @@ const { Scheduler } = require('./lib/scheduler');
 const api = require('./routes/api');
 const { nowStr, toInt, fmtDate } = require('./lib/util');
 
-const VERSION = '1.7.0';
+const VERSION = '1.8.0';
 
 /** 只读资源根：web/、config.default.json 打包含在 asar 内，只能读不能写 */
 const ROOT = path.resolve(__dirname, '..');
@@ -301,7 +301,8 @@ async function createServer(opts = {}) {
       config, configLocal: app.configLocal,
       apiKey: (app.configLocal || {}).apiKey
     }, opts2)),
-    scanAllFn: (projects, trigger, cc) => app.withCtx(ctx => scanner.scanAll(projects, ctx, trigger, cc))
+    scanAllFn: (projects, trigger, cc) => app.withCtx(ctx => scanner.scanAll(projects, ctx, trigger, cc)),
+    analyzeFn: (projects, channel) => api.analyzeAll(app, projects, channel)
   };
 
   // 提示词同步版本（scheduler 需要同步调用）
@@ -328,6 +329,7 @@ async function createServer(opts = {}) {
     scanAllFn: (projects, trigger, cc) => app.withCtx(ctx => scanner.scanAll(projects, ctx, trigger, cc)),
     dispatchFn: (o) => app.dispatchFn(o),
     buildPromptFn: (task, project, style) => buildPromptSync(task, project, style),
+    analyzeFn: (projects, channel) => app.analyzeFn(projects, channel),
     log
   });
   app.refreshSettingsCache = refreshSettingsCache;

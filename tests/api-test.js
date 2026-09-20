@@ -999,8 +999,131 @@ function section(t) { console.log(`\n── ${t} ──`); }
   check('无扩展名的前端路由仍走 SPA 兜底（200 HTML）',
     raw.status === 200 && raw.text.includes('<html'), raw.status);
 
+
+  // 28 项目分析（v1.8）：软件/技术栈、功能、安全、效率与指标的结构化评估
+  //    覆盖：parseAnalysis/normalizeAnalysis 纯函数 / GET 返回 ctxPreview（依赖清单+文档）/
+  //          manual POST 生成提示词不落库 / 调度器夜间分析（每项目每天一次、manual 跳过、失败上报）。
+  section('28. 项目分析');
+  const analyzerMod = require('../server/lib/analyzer');
+  const anParsed = analyzerMod.parseAnalysis('```json\n{"software":"s","functionality":"f","security":"x","efficiency":"e","metrics":{"成熟度":80,"安全性":70},"score":75,"risks":["r1"],"suggestions":["s1"],"summary":"总览"}\n```');
+  check('parseAnalysis 解析 ```json 围栏块', anParsed && anParsed.score === 75, JSON.stringify(anParsed).slice(0, 120));
+  const anNorm = analyzerMod.normalizeAnalysis({ score: 999, metrics: { 成熟度: 80 }, risks: 'a, b' });
+  check('normalizeAnalysis 分数越界钳制到 100', anNorm.score === 100, String(anNorm.score));
+  check('normalizeAnalysis metrics/risks 序列化为 JSON',
+    anNorm.metrics.indexOf('成熟度') >= 0 && anNorm.risks === '["a","b"]', JSON.stringify(anNorm));
+
+  // HTTP 端到端：项目根含 package.json + README + docs，能收集到依赖清单与文档
+  r = await req('POST', '/api/projects', { name: '__分析测试项目__', folder_path: PROJ_ROOT, priority: 'P2' });
+  check('创建分析测试项目', r.body.ok && r.body.data && r.body.data.id, JSON.stringify(r.body).slice(0, 160));
+  const anPid = r.body.ok && r.body.data ? r.body.data.id : null;
+
+  r = await req('GET', '/api/projects/' + anPid + '/analysis');
+  check('GET 分析返回 record=null 与 ctxPreview',
+    r.body.ok && r.body.data.record === null && r.body.data.ctxPreview && typeof r.body.data.ctxPreview.manifestCount === 'number',
+    JSON.stringify(r.body).slice(0, 220));
+  check('ctxPreview 收集到根目录 package.json',
+    r.body.ok && Array.isArray(r.body.data.ctxPreview.manifests) && r.body.data.ctxPreview.manifests.some(f => f === 'package.json'),
+    JSON.stringify((r.body.data && r.body.data.ctxPreview) || {}).slice(0, 200));
+
+  // manual 通道：只生成提示词，不做外部调用、不落库
+  const anChanBefore = ((await req('GET', '/api/settings')).body.data || {}).dispatch_channel;
+  await req('POST', '/api/settings', { dispatch_channel: 'manual' });
+  r = await req('POST', '/api/projects/' + anPid + '/analysis', {});
+  check('manual 分析返回提示词', r.body.ok && r.body.data.channel === 'manual' && String(r.body.data.prompt).length > 200,
+    JSON.stringify(r.body).slice(0, 160));
+  const anPrompt = (r.body.data || {}).prompt || '';
+  check('分析提示词含四个维度与输出契约',
+    ['software', 'functionality', 'security', 'efficiency', '输出契约'].every(t => anPrompt.indexOf(t) >= 0));
+  r = await req('GET', '/api/projects/' + anPid + '/analysis');
+  check('manual 通道不落库（record 仍为 null）', r.body.ok && r.body.data.record === null);
+
+  // 28b api 通道端到端：本地 mock OpenAI 接口，验证 analyzeProject 派发 → 解析 → upsert 全链路
+  const anApiBefore = ((await req('GET', '/api/settings')).body.data || {});
+  const mockHttp = require('http');
+  const mockAnalysis = {
+    summary: '测试项目总览', software: 'Node.js 零依赖服务', functionality: '项目监控与调度',
+    security: '默认只监听回环', efficiency: 'CSV 原子写',
+    metrics: { 成熟度: 85, 安全性: 80, 性能: 78, 可维护性: 82 }, score: 81,
+    risks: ['风险一'], suggestions: ['建议一']
+  };
+  const mockSrv = mockHttp.createServer((mreq, mres) => {
+    let mb = '';
+    mreq.on('data', c => mb += c);
+    mreq.on('end', () => {
+      mres.writeHead(200, { 'Content-Type': 'application/json' });
+      mres.end(JSON.stringify({ choices: [{ message: { content: '```json\n' + JSON.stringify(mockAnalysis) + '\n```' } }] }));
+    });
+  });
+  await new Promise(res => mockSrv.listen(0, '127.0.0.1', res));
+  const mockPort = mockSrv.address().port;
+
+  await req('POST', '/api/settings', {
+    dispatch_channel: 'api',
+    api_base_url: 'http://127.0.0.1:' + mockPort + '/v1',
+    api_model: 'mock-model',
+    api_key: 'mock-key'
+  });
+  r = await req('POST', '/api/projects/' + anPid + '/analysis', {});
+  check('api 通道分析返回 record', r.body.ok && r.body.data.record, JSON.stringify(r.body).slice(0, 200));
+  const anRec = r.body.data.record || {};
+  check('api 通道分析 status=done', anRec.status === 'done', JSON.stringify(anRec).slice(0, 200));
+  check('api 通道分析解析出评分', parseInt(anRec.score, 10) === 81, 'score=' + anRec.score);
+  check('api 通道分析解析出软件字段', String(anRec.software || '').indexOf('Node.js') >= 0, anRec.software);
+  check('api 通道分析解析出四维指标', String(anRec.metrics || '').indexOf('成熟度') >= 0, anRec.metrics);
+  check('api 通道分析解析出风险', String(anRec.risks || '').indexOf('风险一') >= 0, anRec.risks);
+  r = await req('GET', '/api/projects/' + anPid + '/analysis');
+  check('GET 读到 api 通道写入的记录', r.body.ok && r.body.data.record && r.body.data.record.status === 'done',
+    JSON.stringify((r.body.data || {}).record).slice(0, 120));
+  mockSrv.close();
+  await req('POST', '/api/settings', { dispatch_channel: anApiBefore.dispatch_channel || 'manual', api_base_url: anApiBefore.api_base_url || '', api_model: anApiBefore.api_model || '' });
+
+  // 调度器夜间分析：每项目每天一次；api 通道调用 analyzeFn 并计入 analyzed_projects
+  const { Scheduler: AnScheduler } = require('../server/lib/scheduler');
+  const anLogs = [];
+  const anCalls = [];
+  const anStore = {
+    read: async (t) => (t === 'analyses' ? [] : []),
+    append: async () => 1,
+    update: async () => 1
+  };
+  const anSched = new AnScheduler({
+    config: { scan: { enabled: false }, night: { analyzeEnabled: 1, channel: 'api', maxParallel: 2 } },
+    getProjects: async () => [{ id: 'p1', name: '项目甲', scan_enabled: '1' }],
+    getTasks: async () => [],
+    store: anStore,
+    scanAllFn: async () => [],
+    analyzeFn: async (projects, channel) => {
+      anCalls.push({ projects, channel });
+      return projects.map(p => ({ id: p.id, name: p.name, ok: true }));
+    },
+    log: (m) => anLogs.push(String(m))
+  });
+  const anNight = await anSched.runNightCycle('simulate');
+  check('夜间分析调用 analyzeFn 且通道为 api', anCalls.length === 1 && anCalls[0].channel === 'api' && anCalls[0].projects.length === 1,
+    JSON.stringify(anCalls));
+  check('夜间分析成功数计入 analyzed_projects', anNight.ok === true && anNight.record.analyzed_projects === 1,
+    JSON.stringify(anNight.record));
+  check('夜间分析日志带成功数', anLogs.some(l => /夜间项目分析完成/.test(l) && /成功 1/.test(l)), anLogs.join(' | '));
+
+  // manual 通道下夜间分析应被跳过（不调用 analyzeFn）
+  const anLogs2 = [];
+  const anSched2 = new AnScheduler({
+    config: { scan: { enabled: false }, night: { analyzeEnabled: 1, channel: 'manual' } },
+    getProjects: async () => [{ id: 'p1', name: '项目甲', scan_enabled: '1' }],
+    getTasks: async () => [],
+    store: anStore,
+    scanAllFn: async () => [],
+    analyzeFn: async () => { throw new Error('不该被调用'); },
+    log: (m) => anLogs2.push(String(m))
+  });
+  await anSched2.runNightCycle('simulate');
+  check('manual 通道下夜间分析不调用 analyzeFn', anLogs2.every(l => !/夜间项目分析开始/.test(l)), anLogs2.join(' | '));
+
+  // 清理：删项目（级联清空 analyses），还原派发通道
+  if (anPid) await req('DELETE', '/api/projects/' + anPid);
+  await req('POST', '/api/settings', { dispatch_channel: anChanBefore || 'manual' });
+
   // 汇总
-  console.log(`\n${'='.repeat(46)}`);
   console.log(`通过 ${pass} 项，失败 ${fail} 项`);
   if (failures.length) {
     console.log('\n失败明细：');
