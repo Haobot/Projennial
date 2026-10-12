@@ -205,7 +205,7 @@ dsh web               # 重启 dsh；重启后**侧栏底部**会出现 ProjectM
 
 | 类型 | 位置 | 作用 |
 |---|---|---|
-| **MD 文档** | `docs/*.md` | 方案、界面设计规格、数据字典、模块计划、测试报告 —— 设计的唯一事实来源 |
+| **MD 文档** | `docs/*.md` | 方案、界面设计规格、数据字典、模块计划、测试报告、经验与教训 —— 设计的唯一事实来源 |
 | **CSV 数据** | `data/*.csv` | 运行期业务数据，UTF-8 BOM，可直接用 Excel 打开 |
 | **JS 代码** | `server/` `web/` | 严格按 `docs/` 的规格实现 |
 
@@ -242,7 +242,7 @@ ProjectMonitor/
 ├── web/             前端（index.html + theme.css + app.js）
 ├── tools/           构建辅助脚本（make-icons.py 生成图标；sync-dsh-plugin.js 同步 dsh 插件内嵌副本）
 ├── docs/            方案与界面设计文档（MD）
-├── tests/           测试（api-test.js 接口 / desktop-embed.js 嵌入契约 / desktop-main-smoke.js 主进程无 GUI 冒烟）
+├── tests/           测试（api-test.js 接口 / desktop-embed.js 嵌入契约 / desktop-main-smoke.js 主进程无 GUI 冒烟 / web-smoke.js 前端 DOM 仿真）
 ├── data/            CSV 数据（默认不入库，见 .gitignore 说明）
 ├── dist/            electron-builder 产出的安装包（不入库）
 ├── logs/            运行日志（不入库）
@@ -355,6 +355,10 @@ node tests/desktop-embed.js
 
 # 桌面主进程冒烟 —— 无需 GUI，可直接跑
 node tests/desktop-main-smoke.js
+
+# 前端冒烟 —— 最小 DOM 仿真，无需浏览器，可直接跑（也可 npm run test:web）
+# 覆盖：8 视图渲染 / 搜索框焦点保持 / 抽屉派发途中关抽屉 / 并发刷新的过期响应丢弃
+node tests/web-smoke.js
 ```
 
 `api-test.js` 共 28 节：健康检查、启动引导、设置读写、项目 CRUD、路径校验、扫描引擎、提交检索、并发去重、任务与提示词、派发执行、夜间调度、总览仪表盘、数据导出、清理、异常路径、AI Harness 探测、Harness 选用、会话 ID、端到端回写、目录扫描导入、扫描结论生成、系统目录选择器、扫描器排除规则、调度器失败上报、目标队列、项目分析。

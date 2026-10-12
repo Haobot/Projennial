@@ -28,17 +28,22 @@ class Scheduler {
   start() {
     const cfg = this.ctx.config || {};
     const scanMin = Math.max(1, toInt(cfg.scan && cfg.scan.intervalMin, 30));
-    this.timers.push(setInterval(() => this.scanTick(), scanMin * 60 * 1000));
-    this.timers.push(setInterval(() => this.nightTick(), CHECK_INTERVAL_MS));
+    this.timers.push({ kind: 'interval', handle: setInterval(() => this.scanTick(), scanMin * 60 * 1000) });
+    this.timers.push({ kind: 'interval', handle: setInterval(() => this.nightTick(), CHECK_INTERVAL_MS) });
     this.log(`调度器已启动：自动扫描每 ${scanMin} 分钟；夜间检查每 ${CHECK_INTERVAL_MS / 60000} 分钟`);
-    // 启动后 10 秒做一次扫描（若开启）
+    // 启动后 10 秒做一次扫描（若开启）。必须登记进 this.timers：从前它没登记，
+    // stop() 清不到 —— 关停调度器之后的 10 秒内还会照样跑一轮扫描，
+    // 对一个「已停止」的调度器来说，那是一次计划外的写盘。
     if (toBool(cfg.scan && cfg.scan.enabled)) {
-      setTimeout(() => this.scanTick(), 10 * 1000);
+      this.timers.push({ kind: 'timeout', handle: setTimeout(() => this.scanTick(), 10 * 1000) });
     }
   }
 
   stop() {
-    for (const t of this.timers) clearInterval(t);
+    for (const t of this.timers) {
+      if (t.kind === 'timeout') clearTimeout(t.handle);
+      else clearInterval(t.handle);
+    }
     this.timers = [];
     this.log('调度器已停止');
   }
@@ -205,7 +210,14 @@ class Scheduler {
         ids.push(task.id);
         try {
           const project = (await this.ctx.getProjects()).find(p => p.id === task.project_id);
-          if (!project) { fail++; return; }
+          if (!project) {
+            fail++;
+            // 与 reportScanResults 同一条判据：批量任务 → 逐项 try/catch → 汇总，
+            // 汇总处必须把失败项打到日志。night_runs 里只有一个失败数字，
+            // 不打日志就查不到「是哪个任务、为什么失败」。
+            this.log(`  派发失败 · ${task.title}：关联项目不存在（${task.project_id || '未关联'}）`);
+            return;
+          }
           const style = task.type === 'bug' ? 'review' : (task.type === 'research' ? 'implement' : 'continue');
           const built = this.ctx.buildPromptFn(task, project, style);
           const res = await this.ctx.dispatchFn({
@@ -221,9 +233,14 @@ class Scheduler {
             run_count: toInt(task.run_count) + 1,
             status: res.ok && task.status === 'todo' ? 'doing' : task.status
           });
-          if (res.ok) ok++; else fail++;
+          if (res.ok) ok++;
+          else {
+            fail++;
+            this.log(`  派发失败 · ${task.title}：${String(res.error || '（派发返回失败，无错误信息）').slice(0, 300)}`);
+          }
         } catch (e) {
           fail++;
+          this.log(`  派发失败 · ${task.title}：${String((e && e.message) || e).slice(0, 300)}`);
         }
       });
 

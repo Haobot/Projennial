@@ -109,14 +109,24 @@ class Store {
   async read(table) {
     const file = this.fileOf(table);
     let st = null;
-    try { st = await fsp.stat(file); } catch (e) { st = null; }
+    try { st = await fsp.stat(file); } catch (e) {
+      // 只有「文件不存在」才是真正的空表。EIO / EACCES / EMFILE / Windows 上文件被占用
+      // 这类错误若也被吞成 []，后果不是「读到空」，而是**下一次写会拿空数组当全表**：
+      // append/update/remove 都是「读整表 → 改 → 写整表」，一次误判就能把整张 CSV 覆盖成
+      // 一两行，而备份有 30 分钟节流、最多回退 30 分钟。读失败必须让调用方看见错误。
+      if (e && e.code === 'ENOENT') return [];
+      throw e;
+    }
     if (!st) return [];
 
     const cached = this.cache.get(table);
     if (cached && cached.mtime === st.mtimeMs) return cached.rows;
 
     let text = '';
-    try { text = await fsp.readFile(file, 'utf8'); } catch (e) { return []; }
+    try { text = await fsp.readFile(file, 'utf8'); } catch (e) {
+      if (e && e.code === 'ENOENT') return [];   // stat 之后、读之前被删：确实是空
+      throw e;
+    }
     const parsed = csv.parse(text);
     if (parsed.length === 0) return [];
 
@@ -263,6 +273,44 @@ class Store {
     });
   }
 
+  /**
+   * 批量按 key upsert：一次锁、一次整表写。
+   * 与逐条 upsert 的差别只有写盘次数 —— 逐条是 N 次「读整表 → 序列化 → fsync → rename」，
+   * 这里是 1 次。语义逐条对齐 upsert：命中则合并字段并刷新 updated_at，未命中则补全新列后追加。
+   * @param {string} table
+   * @param {string} keyField
+   * @param {Object[]} entries 每项都带 keyField
+   * @returns {Promise<number>} 处理的条目数
+   */
+  async upsertMany(table, keyField, entries) {
+    if (!Array.isArray(entries) || entries.length === 0) return 0;
+    return this._withLock(table, async () => {
+      const rows = await this._readNoLock(table);
+      const hs = this._headersNoLock(table, rows);
+      const now = nowStr();
+      const idx = new Map();
+      rows.forEach((r, i) => idx.set(String(r[keyField]), i));
+      for (const e of entries) {
+        const k = String(e[keyField]);
+        const i = idx.get(k);
+        if (i === undefined) {
+          const nr = Object.assign({}, e);
+          if (hs.includes('id') && !nr.id) nr.id = newId();
+          if (hs.includes('created_at') && !nr.created_at) nr.created_at = now;
+          for (const h of hs) if (!(h in nr)) nr[h] = '';
+          rows.push(nr);
+          idx.set(k, rows.length - 1);
+        } else {
+          Object.assign(rows[i], e);
+          if (hs.includes('updated_at')) rows[i].updated_at = now;
+          for (const h of hs) if (!(h in rows[i])) rows[i][h] = '';
+        }
+      }
+      await this._writeNoLock(table, rows, hs);
+      return entries.length;
+    });
+  }
+
   /** 各表记录数 */
   async counts() {
     const out = {};
@@ -278,7 +326,12 @@ class Store {
     if (cached) return cached.rows;
     const file = this.fileOf(table);
     let text = '';
-    try { text = await fsp.readFile(file, 'utf8'); } catch (e) { return []; }
+    try { text = await fsp.readFile(file, 'utf8'); } catch (e) {
+      // 与 read() 同一条纪律：ENOENT 才是空表，其余错误必须抛。
+      // 这条更关键 —— 它在写锁里，返回 [] 意味着接下来的整表重写会把数据清空。
+      if (e && e.code === 'ENOENT') return [];
+      throw e;
+    }
     const parsed = csv.parse(text);
     if (!parsed.length) return [];
     const rows = csv.toObjects(parsed);

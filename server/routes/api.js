@@ -103,15 +103,41 @@ async function getSettings(app) {
 
 async function saveSettings(app, patch) {
   const now = nowStr();
+  // 批量 upsert：原先每键一次 upsert，而每次 upsert 都是「读整表 → 序列化 → fsync → rename」。
+  // 保存一次设置约 20 个键 = 20 次 settings.csv 全表重写，合并后是 1 次。
+  const entries = [];
   for (const [k, v] of Object.entries(patch || {})) {
     if (SENSITIVE_KEYS.includes(k)) continue; // 走 config.local.json
-    await app.store.upsert('settings', 'key', k, { key: k, value: String(v), updated_at: now });
+    entries.push({ key: k, value: String(v), updated_at: now });
   }
+  if (entries.length) await app.store.upsertMany('settings', 'key', entries);
   // 敏感项写本地文件
   if (patch && Object.prototype.hasOwnProperty.call(patch, 'api_key')) {
     await writeLocalConfig(app, { apiKey: String(patch.api_key || '') });
   }
+  // 失效调度器的提示词缓存：settingsCache 若不刷新，夜间/调度派发永远用**启动时**的模板，
+  // 而 GET /api/tasks/:id/prompt 走实时 getSettings —— 同一任务两个入口结果不一致，且不报错。
+  // （app.refreshSettingsCache 由 server.js 挂载；此处守卫是因为该函数在服务装配早期可能尚未挂上。）
+  if (typeof app.refreshSettingsCache === 'function') await app.refreshSettingsCache();
   return getSettings(app);
+}
+
+/**
+ * 敏感键打码（原对象原地修改并返回）。
+ * 所有「把设置回给前端」的出口都该走它 —— 手写 mask 曾经漏过一处：
+ * /api/bootstrap 直接把 getSettings() 的结果下发，而 getSettings 会把 config.local.json
+ * 里的 apiKey 塞进 out.api_key → 明文密钥被发给任何能读该接口的页面
+ * （CORS 对本机任意端口与整个内网段都放行，见 server.js isAllowedOrigin）。
+ * 收敛成一个函数后，这种"漏打码"不会再有第二个现场。
+ */
+function maskSettings(s) {
+  if (s && s.api_key) s.api_key = maskKey(s.api_key);
+  return s;
+}
+
+/** 读设置并打码：GET 类出口（bootstrap、settings）一律用它 */
+async function publicSettings(app) {
+  return maskSettings(await getSettings(app));
 }
 
 async function writeLocalConfig(app, patch) {
@@ -243,6 +269,42 @@ async function seedDemo(app) {
   return true;
 }
 
+// ---------------- 派发 ----------------
+/**
+ * 派发一次 AI / CLI 任务：把「设置 → 派发参数」的样板收敛到一处。
+ *
+ * 为什么抽出来（两条都是实打实的重复）：
+ *  1. 同一份 14 行的 dispatcher.dispatch({...}) 参数组装在本文件里抄了 4 遍
+ *     （项目分析 / 架构梳理 / 任务派发 / 队列评估）。改一个字段（比如超时兜底值）
+ *     要同步改 4 处，漏一处就表现为「某个入口的行为和别处不一致」，且不报错。
+ *  2. 这 4 处原来都套了一层 app.withCtx((ctx) => dispatcher.dispatch(...))。
+ *     withCtx 会读整张 tasks 表 + scans 表、还各建一张索引 Map —— 而 dispatcher
+ *     根本不接收它（dispatcher 要的是自己的 dispatch 参数对象，ctx 形参被丢弃），
+ *     等于每次派发白读两张表。真正需要 withCtx 的是扫描（scanner.scanAll /
+ *     scanProject），那些调用保持原样。
+ *
+ * @param {Object} app
+ * @param {Object} settings getSettings(app) 的结果
+ * @param {Object} opts { channel, prompt, cwd, project, task }
+ * @returns {Promise<Object>} dispatcher.dispatch 的结果
+ */
+function dispatchOnce(app, settings, opts) {
+  return dispatcher.dispatch({
+    channel: opts.channel,
+    prompt: opts.prompt,
+    cwd: opts.cwd,
+    project: opts.project || null,
+    task: opts.task || null,
+    config: app.config,
+    configLocal: app.configLocal,
+    apiKey: (app.configLocal || {}).apiKey,
+    cliCommand: settings.cli_command,
+    apiBaseUrl: settings.api_base_url,
+    apiModel: settings.api_model,
+    timeoutMin: toInt(settings.cli_timeout_min, 20)
+  });
+}
+
 // ---------------- 项目分析（v1.8）----------------
 /**
  * 对单个项目做一次结构化分析（软件 / 功能 / 安全 / 效率 / 指标）。
@@ -255,19 +317,9 @@ async function analyzeProject(app, project, channel, settings) {
   const prompt = analyzer.buildPrompt(project, ctxVars, context);
   if (channel === 'manual') return { prompt, channel, record: null };
 
-  const res2 = await app.withCtx((ctx) => dispatcher.dispatch({
-    channel,
-    prompt,
-    cwd: project.folder_path,
-    project, task: null,
-    config: app.config,
-    configLocal: app.configLocal,
-    apiKey: (app.configLocal || {}).apiKey,
-    cliCommand: settings.cli_command,
-    apiBaseUrl: settings.api_base_url,
-    apiModel: settings.api_model,
-    timeoutMin: toInt(settings.cli_timeout_min, 20)
-  }));
+  const res2 = await dispatchOnce(app, settings, {
+    channel, prompt, cwd: project.folder_path, project, task: null
+  });
   const parsed = analyzer.parseAnalysis(res2.output || '');
   const okRun = !!(res2.ok && parsed);
   const now = nowStr();
@@ -326,16 +378,18 @@ async function handle(req, res, app, urlObj) {
 
     // ============ 启动引导 ============
     if (pathname === '/api/bootstrap') {
-      const settings = await getSettings(app);
+      // 走 publicSettings（打码）而不是 getSettings：bootstrap 原先把明文 api_key 下发了
+      const settings = await publicSettings(app);
       const counts = await app.store.counts();
       const projects = await app.store.read('projects');
       return ok(res, {
         settings, counts,
         hasProjects: projects.length > 0,
         themes: app.themes,
-        // 前端据此决定「浏览…」按钮是否可用、不可用时怎么解释
+        // 前端据此决定「浏览…」按钮是否可用、不可用时怎么解释；
+        // platform 一并下发：前端据此选示例路径写法（C:\Work 还是 /Users/.../Work）
         cap: {
-          pickFolder: folderPicker.isSupported()
+          pickFolder: Object.assign({ platform: process.platform }, folderPicker.isSupported())
         }
       });
     }
@@ -343,17 +397,14 @@ async function handle(req, res, app, urlObj) {
     // ============ 设置 ============
     if (pathname === '/api/settings') {
       if (method === 'GET') {
-        const s = await getSettings(app);
-        if (s.api_key) s.api_key = maskKey(s.api_key);
-        return ok(res, s);
+        return ok(res, await publicSettings(app));
       }
       if (method === 'POST' || method === 'PUT') {
         const body = await readBody(req);
         if (body.api_key && /^\*+$/.test(body.api_key)) delete body.api_key; // 打码值不回写
         const s = await saveSettings(app, body);
         await syncConfig(app);
-        if (s.api_key) s.api_key = maskKey(s.api_key);
-        return ok(res, s);
+        return ok(res, maskSettings(s));
       }
     }
 
@@ -449,8 +500,7 @@ async function handle(req, res, app, urlObj) {
         cli_command: tpl
       });
       await syncConfig(app);
-      if (s.api_key) s.api_key = maskKey(s.api_key);
-      return ok(res, s);
+      return ok(res, maskSettings(s));
     }
 
     // ============ 项目 ============
@@ -458,7 +508,8 @@ async function handle(req, res, app, urlObj) {
       if (method === 'GET') {
         const rows = await app.store.read('projects');
         const scans = await app.store.read('scans');
-        return ok(res, rows.map(p => decorateProject(p, scans)));
+        const lastScanIdx = buildLastScanIndex(scans);
+        return ok(res, rows.map(p => decorateProject(p, lastScanIdx)));
       }
       if (method === 'POST') {
         const b = await readBody(req);
@@ -600,10 +651,15 @@ async function handle(req, res, app, urlObj) {
       if (!project) return fail(res, '项目不存在', 404);
 
       if (!sub && method === 'GET') {
-        const scans = (await app.store.read('scans')).filter(s => s.project_id === id).slice(-20).reverse();
+        // 只读一次 scans：既给下面的最近 20 条，也给 decorateProject 建索引
+        // （原先这里读了两遍，第二遍还只为了取 last_scan）。
+        // ⚠️ 展示用的 scans 是「最后 20 条再倒序」，顺序与追加顺序相反，
+        // 不能拿它建索引（索引要的是追加顺序里的最后一条），所以用未裁剪的 allScans。
+        const allScans = await app.store.read('scans');
+        const scans = allScans.filter(s => s.project_id === id).slice(-20).reverse();
         const commits = (await app.store.read('commits')).filter(c => c.project_id === id).slice(0, 30);
         const tasks = (await app.store.read('tasks')).filter(t => t.project_id === id);
-        return ok(res, { project: decorateProject(project, await app.store.read('scans')), scans, commits, tasks });
+        return ok(res, { project: decorateProject(project, buildLastScanIndex(allScans)), scans, commits, tasks });
       }
       if (!sub && method === 'PUT') {
         const b = await readBody(req);
@@ -663,19 +719,9 @@ async function handle(req, res, app, urlObj) {
           return ok(res, { prompt, channel, record: null });
         }
 
-        const res2 = await app.withCtx((ctx) => dispatcher.dispatch({
-          channel,
-          prompt,
-          cwd: project.folder_path,
-          project, task: null,
-          config: app.config,
-          configLocal: app.configLocal,
-          apiKey: (app.configLocal || {}).apiKey,
-          cliCommand: settings.cli_command,
-          apiBaseUrl: settings.api_base_url,
-          apiModel: settings.api_model,
-          timeoutMin: toInt(settings.cli_timeout_min, 20)
-        }));
+        const res2 = await dispatchOnce(app, settings, {
+          channel, prompt, cwd: project.folder_path, project, task: null
+        });
         const parsed = architect.extractMermaid(res2.output || '');
         const okRun = !!(res2.ok && parsed.mermaid);
         const now = nowStr();
@@ -840,25 +886,16 @@ async function handle(req, res, app, urlObj) {
       if (sub === 'dispatch' && method === 'POST') {
         const b = await readBody(req).catch(() => ({}));
         const style = b.style || 'continue';
-        const channel = b.channel || task.dispatch_channel || (await getSettings(app)).dispatch_channel || 'manual';
+        // 设置只读一次（原先前半句里偷读一遍、后面又读一遍）
+        const settings = await getSettings(app);
+        const channel = b.channel || task.dispatch_channel || settings.dispatch_channel || 'manual';
         const projects = await app.store.read('projects');
         const project = projects.find(p => p.id === task.project_id);
         if (!project) return fail(res, '任务关联的项目不存在');
-        const settings = await getSettings(app);
         const built = promptLib.buildPrompt(task, project, style, settings);
-        const res2 = await app.withCtx((ctx) => dispatcher.dispatch({
-          channel,
-          prompt: built.prompt,
-          cwd: project.folder_path,
-          project, task,
-          config: app.config,
-          configLocal: app.configLocal,
-          apiKey: (app.configLocal || {}).apiKey,
-          cliCommand: settings.cli_command,
-          apiBaseUrl: settings.api_base_url,
-          apiModel: settings.api_model,
-          timeoutMin: toInt(settings.cli_timeout_min, 20)
-        }));
+        const res2 = await dispatchOnce(app, settings, {
+          channel, prompt: built.prompt, cwd: project.folder_path, project, task
+        });
         const summary = dispatcher.summarizeResult(res2);
         const patch = {
           last_run_at: nowStr(),
@@ -930,19 +967,9 @@ async function handle(req, res, app, urlObj) {
       }
 
       // api / cli：直接派发评估（自带超时、密钥只读 config.local.json），cwd 用项目 folder_path（若存在）
-      const res2 = await app.withCtx((ctx) => dispatcher.dispatch({
-        channel,
-        prompt,
-        cwd: project.folder_path,
-        project, task: null,
-        config: app.config,
-        configLocal: app.configLocal,
-        apiKey: (app.configLocal || {}).apiKey,
-        cliCommand: settings.cli_command,
-        apiBaseUrl: settings.api_base_url,
-        apiModel: settings.api_model,
-        timeoutMin: toInt(settings.cli_timeout_min, 20)
-      }));
+      const res2 = await dispatchOnce(app, settings, {
+        channel, prompt, cwd: project.folder_path, project, task: null
+      });
       if (!res2.ok) {
         return fail(res, `评估执行失败（${channel}）：${trunc(String(res2.error || ''), 300)}`, 502);
       }
@@ -971,8 +998,12 @@ async function handle(req, res, app, urlObj) {
       const items = (await app.store.read('feature_queue')).filter(q => q.project_id === pid);
       if (!items.length) return fail(res, '该项目的目标队列为空');
       const { applied, unmatched, overview } = queueEval.matchAndApply(items, assessment);
-      for (const a of applied) {
-        await app.store.update('feature_queue', r => r.id === a.id, a.patch);
+      if (applied.length) {
+        // 合并为一次读-改-写：原先每项一次 update，而每次 update 都重写整张 feature_queue ——
+        // 50 项评估就是 50 次「序列化 + fsync + rename」。store.update 的 patch 支持函数形态，
+        // 按 id 取回各自 patch，匹配集合一次写入；结果与逐项写完全一致（各项 id 互不相交）。
+        const patchById = new Map(applied.map(a => [a.id, a.patch]));
+        await app.store.update('feature_queue', r => patchById.has(r.id), r => patchById.get(r.id));
       }
       return ok(res, { applied: applied.length, unmatched, overview });
     }
@@ -1111,7 +1142,7 @@ async function handle(req, res, app, urlObj) {
           totalCommits: commits.length
         },
         todayItems: todayItems.slice(0, 20),
-        projects: projects.map(p => decorateProject(p, scans)),
+        projects: projects.map(p => decorateProject(p, buildLastScanIndex(scans))),
         weekTrend: weeks
       });
     }
@@ -1170,10 +1201,27 @@ async function handle(req, res, app, urlObj) {
 }
 
 // ---------------- 辅助 ----------------
-function decorateProject(p, scans) {
+/**
+ * 建「项目 → 最近一次扫描」索引：一次遍历成 Map。
+ * decorateProject 原先每次都要对 scans 全表 filter，调用形态是 rows.map(...) →
+ * O(项目数 × 扫描记录数)：50 项目 × 1 万条扫描就是 50 万次比较/请求，
+ * 而扫描记录只增不减，这个乘积会随时间线性变大。建一次索引后是 O(项目数 + 扫描数)。
+ * 顺序写入、后写覆盖 → 与原实现「filter 后取最后一条」等价（scans 按追加时间递增）。
+ */
+function buildLastScanIndex(scans) {
+  const idx = new Map();
+  for (const s of scans || []) idx.set(s.project_id, s);
+  return idx;
+}
+
+/**
+ * @param {Object} p 项目行
+ * @param {Map} lastScanIdx buildLastScanIndex 的产物（不再是 scans 数组）
+ */
+function decorateProject(p, lastScanIdx) {
   let recent = [];
   try { recent = safeJson(p.last_modified_files, []) || []; } catch (e) { recent = []; }
-  const lastScan = (scans || []).filter(s => s.project_id === p.id).slice(-1)[0] || null;
+  const lastScan = (lastScanIdx && lastScanIdx.get(p.id)) || null;
   return Object.assign({}, p, {
     recent_files: recent,
     health: toInt(p.health, 0),

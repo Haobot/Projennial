@@ -42,7 +42,7 @@ const promptLib = require('./lib/prompt');
 const dispatcher = require('./lib/dispatcher');
 const { Scheduler } = require('./lib/scheduler');
 const api = require('./routes/api');
-const { nowStr, toInt, fmtDate } = require('./lib/util');
+const { nowStr, toInt, fmtDate, mapLimit } = require('./lib/util');
 
 const VERSION = '1.8.0';
 
@@ -136,6 +136,14 @@ async function ingestCommits(store, project, limit = 200) {
   const seen = new Set(exist.filter(c => c.project_id === project.id).map(c => c.hash));
   const fresh = [];
   for (const c of list) {
+    // 已入库的提交直接跳过。
+    // ⚠️ 这里曾是死代码：seen 建了却从没用过，200 条无条件 push、再对前 30 条逐个跑
+    // git commitStat（每条一个 `git show --numstat` 子进程），最后靠 append 的 dedupeKey
+    // 把重复挡掉 —— 功能对，但**每轮扫描每项目白跑 30 次 git 子进程**（30 个项目 ≈ 900 次
+    // spawn，而且是顺序跑的）。跳过后入库结果与原来逐条一致：
+    //   · 新提交总在 git log 头部 → 依旧落在「前 30 条抓统计」的窗口内；
+    //   · 老提交本来就会被 dedupeKey 丢掉，不更新任何字段。
+    if (seen.has(c.hash)) continue;
     const id = project.id + '_' + c.hash;  // 稳定 id：按 project + hash
     fresh.push({
       id,
@@ -154,12 +162,16 @@ async function ingestCommits(store, project, limit = 200) {
     });
   }
   if (fresh.length) {
-    // 只为最近 30 条抓变更统计，避免大量 git 调用拖慢扫描
-    for (let i = 0; i < Math.min(30, fresh.length); i++) {
-      const st = await git.commitStat(project.folder_path, fresh[i].hash);
-      fresh[i].files_changed = st.files;
-      fresh[i].insertions = st.insertions;
-      fresh[i].deletions = st.deletions;
+    // 只为最近 30 条抓变更统计，避免大量 git 调用拖慢扫描；
+    // 并发 4 路（mapLimit 保持下标顺序，fresh 顺序不受完成顺序影响）：
+    // 首次大导入时 30 个 git 子进程顺序跑是最慢的一步，4 路并行约省 3/4 等待时间。
+    const head = fresh.slice(0, 30);
+    const stats = await mapLimit(head, 4, (c) => git.commitStat(project.folder_path, c.hash));
+    for (let i = 0; i < head.length; i++) {
+      const st = stats[i] || { files: 0, insertions: 0, deletions: 0 };
+      head[i].files_changed = st.files;
+      head[i].insertions = st.insertions;
+      head[i].deletions = st.deletions;
     }
     // dedupeKey: id 即 project_id + hash，避免并发场景下重复入库
     const added = await store.append('commits', fresh, { dedupeKey: 'id' });
@@ -368,9 +380,6 @@ async function createServer(opts = {}) {
   }
 
   const server = http.createServer(async (req, res) => {
-    // Node ≥ 18 默认 requestTimeout = 300s，会把长评估 / 长派发请求（最长可到 20 分钟）掐断，
-    // 而子进程里的 dispatch 仍在跑——表现为「评估失败」却查不到原因。关闭它，超时由派发层自己管。
-    server.requestTimeout = 0;
     const t0 = Date.now();
     try {
       const host = (req.headers.host || '').split(':')[0];
@@ -457,6 +466,12 @@ async function createServer(opts = {}) {
       try { res.writeHead(500); res.end('Internal Server Error'); } catch (e2) { }
     }
   });
+
+  // Node ≥ 18 默认 requestTimeout = 300s，会把长评估 / 长派发请求（最长可到 20 分钟）掐断，
+  // 而子进程里的 dispatch 仍在跑——表现为「评估失败」却查不到原因。关闭它，超时由派发层自己管。
+  // （曾在每个请求的处理函数里赋值；挪到这里只设一次，语义不变——requestTimeout 是
+  //   server 级属性，在请求到达时读取，启动时设置即可覆盖整个生命周期。）
+  server.requestTimeout = 0;
 
   // ---- 端口绑定 ----
   if (WANT_PORT === 0) {

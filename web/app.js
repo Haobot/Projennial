@@ -243,16 +243,29 @@
   }
 
   // ---------------- 统一刷新入口（唯一调度点）----------------
+  // 每个视图一个「请求序号」，用来丢弃过期响应。
+  // 为什么需要：refreshAll 全文件 40 处调用，输入防抖 / 连点筛选 / 切视图都会让它
+  // 并发在途。没有序号时按「谁后回谁生效」——慢的旧请求会拿旧筛选结果覆盖新结果；
+  // 更糟的是过期请求**失败**时，catch 会把「数据加载失败」卡片盖进当前视图，
+  // 把已经渲染成功的内容冲掉。序号规则：进入时自增；await 回来若序号已变，
+  // 说明同一视图又发起过新一轮刷新，本条响应作废（不写 state、不渲染、不报错）。
+  const refreshSeq = {};
   async function refreshAll(view) {
     const v = view || state.view;
+    const seq = (refreshSeq[v] = (refreshSeq[v] || 0) + 1);
+    const stale = () => refreshSeq[v] !== seq;
     state.loading = true;
     try {
       if (v === 'dashboard') {
-        state.dashboard = await api('/api/dashboard');
-        state.projects = state.dashboard.projects || [];
+        const d = await api('/api/dashboard');
+        if (stale()) return;
+        state.dashboard = d;
+        state.projects = d.projects || [];
         renderDashboard();
       } else if (v === 'projects') {
-        state.projects = await api('/api/projects');
+        const p = await api('/api/projects');
+        if (stale()) return;
+        state.projects = p;
         renderProjects();
       } else if (v === 'commits') {
         const qs = buildCommitQuery();
@@ -261,49 +274,61 @@
           api('/api/commits/stats'),
           api('/api/projects')
         ]);
+        if (stale()) return;
         state.commits = c; state.commitStats = s; state.projects = p;
         renderCommits();
       } else if (v === 'tasks') {
         const [t, p] = await Promise.all([api('/api/tasks'), api('/api/projects')]);
+        if (stale()) return;
         state.tasks = t; state.projects = p;
         renderTasks();
       } else if (v === 'queue') {
         const p = await api('/api/projects');
+        if (stale()) return;
         state.projects = p;
         if (!state.queueProject || !p.find(x => x.id === state.queueProject)) {
           state.queueProject = p.length ? p[0].id : '';
           state.queueOverview = '';
         }
-        state.queue = state.queueProject
+        const q = state.queueProject
           ? await api('/api/queue?project_id=' + encodeURIComponent(state.queueProject))
           : [];
+        if (stale()) return;
+        state.queue = q;
         renderQueue();
       } else if (v === 'architecture') {
         const p = await api('/api/projects');
+        if (stale()) return;
         state.projects = p;
         if (!state.architecture.projectId && p.length) state.architecture.projectId = p[0].id;
         if (state.architecture.projectId) {
           const a = await api('/api/projects/' + state.architecture.projectId + '/architecture');
+          if (stale()) return;
           state.architecture.record = a.record;
           state.architecture.mdPreview = a.mdPreview;
         }
         renderArchitecture();
       } else if (v === 'analysis') {
         const p = await api('/api/projects');
+        if (stale()) return;
         state.projects = p;
         if (!state.analysis.projectId && p.length) state.analysis.projectId = p[0].id;
         if (state.analysis.projectId) {
           const a = await api('/api/projects/' + state.analysis.projectId + '/analysis');
+          if (stale()) return;
           state.analysis.record = a.record;
           state.analysis.ctxPreview = a.ctxPreview;
         }
         renderAnalysis();
       } else if (v === 'settings') {
         const [s, n] = await Promise.all([api('/api/settings'), api('/api/night/runs')]);
+        if (stale()) return;
         state.settings = s; state.nightRuns = n;
         renderSettings();
       }
     } catch (e) {
+      // 过期请求的失败不打扰当前视图：它对应的已是上一轮筛选/上一个状态
+      if (stale()) return;
       toast('加载失败：' + e.message, 'err');
       const host = $('#view-' + v);
       if (host) host.innerHTML = '<div class="glass card" style="padding:24px">' +
@@ -341,6 +366,41 @@
   }
 
   // ---------------- 渲染：总览 ----------------
+  /**
+   * 视图重绘：整段 innerHTML 替换 + 尽力恢复焦点/光标。
+   *
+   * 为什么需要恢复：搜索框、筛选器的 input 事件走 380ms 防抖，防抖到点后调用的
+   * renderProjects()/renderCommits() 会把这些控件本身拼进 html 再整体替换 ——
+   * 用户停顿一下再接着打字，焦点已经掉到 body，后面的按键全部落空
+   * （本文件原先没有任何 .focus() 调用，实测必现）。
+   *
+   * 恢复规则：记下重绘前 document.activeElement 的 id 与光标位置，
+   * 替换后只在**刚渲染的这个 host 里**找同 id 元素（host.contains 校验，
+   * 防止视图之间存在同名 id 时把焦点错还给隐藏视图），找得到才恢复。
+   */
+  function renderInto(host, html) {
+    if (!host) return;
+    const ae = document.activeElement;
+    const id = (ae && ae !== document.body) ? ae.id : '';
+    let sel = null;
+    try {
+      // 某些 input 类型（如 date）不暴露 selection，取不到就只恢复焦点
+      if (ae && typeof ae.selectionStart === 'number') {
+        sel = { start: ae.selectionStart, end: ae.selectionEnd, dir: ae.selectionDirection };
+      }
+    } catch (e) { sel = null; }
+    host.innerHTML = html;
+    if (!id) return;
+    const el = document.getElementById(id);
+    if (!el || !host.contains(el)) return;
+    try {
+      el.focus({ preventScroll: true });
+      if (sel && typeof el.setSelectionRange === 'function') {
+        el.setSelectionRange(sel.start, sel.end, sel.dir || 'none');
+      }
+    } catch (e) { /* 恢复失败不影响渲染结果 */ }
+  }
+
   function renderDashboard() {
     const d = state.dashboard;
     if (!d) return;
@@ -421,7 +481,7 @@
       barChart(d.weekTrend || [], { height: 160 }) + '</div>';
     html += '</div>';
 
-    host.innerHTML = html;
+    renderInto(host, html);
   }
 
   function statCard(ic, n, label, foot) {
@@ -443,7 +503,7 @@
 
     let html = '<div class="page-head"><div>' +
       '<div class="page-title">项目</div>' +
-      '<div class="page-sub">共 ' + (state.projects || []).length + ' 个项目' + (list.length !== state.projects.length ? '，筛选出 ' + list.length + ' 个' : '') + '</div>' +
+      '<div class="page-sub">共 ' + (state.projects || []).length + ' 个项目' + (list.length !== (state.projects || []).length ? '，筛选出 ' + list.length + ' 个' : '') + '</div>' +
       '</div><div class="head-actions">' +
       '<button class="btn btn-sm" data-discover title="指定一个总目录，扫描旗下的子项目并批量导入">' + icon('folder', 15) + ' 扫描目录导入</button>' +
       '<button class="btn btn-sm" id="btnScanAll">' + icon('scan', 15) + ' 扫描全部</button>' +
@@ -464,7 +524,7 @@
         (state.projects || []).length ? '没有匹配的项目' : '还没有配置项目',
         '<button class="btn btn-primary btn-sm" id="btnNewProject2">' + icon('plus', 15) + ' 新增第一个项目</button>'
       ) + '</div>';
-      host.innerHTML = html;
+      renderInto(host, html);
       return;
     }
 
@@ -518,7 +578,7 @@
       html += '</div>';
     });
     html += '</div>';
-    host.innerHTML = html;
+    renderInto(host, html);
   }
 
   // ---------------- 渲染：提交 ----------------
@@ -557,7 +617,7 @@
         c.total === 0 ? '还没有提交记录。扫描 git 项目后会自动入库。' : '没有匹配的提交记录',
         '<button class="btn btn-sm" id="btnScanAll2">' + icon('scan', 15) + ' 立即扫描项目</button>'
       ) + '</div>';
-      host.innerHTML = html;
+      renderInto(host, html);
       return;
     }
 
@@ -578,7 +638,7 @@
       html += '<div class="muted" style="text-align:center;padding-top:8px;font-size:12px">仅显示前 ' + c.items.length + ' 条，共 ' + c.total + ' 条，请用筛选条件缩小范围</div>';
     }
     html += '</div>';
-    host.innerHTML = html;
+    renderInto(host, html);
   }
 
   // ---------------- 渲染：任务 ----------------
@@ -597,6 +657,15 @@
       '</div></div>';
 
     if (fs) list = list.filter(t => t.status === fs);
+
+    // 空列表提前返回：原实现是先把 4 列看板拼完、再发现没任务把整段 html 扔掉重拼 ——
+    // 白做一遍字符串拼接，也让「空态」这段逻辑读起来像事后补丁。
+    // 判空用的是 state.tasks（未筛选），所以「筛选后为空」仍走看板（各列显示「暂无」），行为不变。
+    if (!state.tasks || !state.tasks.length) {
+      renderInto(host, '<div class="page-head"><div><div class="page-title">任务调度</div></div></div>' +
+        '<div class="glass card">' + emptyState('还没有任务', '<button class="btn btn-primary btn-sm" id="btnNewTask2">' + icon('plus', 15) + ' 新建第一个任务</button>') + '</div>');
+      return;
+    }
 
     const cols = [
       { key: 'todo', title: '待办', color: 'var(--text-3)' },
@@ -630,12 +699,7 @@
       html += '</div>';
     });
     html += '</div>';
-
-    if (!state.tasks || !state.tasks.length) {
-      html = '<div class="page-head"><div><div class="page-title">任务调度</div></div></div>' +
-        '<div class="glass card">' + emptyState('还没有任务', '<button class="btn btn-primary btn-sm" id="btnNewTask2">' + icon('plus', 15) + ' 新建第一个任务</button>') + '</div>';
-    }
-    host.innerHTML = html;
+    renderInto(host, html);
   }
 
   // ---------------- 渲染：目标队列 ----------------
@@ -665,7 +729,7 @@
     if (!projects.length) {
       html += '<div class="glass card">' + emptyState('还没有项目，先创建项目再维护目标队列',
         '<button class="btn btn-primary btn-sm" id="btnNewProject2">' + icon('plus', 15) + ' 新增第一个项目</button>') + '</div>';
-      host.innerHTML = html;
+      renderInto(host, html);
       return;
     }
 
@@ -692,7 +756,7 @@
     if (!list.length) {
       html += '<div class="glass card">' + emptyState('这个项目的队列为空',
         '<button class="btn btn-primary btn-sm" id="btnQueueEval2">' + icon('wand', 15) + ' 添加功能后点这里 AI 评估</button>') + '</div>';
-      host.innerHTML = html;
+      renderInto(host, html);
       return;
     }
 
@@ -750,18 +814,24 @@
       }
       html += '</div>';
     });
-    host.innerHTML = html;
+    renderInto(host, html);
   }
 
   const QUEUE_PRIORITY = ['P0', 'P1', 'P2'];
 
+  // 排序操作进行中标志：上移/下移是「两条 PATCH 交换 sort_order」，非原子。
+  // 不上锁的话连点会并发发起多轮交换，结果是顺序错乱甚至两项同分。
+  let queueReorderBusy = false;
   /** 队列项操作：上移 / 下移 / 确认 / 转为任务 / 放弃 / 删除 */
   async function queueAction(act, id) {
     const list = queueSorted(state.queue);
     const it = list.find(q => q.id === id);
     if (!it) return;
+    const reorder = act === 'up' || act === 'down';
+    if (reorder && queueReorderBusy) return;
+    if (reorder) queueReorderBusy = true;
     try {
-      if (act === 'up' || act === 'down') {
+      if (reorder) {
         const idx = list.indexOf(it);
         const nb = list[act === 'up' ? idx - 1 : idx + 1];
         if (!nb) return;
@@ -787,7 +857,14 @@
           catch (e) { toast('删除失败：' + e.message, 'err'); }
         }, '确定删除');
       }
-    } catch (e) { toast('操作失败：' + e.message, 'err'); }
+    } catch (e) {
+      toast('操作失败：' + e.message, 'err');
+      // 失败时界面可能停在乐观状态（尤其上移/下移只成功了一半、或删除失败但已从列表移除的场合），
+      // 拉一次服务端真值自愈，别让界面和数据对不上。
+      refreshAll('queue');
+    } finally {
+      if (reorder) queueReorderBusy = false;
+    }
   }
 
   /** 应用评估结果（manual 粘贴原文 / api·cli 编辑后的对象都走这里） */
@@ -931,7 +1008,7 @@
 
     if (!projects.length) {
       html += '<div class="glass card">' + emptyState('还没有项目。先在「项目」视图新增项目，再回来做架构梳理。') + '</div>';
-      host.innerHTML = html;
+      renderInto(host, html);
       return;
     }
 
@@ -988,7 +1065,7 @@
       html += '<div class="glass card">' + emptyState('还没有分析结果。点击「开始分析」生成提示词，或配置 AI 通道后自动执行。') + '</div>';
     }
 
-    host.innerHTML = html;
+    renderInto(host, html);
 
     if (record && record.status === 'done' && record.mermaid) renderArchDiagram(record.mermaid);
   }
@@ -1049,7 +1126,7 @@
 
     if (!projects.length) {
       html += '<div class="glass card">' + emptyState('还没有项目。先在「项目」视图新增项目，再回来做项目分析。') + '</div>';
-      host.innerHTML = html;
+      renderInto(host, html);
       return;
     }
 
@@ -1142,7 +1219,7 @@
       html += '<div class="glass card">' + emptyState('还没有分析结果。点击「开始分析」生成提示词，或配置 AI 通道后自动执行。') + '</div>';
     }
 
-    host.innerHTML = html;
+    renderInto(host, html);
   }
 
   // ---------------- 渲染：设置 ----------------
@@ -1274,7 +1351,7 @@
       '<div class="hint mt8">提示：部署到公网后任何拿到链接的人都能打开页面，请勿在公开页面上填写真实隐私数据。</div>' +
       '</div>';
 
-    host.innerHTML = html;
+    renderInto(host, html);
     loadSvcInfo();
     loadHarnessPanel();
   }
@@ -1351,7 +1428,12 @@
       // 旧服务只回 rootDir，保留兜底但不改变优先级。
       const dataDir = h.dataDir || h.rootDir;
       if (el) el.innerHTML = '版本 ' + esc(h.version) + ' · Node ' + esc(h.node) + '<br>已运行 ' + h.uptime + ' 秒<br>数据目录 <span class="mono">' + esc(dataDir) + '</span>';
-    } catch (e) { }
+    } catch (e) {
+      // 空 catch 会让设置页的「服务器信息」永远停在初始的「加载中…」——
+      // 失败必须给出降级文案，否则用户只会觉得这一块卡死了。
+      const el = $('#svcInfo');
+      if (el) el.innerHTML = '<span style="color:var(--danger)">获取失败：' + esc(e.message) + '</span>';
+    }
   }
 
   // ---------------- 弹窗：扫描目录导入 ----------------
@@ -1376,6 +1458,17 @@
     const isLocalPage = /^(127\.0\.0\.1|localhost|\[::1\]|::1)$/i.test(location.hostname || '');
     const capPick = (state.cap && state.cap.pickFolder) || null;
     const capOk = capPick ? !!capPick.ok : true;   // 能力未知时先放开，点了之后由接口给出原因
+
+    // 示例路径与占位文案按服务端平台给：Windows 是 C:\Work，macOS/Linux 是 POSIX 路径。
+    // 老服务端没下发 platform 时按 Windows 写法走（保持既有表现）。
+    const srvPlat = (capPick && capPick.platform) || '';
+    const winStyle = srvPlat ? srvPlat === 'win32' : true;
+    const egPath = winStyle ? 'C:\\Work' : (srvPlat === 'darwin' ? '/Users/你/Work' : '/home/你/Work');
+    const rootPh = winStyle
+      ? 'C:\\Users\\...\\Work（可直接粘贴资源管理器地址栏的路径）'
+      : (srvPlat === 'darwin'
+        ? '/Users/.../Work（可直接粘贴 Finder 地址栏路径，⌘+Shift+G）'
+        : '/home/.../Work（可直接粘贴文件管理器地址栏路径）');
     const canBrowse = hasBridge || (isLocalPage && capOk);
     const browseWhy = hasBridge
       ? '打开系统的文件夹选择窗口，选完自动填入并开始扫描'
@@ -1389,9 +1482,9 @@
     const html = '<div class="scrim" id="scrim"><div class="modal modal-wide">' +
       '<div class="modal-head">' + icon('folder', 18) + '<span class="modal-title">扫描目录导入项目</span>' +
       '<span class="spacer"></span><button class="btn btn-icon btn-sm" id="dClose" aria-label="关闭">' + icon('close', 16) + '</button></div>' +
-      '<div class="set-desc">指定一个<b>总目录</b>（例如 <span class="mono">C:\\Work</span>），系统会向下扫描它的子目录，把其中的 <b>git 仓库</b>识别成项目并批量纳入监控。<b>扫描与导入全程只读</b>，不会修改被扫描目录里的任何文件。</div>' +
+      '<div class="set-desc">指定一个<b>总目录</b>（例如 <span class="mono">' + esc(egPath) + '</span>），系统会向下扫描它的子目录，把其中的 <b>git 仓库</b>识别成项目并批量纳入监控。<b>扫描与导入全程只读</b>，不会修改被扫描目录里的任何文件。</div>' +
       '<div class="field"><label class="field-label">总目录 *</label>' +
-      '<div class="row"><input class="input mono" id="dp_root" placeholder="C:\\Users\\...\\Work（可直接粘贴资源管理器地址栏的路径）" value="' + esc(sv(s.discover_root, '')) + '">' +
+      '<div class="row"><input class="input mono" id="dp_root" placeholder="' + esc(rootPh) + '" value="' + esc(sv(s.discover_root, '')) + '">' +
       '<button class="btn btn-sm" id="dp_browse" style="flex:0 0 auto"' + browseAttr + '>' + icon('folder', 15) + ' 浏览…</button>' +
       '<button class="btn btn-sm" id="dp_scan" style="flex:0 0 auto">' + icon('scan', 15) + ' 开始扫描</button></div>' +
       '</div>' +
@@ -1642,7 +1735,10 @@
         toast(msg, 'ok');
         refreshAll();
       } catch (e) {
-        dpState.scanning = false;
+        // 导入在途时点遮罩会触发 close() 把 dpState 置空（dpRender/dpSyncFoot 都有
+        // if(!dpState) 守卫，唯独这里漏了）→ 失败回调会拿 null.scanning 抛 TypeError，
+        // toast 与收尾都不执行。守卫掉：弹窗已经关了，本来也没什么可刷新的。
+        if (dpState) dpState.scanning = false;
         toast('导入失败：' + e.message, 'err');
         dpSyncFoot();
       }
@@ -1862,12 +1958,18 @@
     async function loadPrompt(style) {
       state.promptState.style = style;
       $$('#styleSeg button').forEach(b => b.classList.toggle('active', b.dataset.style === style));
-      $('#promptBox').value = '正在生成…';
+      // 先抓元素再 await：期间用户按 ESC 关掉抽屉，#drawerHost 会被清空，
+      // 之后再 $() 取到的是 null，`null.value = …` 直接 TypeError ——
+      // 而 catch 里那句会**再解引用一次**，异常从 catch 里抛出变成未处理拒绝。
+      // 持有先前抓到的节点则始终安全：抽屉关掉后节点只是脱离文档，赋值无副作用。
+      const box = $('#promptBox');
+      if (!box) return;
+      box.value = '正在生成…';
       try {
         const r = await api('/api/tasks/' + t.id + '/prompt', { method: 'POST', body: { style } });
         state.promptState.prompt = r.prompt;
-        $('#promptBox').value = r.prompt;
-      } catch (e) { $('#promptBox').value = '生成失败：' + e.message; }
+        box.value = r.prompt;
+      } catch (e) { box.value = '生成失败：' + e.message; }
     }
     loadPrompt('continue');
 
@@ -1897,8 +1999,13 @@
 
     $('#btnDispatch').onclick = async () => {
       const btn = $('#btnDispatch');
+      // 派发可能跑几十秒，期间抽屉可能被 ESC / 点遮罩关掉（close() 清空 #drawerHost）。
+      // 把要写的节点在 await 之前抓在手里：关掉后它们只是脱离文档，赋值安全且无副作用；
+      // 若用 $() 在 await 之后再取，拿到 null 会 TypeError，且异常会顺着 catch 再抛一次 ——
+      // 表现为「服务端其实执行成功，界面却零反馈、数据也不刷新」。
+      const ra = $('#resultArea');
       btn.disabled = true; btn.textContent = '执行中…';
-      $('#resultArea').innerHTML = '<div class="card-head mt16">' + icon('play', 17) + '<span class="card-title">执行结果</span></div>' +
+      ra.innerHTML = '<div class="card-head mt16">' + icon('play', 17) + '<span class="card-title">执行结果</span></div>' +
         '<div class="result-box">执行中，请稍候…</div>';
       try {
         const r = await api('/api/tasks/' + t.id + '/dispatch', {
@@ -1909,7 +2016,7 @@
         // 派发接口会回传更新后的任务，同步会话 ID 以便本次抽屉内直接可见
         if (r.task && r.task.session_id) t.session_id = r.task.session_id;
         const okk = r.result && r.result.ok;
-        $('#resultArea').innerHTML = '<div class="card-head mt16">' + icon(okk ? 'check' : 'alert', 17) +
+        ra.innerHTML = '<div class="card-head mt16">' + icon(okk ? 'check' : 'alert', 17) +
           '<span class="card-title">执行结果</span><span class="spacer"></span>' +
           '<span class="pill ' + (okk ? 'pill-ok' : 'pill-danger') + '">' + (okk ? '成功' : '失败') + '</span>' +
           '<span class="pill">' + esc(r.result.channel) + ' · ' + Math.round((r.result.durationMs || 0) / 1000) + 's</span>' +
@@ -1922,7 +2029,8 @@
         if (wb2) wb2.onclick = () => writeBack(r.result);
         refreshAll();
       } catch (e) {
-        $('#resultArea').innerHTML = '<div class="result-box" style="color:var(--danger)">派发失败：' + esc(e.message) + '</div>';
+        // 同样写回 await 前抓到的 ra：抽屉已关时它脱离文档，不会因 null 再抛一次
+        ra.innerHTML = '<div class="result-box" style="color:var(--danger)">派发失败：' + esc(e.message) + '</div>';
         toast('派发失败：' + e.message, 'err');
       } finally {
         btn.disabled = false; btn.innerHTML = icon('play', 15) + ' 执行';

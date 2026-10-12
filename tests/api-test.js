@@ -588,7 +588,7 @@ function section(t) { console.log(`\n── ${t} ──`); }
   const pickCap = r.body.data || {};
   check('探测结果含 supported 与 reason',
     typeof pickCap.supported === 'boolean' && typeof pickCap.reason === 'string', JSON.stringify(pickCap));
-  check('Windows 上支持由服务端唤起系统选择窗口', pickCap.supported === true, JSON.stringify(pickCap));
+  check('本平台支持由服务端唤起系统选择窗口（或已处于桩模式）', pickCap.supported === true, JSON.stringify(pickCap));
   check('已处于测试桩模式（PM_PICKER_FAKE）—— 否则后续用例会真的弹窗',
     pickCap.fake === true, 'fake=' + pickCap.fake + '；请在隔离实例上带 PM_PICKER_FAKE 跑');
 
@@ -611,9 +611,22 @@ function section(t) { console.log(`\n── ${t} ──`); }
   const fp = require('../server/lib/folderPicker');
   const supWin = fp.evaluateSupport({ platform: 'win32' });
   check('支持判断：win32 可用', supWin.ok === true && supWin.reason === 'ok');
+  // 回归（用户报的 bug）：darwin 曾被判「平台不支持」→ bootstrap 的 cap.pickFolder.ok=false
+  // → 前端把「扫描目录导入」弹窗里的「浏览…」按钮灰掉，macOS 上根本点不了。
   const supMac = fp.evaluateSupport({ platform: 'darwin' });
-  check('支持判断：非 win32 不可用且说明平台原因',
-    supMac.ok === false && supMac.reason === 'platform' && /darwin/.test(supMac.message), JSON.stringify(supMac));
+  check('支持判断：darwin 可用（osascript choose folder）',
+    supMac.ok === true && supMac.reason === 'ok', JSON.stringify(supMac));
+  const supLinuxOk = fp.evaluateSupport({ platform: 'linux', hasHelper: true });
+  check('支持判断：linux 装了 zenity/kdialog 即可用',
+    supLinuxOk.ok === true && supLinuxOk.reason === 'ok', JSON.stringify(supLinuxOk));
+  const supLinuxNo = fp.evaluateSupport({ platform: 'linux', hasHelper: false });
+  check('支持判断：linux 缺 zenity/kdialog 时说明原因',
+    supLinuxNo.ok === false && supLinuxNo.reason === 'platform' && /zenity/.test(supLinuxNo.message),
+    JSON.stringify(supLinuxNo));
+  const supOther = fp.evaluateSupport({ platform: 'freebsd' });
+  check('支持判断：未知平台不可用且说明平台原因',
+    supOther.ok === false && supOther.reason === 'platform' && /freebsd/.test(supOther.message),
+    JSON.stringify(supOther));
   const supOff = fp.evaluateSupport({ platform: 'win32', disabledByEnv: true });
   check('支持判断：环境变量可关闭',
     supOff.ok === false && supOff.reason === 'disabled', JSON.stringify(supOff));
@@ -632,6 +645,45 @@ function section(t) { console.log(`\n── ${t} ──`); }
   check('脚本结果写文件而不是 stdout', /WriteAllText/.test(psScript) && /UTF8Encoding\(\$false\)/.test(psScript));
   check('脚本先探测有无交互桌面', /UserInteractive/.test(psScript) && /NOINTERACTIVE/.test(psScript));
   check('脚本不拼接任何外部输入到命令位置', !/\biex\b|Invoke-Expression/i.test(psScript));
+
+  // macOS 通道（osascript）—— 纯函数，不弹窗
+  const osa = fp._internals.buildOsascript({ title: '选"a', defaultPath: '/Users/me/a b' });
+  check('osascript 脚本弹 choose folder 并返回 POSIX 路径',
+    /choose folder with prompt/.test(osa) && /return POSIX path of/.test(osa), JSON.stringify(osa));
+  check('osascript 对标题里的双引号做了字面量转义', osa.indexOf('"选\\"a"') >= 0, JSON.stringify(osa));
+  check('osascript 初始目录走 default location 字面量',
+    /default location \(POSIX file "\/Users\/me\/a b"\)/.test(osa), JSON.stringify(osa));
+  check('osascript 脚本不含任何「执行外部命令」语句', !/do shell script|osascript|sh -c/i.test(osa), '注入安全');
+  const osaNL = fp._internals.buildOsascript({ title: 'a\nb' });
+  check('osascript 字面量里的换行被剔除（不能截断脚本）', osaNL.indexOf('"a b"') >= 0, JSON.stringify(osaNL));
+  check('POSIX 路径去掉尾斜杠（根目录与空串除外）',
+    fp._internals.normPosixPath('/Users/me/Work/') === '/Users/me/Work'
+    && fp._internals.normPosixPath('/') === '/'
+    && fp._internals.normPosixPath('') === '');
+
+  // Linux 通道（zenity / kdialog）—— 纯函数，不弹窗
+  check('Linux 助手探测：空 PATH 找不到命令', fp._internals.findLinuxHelper('') === null);
+  const lcmd = fp._internals.buildLinuxCmd({
+    helper: { name: 'zenity', cmd: '/usr/bin/zenity' }, title: 'T', defaultPath: '/home/me/x'
+  });
+  check('zenity 用 --directory 且初始目录以 / 结尾',
+    !!lcmd && lcmd.cmd === '/usr/bin/zenity' && lcmd.args.indexOf('--directory') >= 0
+    && lcmd.args.indexOf('--filename=/home/me/x/') >= 0, JSON.stringify(lcmd));
+  const kcmd = fp._internals.buildLinuxCmd({
+    helper: { name: 'kdialog', cmd: '/usr/bin/kdialog' }, title: 'T', defaultPath: '/home/me/x'
+  });
+  check('kdialog 用 --getexistingdirectory 且参数走 argv 数组',
+    !!kcmd && kcmd.args[0] === '--getexistingdirectory' && kcmd.args[1] === '/home/me/x'
+    && kcmd.args.indexOf('--title') >= 0, JSON.stringify(kcmd));
+
+  // 桩模式必须与平台无关：isSupported 先看 PM_PICKER_FAKE 再看平台，
+  // 否则非 Windows 上整套接口测试会全部卡在 supported 这一关（macOS 上就是这么红的）
+  const savedFpFake = process.env.PM_PICKER_FAKE;
+  process.env.PM_PICKER_FAKE = '/tmp/pm-fake-dir';
+  const supFake = fp.isSupported();
+  check('桩模式下能力判定与平台无关（ok + fake 标记）',
+    supFake.ok === true && supFake.fake === true, JSON.stringify(supFake));
+  if (savedFpFake === undefined) delete process.env.PM_PICKER_FAKE; else process.env.PM_PICKER_FAKE = savedFpFake;
 
   // 桩值可切换成「取消」——在测试进程内改 env，不影响服务端
   const savedFake = process.env.PM_PICKER_FAKE;

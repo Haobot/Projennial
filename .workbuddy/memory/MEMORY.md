@@ -196,6 +196,10 @@ Zcode 任务 = 会话（`~/.zcode/v2/tasks-index.sqlite` 的 `tasks` 表，task_
 细节：`本地服务端到端验收/references/写盘静默失效排查.md`
 
 ## 验收与测试惯例
+- **前端有回归网了（2026-10-12）**：`npm run test:web` → `tests/web-smoke.js`（零依赖最小 DOM 仿真，24 项：
+  8 视图渲染 / 搜索框焦点保持 / 抽屉派发途中关抽 / 并发刷新过期响应）。**改 `web/app.js` 必跑**。
+  仿真要点：按 `id="..."` 给每次重绘造全新元素、旧元素脱离注册表 —— 正是 `innerHTML` 整段替换的真实语义。
+- **架构分析与已实施优化的总账在 `docs/06-架构分析与优化.md`**（动手前先读 §5 不做项 / §6 遗留建议）。
 - 起**隔离实例**跑测试（独立端口 + 独立 baseDir + `quiet`），别碰在用实例的 CSV。一键命令：
   - 隔离冒烟 `node ~/.workbuddy/skills/本地服务端到端验收/scripts/isolated_runner.js --proj <项目根> --test tests/api-test.js --log-tail 60`
   - 点击流 `... /scripts/ui_acceptance.js ui_plan.json`；批量改存量列 `~/.workbuddy/skills/存量数据安全改写/scripts/repair_column.js --file <csv> --rewriter <rw.js> --id-col id [--apply]`

@@ -1,0 +1,370 @@
+#!/usr/bin/env node
+/**
+ * pm-web-smoke.js —— 前端最小 DOM 仿真冒烟（零第三方依赖）
+ *
+ * 目的：在没有浏览器的环境里，至少验证 web/app.js 的
+ *   1) 8 个视图都能渲染不抛错；
+ *   2) P1 焦点保持（renderInto）；
+ *   3) P3 抽屉关闭后的空引用守卫（派发途中按 ESC）；
+ *   4) P2 refreshAll 过期响应丢弃（并发两个刷新，慢的旧响应不得覆盖新响应）。
+ *
+ * 仿真边界（刻意保持最小）：
+ *   - 不解析 HTML：innerHTML 只用 /id="..."/ 抽出 id → 每次重绘给这些 id 造**全新**元素，
+ *     旧元素同时脱离注册表 —— 这正是真实 DOM「整段 innerHTML 替换」对 getElementById 的效果，
+ *     也是 P1/P3 两个缺陷的成因，必须仿出来。
+ *   - 元素带 _attached：宿主被清空后，其子树不得再通过 getElementById 被找到
+ *     （模拟 detached 节点），否则测不出 null 守卫。
+ *   - querySelectorAll 一律 []：导航/分段按钮靠它绑定，本测试不点导航。
+ */
+const fs = require('fs');
+const vm = require('vm');
+
+const path = require('path');
+const PROJ = path.resolve(__dirname, '..');
+// PM_APP 可指向一份「还原了缺陷」的 app.js，用来做反向验证（断言必须变红）
+const APP_PATH = process.env.PM_APP || (PROJ + '/web/app.js');
+const APP_SRC = fs.readFileSync(APP_PATH, 'utf8');
+const HTML_SRC = fs.readFileSync(PROJ + '/web/index.html', 'utf8');
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+/** 反解 esc() 产出的实体（顺序：&amp; 最后） */
+const decodeAttr = (s) => String(s)
+  .replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
+// ---------------- 测试数据 ----------------
+const P1 = { id: 'p1', name: '示例项目', folder_path: '/tmp/p1', priority: 'P0', status: 'active',
+  health: 88, health_label: '健康', file_count: 10, code_lines: 100, dirty_count: 0,
+  branch: 'main', last_commit_msg: 'init', rel_commit: '刚刚', rel_scan: '刚刚', is_git: 1,
+  auto_summary: '一切正常', next_action: '继续', last_scan_at: '2026-10-12 00:00:00', recent_files: [] };
+const P2 = Object.assign({}, P1, { id: 'p2', name: '第二个项目', priority: 'P2', health: 55 });
+const T1 = { id: 't1', project_id: 'p1', title: '任务一号', type: 'requirement', priority: 'P1',
+  status: 'todo', due: '', run_count: 0, goal: '目标', acceptance: '验收', dispatch_channel: '' };
+const Q1 = { id: 'q1', project_id: 'p1', title: '功能一号', status: 'draft', priority: 'P1',
+  sort_order: 1, description: '', depends_on: '', ai_summary: '', dev_prompt: '', complexity: 0,
+  created_at: '2026-10-12 00:00:00' };
+
+const SETTINGS = { theme: 'oled', density: 'normal', scan_enabled: '1', dispatch_channel: 'manual',
+  night_enabled: '0', api_key: 'sk-1234567890abcdef', prompt_continue: '模板A' };
+
+/** 默认路由：按路径返回 { data, delay?, status? } */
+function defaultRoute(url) {
+  const u = String(url);
+  if (u.startsWith('/api/bootstrap')) return { data: { ok: true, data: { settings: SETTINGS, counts: {}, hasProjects: true, themes: [{ id: 'oled', name: '纯黑', dark: true }], cap: { pickFolder: { supported: false } } } } };
+  if (u.startsWith('/api/dashboard')) return { data: { ok: true, data: { stats: { projectCount: 2, activeTasks: 0, todoTasks: 1, overdueTasks: 0, weekCommits: 0, todayScans: 0, totalCommits: 0 }, todayItems: [], projects: [P1, P2], weekTrend: [] } } };
+  if (u.startsWith('/api/commits/stats')) return { data: { ok: true, data: { series: [], byProject: [] } } };
+  if (u.startsWith('/api/commits?')) return { data: { ok: true, data: { total: 0, items: [] } } };
+  if (u.startsWith('/api/projects/')) {
+    if (u.endsWith('/architecture')) return { data: { ok: true, data: { record: null, mdPreview: { fileCount: 0, totalBytes: 0, truncated: false, files: [] } } } };
+    if (u.endsWith('/analysis')) return { data: { ok: true, data: { record: null, ctxPreview: { manifests: [], docs: [], manifestCount: 0, docCount: 0 } } } };
+    return { data: { ok: true, data: null } };
+  }
+  if (u.startsWith('/api/projects')) return { data: { ok: true, data: [P1, P2] } };
+  if (u.startsWith('/api/tasks/')) {
+    if (u.endsWith('/prompt')) return { data: { ok: true, data: { prompt: 'PROMPT_TEXT', style: 'continue' } } };
+    if (u.endsWith('/dispatch')) return { data: { ok: true, data: { prompt: 'PROMPT_TEXT', task: T1, result: { ok: true, output: 'DISPATCH_OUTPUT', error: '', channel: 'manual', durationMs: 1200, sessionId: 'sess-1' } } }, delay: 150 };
+    return { data: { ok: true, data: null } };
+  }
+  if (u.startsWith('/api/tasks')) return { data: { ok: true, data: [T1] } };
+  if (u.startsWith('/api/queue')) return { data: { ok: true, data: [Q1] } };
+  if (u.startsWith('/api/settings')) return { data: { ok: true, data: SETTINGS } };
+  if (u.startsWith('/api/night/runs')) return { data: { ok: true, data: [] } };
+  if (u.startsWith('/api/harness')) return { data: { ok: true, data: { items: [], installedCount: 0, current: { channel: 'manual' } } } };
+  if (u.startsWith('/api/health')) return { data: { ok: true, data: { version: '1.8.0', node: 'v26', uptime: 1, rootDir: PROJ, dataDir: '/tmp/data' } } };
+  return { data: { ok: true, data: null } };
+}
+
+// ---------------- 仿真环境 ----------------
+function makeEnv(opts = {}) {
+  const registry = new Map();       // id -> El（仅已附着的）
+  const listeners = {};             // type -> fn[]
+  const htmlLog = [];               // 所有 innerHTML 写入（含 createElement 出来的 toast）
+  const fetchLog = [];
+  const roots = new Set();          // index.html 静态根元素 id
+  let seq = 0;
+  const document = {};              // 先声明，供 El.focus 引用
+
+  class El {
+    constructor(id, attached) {
+      this.id = id || '';
+      this._html = '';
+      this._attached = !!attached;
+      this.owner = null;
+      this.style = {};
+      this.dataset = {};
+      this.value = '';
+      this.disabled = false;
+      this.textContent = '';
+      this.className = '';
+      this.type = '';
+      this.focusCount = 0;
+      this.handlers = {};
+      this.classList = { add() {}, remove() {}, toggle() {}, contains() { return false; } };
+      this._n = ++seq;
+    }
+    set innerHTML(v) {
+      this._html = String(v);
+      htmlLog.push({ id: this.id, html: this._html });
+      // 旧子树脱离：从注册表移除并标记 detached（模拟 innerHTML 替换后节点不再可寻址）
+      for (const [rid, rel] of [...registry]) {
+        if (rel.owner === this) { registry.delete(rid); rel._attached = false; }
+      }
+      if (!this._attached) return;
+      // 逐标签解析：抽出 id，顺带解析 value 属性。
+      // 只认 id 的话，「重绘后输入框还带着输入值」这类断言会被 harness 自己卡住 ——
+      // 值在真实 DOM 里来自 html 的 value="..."，仿真也必须还原。
+      const tagRe = /<[a-zA-Z][^>]*>/g;
+      let t;
+      while ((t = tagRe.exec(this._html))) {
+        const tag = t[0];
+        const idM = /\bid="([^"]*)"/.exec(tag);
+        if (!idM || !idM[1]) continue;
+        if (registry.has(idM[1])) continue;   // 重复 id：getElementById 取首个，保留先出现的
+        const valM = /\bvalue="([^"]*)"/.exec(tag);
+        const child = new El(idM[1], true);
+        if (valM) child.value = decodeAttr(valM[1]);
+        child.owner = this;
+        registry.set(idM[1], child);
+      }
+    }
+    get innerHTML() { return this._html; }
+    set onclick(fn) { this.handlers.click = fn; }
+    get onclick() { return this.handlers.click; }
+    set onchange(fn) { this.handlers.change = fn; }
+    get onchange() { return this.handlers.change; }
+    focus() {
+      if (this.disabled || !this._attached) return;
+      this.focusCount++;
+      document.activeElement = this;
+    }
+    setSelectionRange() {}
+    remove() {}                 // toast 自毁走 el.remove()，仿真需提供
+    contains(el) { return !!el && el.owner === this; }
+    appendChild(c) { return c; }
+    removeChild(c) { return c; }
+    addEventListener() {}
+    removeEventListener() {}
+    setAttribute(k, v) { if (k === 'id') this.id = v; }
+    removeAttribute() {}
+    getAttribute() { return null; }
+    getAttributeNames() { return []; }
+    select() {}
+    click() {}
+    closest() { return null; }
+    querySelector() { return null; }
+    querySelectorAll() { return []; }
+  }
+
+  const body = new El('', true);
+  const htmlRoot = new El('', true);
+  htmlRoot.setAttribute = () => {};
+  const headEl = new El('__head', true);
+
+  Object.assign(document, {
+    readyState: 'complete',
+    body,
+    documentElement: htmlRoot,
+    head: headEl,
+    activeElement: body,
+    getElementById(id) { return registry.get(id) || null; },
+    querySelector(sel) { const m = /^#(.+)$/.exec(String(sel)); return m ? (registry.get(m[1]) || null) : null; },
+    querySelectorAll() { return []; },
+    createElement(tag) { const e = new El('', true); e.tagName = String(tag).toUpperCase(); return e; },
+    createRange() { return { selectNode() {}, removeAllRanges() {} }; },
+    addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+    removeEventListener(type, fn) { const a = listeners[type] || []; const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); },
+  });
+
+  // 静态根：index.html 里所有 id（视图容器、modalHost、drawerHost、toastHost、导航……）
+  const re = /id="([^"]+)"/g;
+  let m;
+  while ((m = re.exec(HTML_SRC))) {
+    if (registry.has(m[1])) continue;
+    const el = new El(m[1], true);
+    registry.set(m[1], el);
+    roots.add(m[1]);
+  }
+
+  const lsData = {};
+  const localStorage = {
+    getItem: (k) => (Object.prototype.hasOwnProperty.call(lsData, k) ? lsData[k] : null),
+    setItem: (k, v) => { lsData[k] = String(v); },
+    removeItem: (k) => { delete lsData[k]; },
+  };
+
+  const route = opts.route || defaultRoute;
+  async function fetch(url, init) {
+    const u = String(url);
+    fetchLog.push(u);
+    const r = route(u, init) || { data: { ok: true, data: null } };
+    if (r.delay) await sleep(r.delay);
+    return { ok: true, status: r.status || 200, json: async () => r.data };
+  }
+
+  const location = { search: opts.search || '', hostname: '127.0.0.1', href: 'http://127.0.0.1:8787/', pathname: '/' };
+  const navigator = { onLine: true, clipboard: { writeText: async () => {} } };
+  const windowObj = { prompt: () => null, mermaid: undefined, addEventListener() {}, removeEventListener() {}, location, localStorage, navigator };
+
+  const sandbox = {
+    window: windowObj, document, location, navigator, localStorage, fetch,
+    setTimeout, clearTimeout, setInterval, clearInterval, console,
+    URL, URLSearchParams, JSON, Math, Date, Promise, RegExp, String, Number, Array, Object,
+    encodeURIComponent, decodeURIComponent, isNaN, parseInt, parseFloat,
+  };
+  sandbox.globalThis = sandbox;
+  sandbox.self = sandbox;
+
+  return { sandbox, registry, listeners, htmlLog, fetchLog, document, window: windowObj, El };
+}
+
+function run(env) {
+  vm.runInNewContext(APP_SRC, env.sandbox, { filename: 'app.js' });
+}
+
+function fire(env, type, event) {
+  const errs = [];
+  for (const fn of (env.listeners[type] || []).slice()) {
+    try { fn(event); } catch (e) { errs.push(e); }
+  }
+  return errs;
+}
+
+// ---------------- 断言框架 ----------------
+let pass = 0, fail = 0;
+const failures = [];
+function check(name, cond, detail) {
+  if (cond) { pass++; console.log('  ✓ ' + name); }
+  else { fail++; failures.push(name + (detail ? ' → ' + detail : '')); console.log('  ✗ ' + name + (detail ? ' → ' + detail : '')); }
+}
+
+const globalErrors = [];
+process.on('unhandledRejection', (e) => globalErrors.push('unhandledRejection: ' + ((e && e.stack) || e)));
+process.on('uncaughtException', (e) => globalErrors.push('uncaughtException: ' + ((e && e.stack) || e)));
+
+async function waitFor(fn, ms) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    if (fn()) return true;
+    await sleep(20);
+  }
+  return fn();
+}
+
+(async () => {
+  // ---------- 1. 八个视图渲染冒烟 ----------
+  console.log('\n── 1. 八个视图渲染冒烟 ──');
+  const views = ['dashboard', 'projects', 'commits', 'tasks', 'queue', 'architecture', 'analysis', 'settings'];
+  for (const v of views) {
+    globalErrors.length = 0;
+    const env = makeEnv({ search: '?view=' + v });
+    let err = null;
+    try { run(env); } catch (e) { err = e; }
+    const rendered = await waitFor(() => {
+      const host = env.registry.get('view-' + v);
+      return host && host.innerHTML.length > 0;
+    }, 4000);
+    await sleep(80);
+    check('渲染 ' + v + ' 不抛错且有内容', !err && rendered && globalErrors.length === 0,
+      (err && err.message) || (globalErrors[0] || '未渲染'));
+  }
+
+  // ---------- 2. P1 焦点/光标保持 ----------
+  console.log('\n── 2. P1 搜索框防抖重绘后焦点保持 ──');
+  {
+    globalErrors.length = 0;
+    const env = makeEnv({ search: '?view=projects' });
+    run(env);
+    await waitFor(() => env.registry.get('fProjectKw'), 4000);
+    const before = env.registry.get('fProjectKw');
+    check('搜索框已渲染', !!before);
+    before.value = '关键词';
+    env.document.activeElement = before;
+    fire(env, 'input', { target: before });          // 防抖 380ms → renderProjects
+    await sleep(600);
+    const after = env.registry.get('fProjectKw');
+    check('重绘后生成了新的搜索框节点', !!after && after !== before);
+    check('新节点取到了输入值（state 已更新）', after && after.value === '关键词', after && after.value);
+    check('焦点回到新搜索框（focus 被调用）', after && after.focusCount > 0 && env.document.activeElement === after,
+      'focusCount=' + (after && after.focusCount));
+    check('P1 无异常', globalErrors.length === 0, globalErrors[0]);
+  }
+
+  // ---------- 3. P3 派发途中关抽屉 ----------
+  console.log('\n── 3. P3 抽屉派发途中按 ESC（空引用守卫）──');
+  {
+    globalErrors.length = 0;
+    const env = makeEnv({ search: '?view=tasks' });
+    run(env);
+    await waitFor(() => env.registry.get('view-tasks') && env.registry.get('view-tasks').innerHTML.includes('任务一号'), 4000);
+    // 点开任务抽屉（走 document 级点击委托）
+    const target = { closest: (sel) => (sel === '[data-open-task]' ? { dataset: { openTask: 't1' } } : null) };
+    const clickErrs = fire(env, 'click', { target, preventDefault() {} });
+    check('点开抽屉无异常', clickErrs.length === 0, clickErrs[0] && clickErrs[0].message);
+    await waitFor(() => env.registry.get('btnDispatch'), 3000);
+    const btn = env.registry.get('btnDispatch');
+    const promptBoxBefore = env.registry.get('promptBox');
+    check('抽屉已打开（btnDispatch/promptBox 存在）', !!btn && !!promptBoxBefore);
+
+    // 点「执行」→ 派发请求延迟 150ms 返回
+    let dispatchPromise = null;
+    try { dispatchPromise = btn.onclick(); } catch (e) { globalErrors.push('sync: ' + e.stack); }
+    await sleep(30);
+    // 返回前按 ESC 关抽屉 → #drawerHost 被清空，promptBox/resultArea 全部脱离
+    fire(env, 'keydown', { key: 'Escape' });
+    // 注意：Map.get 缺失时返回 undefined，用 document.getElementById（已归一成 null）判空
+    check('ESC 后抽屉 id 已从 DOM 消失',
+      env.document.getElementById('resultArea') == null && env.document.getElementById('promptBox') == null,
+      'drawerHost.len=' + (env.registry.get('drawerHost').innerHTML || '').length);
+    try { if (dispatchPromise) await dispatchPromise; } catch (e) { globalErrors.push('dispatch: ' + e.stack); }
+    await sleep(120);
+    check('异步回调不抛空引用（无未处理异常）', globalErrors.length === 0, globalErrors[0]);
+    const toasts = env.htmlLog.filter(h => h.html.includes('执行成功') || h.html.includes('执行失败'));
+    check('派发结果仍有 toast 反馈', toasts.length > 0, 'htmlLog=' + env.htmlLog.length);
+    check('派发成功后仍触发了刷新（有 dashboard/tasks 请求）',
+      env.fetchLog.filter(u => u.startsWith('/api/tasks') || u.startsWith('/api/dashboard')).length >= 2,
+      JSON.stringify(env.fetchLog.slice(-3)));
+    check('toast 内容是成功', toasts.length > 0 && toasts[0].html.includes('执行成功'), toasts[0] && toasts[0].html.slice(0, 200));
+  }
+
+  // ---------- 4. P2 过期响应丢弃 ----------
+  console.log('\n── 4. P2 并发刷新：慢的旧响应不得覆盖新响应 ──');
+  {
+    globalErrors.length = 0;
+    // 按查询参数区分，而不是按调用次序：初始加载也会打一次 /api/commits?，
+    // 用计数器会被初始加载吃掉一次，race 根本测不到（反向验证时红不了 = 假绿）。
+    const route = (u) => {
+      if (u.startsWith('/api/commits?')) {
+        const hasTo = u.includes('to=2026-12-31');
+        const hasFrom = u.includes('from=2026-01-01');
+        if (hasTo) {
+          // 第二次筛选（后发）：快，带 FRESH 标记
+          return { data: { ok: true, data: { total: 1, items: [{ id: 'c2', hash: 'h2', message: 'FRESH-BBB', date: '2026-10-12', author: 'y', project_id: 'p1', project_name: 'P', rel: '刚刚' }] } }, delay: 60 };
+        }
+        if (hasFrom) {
+          // 第一次筛选（先发、慢回）：带 STALE 标记 —— 它后到，绝不能覆盖上面的结果
+          return { data: { ok: true, data: { total: 1, items: [{ id: 'c1', hash: 'h1', message: 'STALE-AAA', date: '2026-10-12', author: 'x', project_id: 'p1', project_name: 'P', rel: '刚刚' }] } }, delay: 400 };
+        }
+      }
+      return defaultRoute(u);
+    };
+    const env = makeEnv({ search: '?view=commits', route });
+    run(env);
+    await waitFor(() => env.registry.get('fCommitFrom'), 4000);
+    // 连续改两个筛选 → 两次 refreshAll('commits') 并发在途
+    fire(env, 'change', { target: { id: 'fCommitFrom', value: '2026-01-01' } });
+    await sleep(30);
+    fire(env, 'change', { target: { id: 'fCommitTo', value: '2026-12-31' } });
+    await sleep(800);   // 等两个响应都回来
+    const host = env.registry.get('view-commits');
+    const html = host ? host.innerHTML : '';
+    check('commits 视图已渲染', html.length > 0);
+    check('最终展示的是后发请求的结果 FRESH-BBB', html.includes('FRESH-BBB'), html.includes('STALE-AAA') ? '被过期响应 STALE-AAA 覆盖了' : html.slice(0, 200));
+    check('过期响应 STALE-AAA 已被丢弃', !html.includes('STALE-AAA'));
+    check('P2 无异常', globalErrors.length === 0, globalErrors[0]);
+  }
+
+  console.log('\n==============================================');
+  console.log('通过 ' + pass + ' 项，失败 ' + fail + ' 项');
+  if (failures.length) console.log('失败：\n  - ' + failures.join('\n  - '));
+  console.log('==============================================');
+  process.exit(fail ? 1 : 0);
+})().catch(e => { console.error('HARNESS_FAILED', e); process.exit(2); });
