@@ -1165,6 +1165,25 @@ async function handle(req, res, app, urlObj) {
       return ok(res, { items: list.slice(0, 20), backupRoot: path.join(app.dataDir, 'rules-backups') });
     }
 
+    // 全局规则发现（只读）：列出本机 AI 工具全局目录里已有、尚未纳入规则库的规则
+    if (pathname === '/api/rules/discover' && method === 'GET') {
+      const library = await app.store.read('rules');
+      const r = await rulesync.discoverSources({ homeDir: app.ruleSyncHome, library });
+      return ok(res, r);
+    }
+
+    // 批量导入候选规则（逐条建库，单条失败不影响其余；导入只进规则库，不分发）
+    if (pathname === '/api/rules/import' && method === 'POST') {
+      const b = await readBody(req);
+      const entries = Array.isArray(b.items) ? b.items : [];
+      if (!entries.length) return fail(res, '没有选中任何要导入的规则');
+      for (const e of entries) {
+        if (!Array.isArray(e.targets) || !e.targets.length) e.targets = rulesync.TARGET_TYPES.slice();
+      }
+      const r = await rulesync.importRules(app.store, app.dataDir, entries);
+      return ok(res, r);
+    }
+
     if (seg[0] === 'api' && seg[1] === 'rules' && seg[2]) {
       const id = seg[2];
       const sub = seg[3] || '';
@@ -1194,7 +1213,7 @@ async function handle(req, res, app, urlObj) {
         const target = String(b.target || '').trim();
         if (target && !rulesync.TARGET_TYPES.includes(target)) return fail(res, '未知同步目标：' + target);
         if (target && !rulesync.ruleTargets(rule).includes(target)) return fail(res, '该规则未启用目标：' + target);
-        const r = await rulesync.syncRule(rule, ruleSyncCtx(app));
+        const r = await rulesync.syncRule(rule, ruleSyncCtx(app), { target: target || null });
         return ok(res, r);
       }
     }

@@ -38,6 +38,7 @@
     queueOverview: '',    // 最近一次评估的整体架构关系说明（会话内横幅展示）
     rules: { items: [], targets: [], labels: {}, paths: {} },   // 规则同步（v1.9）
     ruleBackups: { items: [], backupRoot: '' },
+    ruleDiscover: { items: null },   // 全局规则发现（null = 还没扫描过）
     loading: false,
     online: true
   };
@@ -1247,12 +1248,22 @@
   function renderRules() {
     const host = $('#view-rules');
     const rs = state.rules || { items: [], targets: [], labels: {}, paths: {} };
-    const items = rs.items || [];
     const labels = rs.labels || {};
+    const disc = state.ruleDiscover || { items: null };
 
     // 状态计数（漂移即告警，>0 醒目）
     const counts = {};
-    items.forEach(r => Object.values(r.syncs || {}).forEach(s => { counts[s.status] = (counts[s.status] || 0) + 1; }));
+    (rs.items || []).forEach(r => Object.values(r.syncs || {}).forEach(s => { counts[s.status] = (counts[s.status] || 0) + 1; }));
+
+    // 规则卡片按「最需要关注的排前面」排序：漂移/缺失 > 出错 > 未同步 > 未匹配 > 一致
+    const STATUS_RANK = { 'drift': 0, 'missing': 1, 'error': 2, 'pending': 3, 'unmatched': 4, 'in-sync': 5 };
+    const items = (rs.items || []).slice().sort((a, b) => {
+      const rankOf = (r) => {
+        const sts = Object.values(r.syncs || {}).map(s => s.status);
+        return sts.length ? Math.min.apply(null, sts.map(s => (STATUS_RANK[s] !== undefined ? STATUS_RANK[s] : 6))) : 3;
+      };
+      return rankOf(a) - rankOf(b);
+    });
 
     let html = '<div class="page-head"><div>' +
       '<div class="page-title">规则同步</div>' +
@@ -1260,8 +1271,41 @@
       '</div><div class="head-actions">' +
       '<button class="btn btn-sm" id="btnRulesCheck">' + icon('search', 15) + ' 漂移检测</button>' +
       '<button class="btn btn-sm" id="btnRulesSync">' + icon('refresh', 15) + ' 全量同步</button>' +
+      '<button class="btn btn-sm" id="btnRulesDiscover">' + icon('search', 15) + ' 扫描全局规则</button>' +
       '<button class="btn btn-primary btn-sm" id="btnRuleNew">' + icon('plus', 15) + ' 新建规则</button>' +
       '</div></div>';
+
+    // 发现卡：全局目录里已有、尚未纳入规则库的规则（用户要知道「哪些需要被同步」）
+    if (disc.items !== null) {
+      const di = disc.items || [];
+      const pending = di.filter(x => !x.in_library);
+      html += '<div class="glass card mb16"><div class="card-head">' + icon('search', 17) + '<span class="card-title">全局规则发现</span>' +
+        '<span class="spacer"></span>' +
+        '<span class="muted" style="font-size:12.5px">发现 ' + di.length + ' 条候选 · 已纳管 ' + (di.length - pending.length) + ' · 待导入 ' + pending.length + '</span>' +
+        '<button class="btn btn-sm" id="btnRulesRescan">' + icon('refresh', 14) + ' 重新扫描</button>' +
+        (pending.length ? '<button class="btn btn-primary btn-sm" id="btnRulesImportAll">' + icon('download', 14) + ' 全部导入</button>' : '') +
+        '</div>' +
+        '<div class="hint mb8">扫描的是本机 AI 工具的全局规则来源（~/.codebuddy/rules/ 的每个规则文件、~/.claude/CLAUDE.md 中未被规则文件覆盖的小节）。导入只进规则库，点「同步」才分发到各目标。</div>';
+      if (!di.length) {
+        html += '<div class="muted" style="font-size:12.5px">全局目录里没有发现规则文件或小节。</div>';
+      } else {
+        di.forEach((it, idx) => {
+          html += '<div class="row-wrap" style="padding:8px 0;border-bottom:1px solid var(--glass-brd);align-items:flex-start">' +
+            (it.in_library ? '<span class="pill pill-ok">已纳管</span>' : '<span class="pill pill-accent">待导入</span>') +
+            '<span style="font-size:13.5px;font-weight:550;min-width:0;flex:1 1 260px">' + esc(it.name) + '</span>' +
+            (it.sources || []).map(s => '<span class="pill">' + esc(labels[s] || s) + '</span>').join('') +
+            (it.sources && it.sources.indexOf('claude-global') >= 0 && it.section_count > 1
+              ? '<span class="muted" style="font-size:11.5px">Claude 小节覆盖 ' + esc(it.claude_coverage) + '</span>' : '') +
+            '<span class="mono muted ellipsis" style="font-size:11.5px;max-width:220px">' + esc(it.slug) + '</span>' +
+            (it.in_library
+              ? '<span class="muted" style="font-size:11.5px">已在规则库</span>'
+              : '<button class="btn btn-sm" data-rule-import="' + idx + '">' + icon('download', 13) + ' 导入</button>') +
+            '</div>' +
+            (it.description && !it.in_library ? '<div class="muted mb8" style="font-size:11.5px;margin-top:-2px">' + esc(it.description) + '</div>' : '');
+        });
+      }
+      html += '</div>';
+    }
 
     if (items.length) {
       html += '<div class="row-wrap mb16">' +
@@ -1280,17 +1324,17 @@
     }
 
     // 规则卡片 = 规则 × 目标状态矩阵
+    const enabledTargetsOf = (rule) => String(rule.targets || '').split(',').map(x => x.trim()).filter(Boolean);
     items.forEach(rule => {
       const syncs = rule.syncs || {};
-      const cells = (rs.targets || []).map(t => {
+      const enabledTs = enabledTargetsOf(rule);
+      const inSyncN = enabledTs.filter(t => syncs[t] && syncs[t].status === 'in-sync').length;
+      const cells = enabledTs.map(t => {
         const s = syncs[t];
         let inner;
         if (!s) {
-          const enabled = String(rule.targets || '').split(',').map(x => x.trim()).includes(t);
-          inner = enabled
-            ? ruleStatusPill('pending') + '<div class="muted mt8" style="font-size:11.5px">尚未同步</div>' +
-              '<div class="mt8"><button class="btn btn-sm" data-rtarget-sync="' + t + '" data-rule="' + esc(rule.id) + '">' + icon('play', 13) + ' 同步</button></div>'
-            : '<span class="pill">未启用</span>';
+          inner = ruleStatusPill('pending') + '<div class="muted mt8" style="font-size:11.5px">尚未同步</div>' +
+            '<div class="mt8"><button class="btn btn-sm" data-rtarget-sync="' + t + '" data-rule="' + esc(rule.id) + '">' + icon('play', 13) + ' 同步</button></div>';
         } else {
           let extra = '';
           if (s.error) extra += '<div class="muted mt8" style="font-size:11.5px;color:var(--danger)">' + esc(s.error) + '</div>';
@@ -1312,6 +1356,7 @@
       html += '<div class="glass card mb16">' +
         '<div class="card-head">' + icon('cube', 17) + '<span class="card-title">' + esc(rule.name) + '</span>' +
         (String(rule.enabled) === '1' ? '' : '<span class="pill">已停用</span>') +
+        '<span class="pill ' + (inSyncN === enabledTs.length && enabledTs.length ? 'pill-ok' : '') + '" title="已一致的目标数 / 启用的目标数">已同步 ' + inSyncN + '/' + enabledTs.length + '</span>' +
         '<span class="spacer"></span>' +
         '<span class="mono muted" style="font-size:11px" title="正文内容哈希">' + esc(String(rule.content_hash || '').slice(0, 10)) + '</span>' +
         '<button class="btn btn-sm" data-rulesync="' + esc(rule.id) + '">' + icon('refresh', 14) + ' 同步</button>' +
@@ -2447,6 +2492,40 @@
         return;
       }
       if (el('#btnRuleNew')) { openRuleModal(null); return; }
+      // 扫描全局规则（只读发现）
+      if (el('#btnRulesDiscover') || el('#btnRulesRescan')) {
+        const btn = el('#btnRulesDiscover') || el('#btnRulesRescan');
+        btn.disabled = true; const old = btn.innerHTML; btn.innerHTML = '扫描中…';
+        try {
+          const r = await api('/api/rules/discover');
+          state.ruleDiscover = { items: r.items || [] };
+          renderRules();
+          const pend = (r.items || []).filter(x => !x.in_library).length;
+          toast(pend ? '发现 ' + r.items.length + ' 条候选规则，其中 ' + pend + ' 条待导入' : '全局规则都已纳管（共 ' + r.items.length + ' 条候选）', pend ? 'info' : 'ok');
+        } catch (err) { toast('扫描失败：' + err.message, 'err'); }
+        finally { btn.disabled = false; btn.innerHTML = old; }
+        return;
+      }
+      // 导入候选规则（单条 / 全部待导入）；导入只进规则库，分发仍需点「同步」
+      if (el('#btnRulesImportAll') || el('[data-rule-import]')) {
+        const all = el('#btnRulesImportAll');
+        const di = (state.ruleDiscover || {}).items || [];
+        const picked = all ? di.filter(x => !x.in_library) : (() => {
+          const btn = el('[data-rule-import]');
+          const it = di[parseInt(btn.getAttribute('data-rule-import'), 10)];
+          return it && !it.in_library ? [it] : [];
+        })();
+        if (!picked.length) return toast('没有可导入的候选规则', 'err');
+        try {
+          const r = await api('/api/rules/import', { method: 'POST', body: { items: picked.map(x => ({ slug: x.slug, name: x.name, description: x.description, body: x.body })) } });
+          const bad = (r.results || []).filter(x => !x.ok);
+          toast('已导入 ' + r.imported + ' 条规则' + (r.failed ? '，' + r.failed + ' 条失败：' + bad.map(x => x.error).join('；') : '') + '（点「同步」分发到目标）', r.failed ? 'err' : 'ok');
+          const disc = await api('/api/rules/discover');
+          state.ruleDiscover = { items: disc.items || [] };
+          refreshAll('rules');
+        } catch (err) { toast('导入失败：' + err.message, 'err'); }
+        return;
+      }
       // 单规则同步（=「重新覆盖」，先备份后幂等写）
       const rsy = el('[data-rulesync]');
       if (rsy) {

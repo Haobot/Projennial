@@ -1288,6 +1288,45 @@ function section(t) { console.log(`\n── ${t} ──`); }
     ].join('\n');
     rsFs.mkdirSync(rsPath.join(sandboxHome, '.codebuddy', 'rules'), { recursive: true });
     rsFs.writeFileSync(rsPath.join(sandboxHome, '.codebuddy', 'rules', 'feature-branch-workflow.md'), blueprint, 'utf8');
+    // 第二条全局规则（尚未纳管）：整文件含两个小节，模拟真实机器上的 auto-commit-and-push
+    const autoCommitBody = [
+      '---',
+      'description: 测试成功即自动提交并推送（沙箱蓝本）',
+      'alwaysApply: true',
+      '---',
+      '',
+      '# 用户全局指令（沙箱蓝本二）',
+      '',
+      '## 提交与推送：测试成功即自动提交并推送',
+      '',
+      '- 验证成功就直接 git commit + git push 到当前分支的上游。',
+      '- 绝不提交凭据 / 密钥 / 含 key 产物。',
+      '',
+      '## 沟通偏好',
+      '',
+      '- 用中文回复；结论先行，给出可复核的证据。',
+      ''
+    ].join('\n');
+    rsFs.writeFileSync(rsPath.join(sandboxHome, '.codebuddy', 'rules', 'auto-commit-and-push.md'), autoCommitBody, 'utf8');
+    // 手工环境：CLAUDE.md 已有「提交与推送」「沟通偏好」两节（与规则文件对应）+ 一节孤儿小节（无规则文件）
+    const claudeSeed = [
+      '# 用户全局指令（沙箱手工版）',
+      '',
+      '## 提交与推送：测试成功即自动提交并推送',
+      '',
+      '- 验证成功就直接 git commit + git push 到当前分支的上游。',
+      '',
+      '## 沟通偏好',
+      '',
+      '- 用中文回复；结论先行。',
+      '',
+      '## 独有偏好（孤儿小节）',
+      '',
+      '- 只存在于 Claude 全局、没有任何规则文件对应的小节。',
+      ''
+    ].join('\n');
+    rsFs.mkdirSync(rsPath.join(sandboxHome, '.claude'), { recursive: true });
+    rsFs.writeFileSync(rsPath.join(sandboxHome, '.claude', 'CLAUDE.md'), claudeSeed, 'utf8');
     // ZCode 记忆目录：受管根项目唯一命中 + server 示例项目多命中（歧义）
     const mkMem = (dirName, withMemoryMd) => {
       const d = rsPath.join(sandboxHome, '.zcode', 'cli', 'memories', 'projects', dirName, 'memory');
@@ -1410,6 +1449,56 @@ function section(t) { console.log(`\n── ${t} ──`); }
       r = await req2('DELETE', '/api/rules/' + testRuleId);
       check('删除规则成功', r.body.ok && r.body.data.deleted === 1);
       check('正文文件一并清理', !rsFs.existsSync(rsPath.join(dataDir2, 'rules', 'test-rule.md')));
+
+      // 全局规则发现 + 批量导入（多规则：2 个规则文件 + 1 个 Claude 孤儿小节）
+      r = await req2('GET', '/api/rules/discover');
+      check('发现接口可用', r.body.ok && Array.isArray(r.body.data.items), JSON.stringify(r.body).slice(0, 160));
+      const discItems = r.body.data.items || [];
+      check('发现 3 条候选（2 个规则文件 + 1 个孤儿小节）', discItems.length === 3,
+        JSON.stringify(discItems.map(x => [x.slug, x.in_library])));
+      const acItem = discItems.find(x => x.slug === 'auto-commit-and-push');
+      check('auto-commit 待导入且双来源、Claude 覆盖 2/2',
+        acItem && acItem.in_library === false && (acItem.sources || []).indexOf('codebuddy-rule') >= 0
+        && acItem.sources.indexOf('claude-global') >= 0 && acItem.claude_coverage === '2/2',
+        JSON.stringify(acItem));
+      const fbItem = discItems.find(x => x.slug === 'feature-branch-workflow');
+      check('feature-branch 已纳管（首启导入的种子，不重复候选）', fbItem && fbItem.in_library === true);
+      const orphanItem = discItems.find(x => x.name === '独有偏好（孤儿小节）');
+      check('孤儿小节被发现且 slug 为 rule- 占位、仅 Claude 来源',
+        orphanItem && orphanItem.in_library === false && /^rule-[0-9a-f]{8}$/.test(orphanItem.slug)
+        && orphanItem.sources.length === 1 && orphanItem.sources[0] === 'claude-global',
+        JSON.stringify(orphanItem));
+
+      // 批量导入全部待导入 → 2 条入库；再扫描全部已纳管；重复导入被拒绝
+      r = await req2('POST', '/api/rules/import', {
+        items: discItems.filter(x => !x.in_library)
+          .map(x => ({ slug: x.slug, name: x.name, description: x.description, body: x.body }))
+      });
+      check('批量导入 2 条成功', r.body.ok && r.body.data.imported === 2 && r.body.data.failed === 0,
+        JSON.stringify(r.body.data).slice(0, 240));
+      r = await req2('GET', '/api/rules/discover');
+      check('导入后再扫描：全部已纳管', r.body.ok && (r.body.data.items || []).every(x => x.in_library === true),
+        JSON.stringify((r.body.data.items || []).map(x => [x.slug, x.in_library])));
+      r = await req2('POST', '/api/rules/import', { items: [{ slug: 'auto-commit-and-push', name: 'x', description: '', body: 'x' }] });
+      check('重复 slug 导入失败并给出原因',
+        r.body.ok && r.body.data.imported === 0 && r.body.data.failed === 1 && /已存在/.test(((r.body.data.results || [])[0] || {}).error || ''),
+        JSON.stringify(r.body.data).slice(0, 200));
+
+      // 导入的规则可正常同步：CLAUDE.md 保留手工头部与孤儿小节，蓝本措辞对齐
+      const acRule = (await req2('GET', '/api/rules')).body.data.items.find(x => x.slug === 'auto-commit-and-push');
+      r = await req2('POST', '/api/rules/' + acRule.id + '/sync');
+      check('导入的 auto-commit 规则同步成功', r.body.ok && r.body.data.results.length === 3 && r.body.data.results.every(x => x.ok),
+        JSON.stringify(r.body).slice(0, 260));
+      const claudeAfterImport = rsFs.readFileSync(claudeFile, 'utf8');
+      check('同步后 CLAUDE.md 保留手工头部', claudeAfterImport.indexOf('# 用户全局指令（沙箱手工版）') === 0, claudeAfterImport.slice(0, 80));
+      check('同步后 CLAUDE.md 对齐蓝本措辞（只动本工具小节）', claudeAfterImport.indexOf('绝不提交凭据 / 密钥 / 含 key 产物') >= 0);
+      check('同步后孤儿小节仍在（绝不删除他人内容）', claudeAfterImport.indexOf('## 独有偏好（孤儿小节）') >= 0);
+      // 孤儿小节规则反向分发到 codebuddy：生成整文件规则
+      const orphanRule = (await req2('GET', '/api/rules')).body.data.items.find(x => x.name === '独有偏好（孤儿小节）');
+      r = await req2('POST', '/api/rules/' + orphanRule.id + '/sync', { target: 'codebuddy-rule' });
+      check('孤儿小节规则可同步到 codebuddy', r.body.ok && r.body.data.results.length === 1 && r.body.data.results[0].ok,
+        JSON.stringify(r.body).slice(0, 200));
+      check('codebuddy 生成孤儿规则整文件', rsFs.existsSync(rsPath.join(sandboxHome, '.codebuddy', 'rules', orphanRule.slug + '.md')));
 
       // 外部接口：rules 出现在导出中
       r = await req2('GET', '/api/export');

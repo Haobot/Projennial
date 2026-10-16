@@ -261,9 +261,145 @@ function mergeClaudeSection(existing, title, sectionText) {
   return text;
 }
 
-/** 从现有文件里抽出 `## <title>` 小节（比较用，\n 归一） */
+/**
+ * 从现有文件里抽出 `## <title>` 小节（比较用，\n 归一）
+ */
 function sectionInFile(fileText, title) {
   return extractSection(fileText, title);
+}
+
+/** 列出文本里的全部 `## ` 小节（发现用）：[{ title, text }] */
+function listSections(text) {
+  const lines = stripFrontmatter(String(text || '')).split('\n');
+  const marks = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^##\s+(.+?)\s*$/.exec(lines[i]);
+    if (m) marks.push({ title: m[1], start: i });
+  }
+  const out = [];
+  for (let k = 0; k < marks.length; k++) {
+    const end = k + 1 < marks.length ? marks[k + 1].start : lines.length;
+    let e = end;
+    while (e > marks[k].start + 1 && lines[e - 1].trim() === '') e--;
+    out.push({ title: marks[k].title, text: lines.slice(marks[k].start, e).join('\n') });
+  }
+  return out;
+}
+
+/** 取 frontmatter 的 description 值（没有则空串） */
+function frontmatterDescription(body) {
+  const s = String(body || '').replace(/\r\n/g, '\n');
+  if (!s.startsWith('---')) return '';
+  const end = s.indexOf('\n---', 3);
+  if (end < 0) return '';
+  const m = /^description:\s*(.+)$/m.exec(s.slice(0, end));
+  return m ? m[1].trim() : '';
+}
+
+/**
+ * 全局规则发现（只读）：把本机 AI 工具全局目录里已有、但尚未纳入规则库的规则找出来。
+ *
+ * 候选规则的两个来源：
+ *  1. codebuddy-rule：`~/.codebuddy/rules/*.md` 每个文件一条候选（slug = 文件名，整文件蓝本）；
+ *     其在 claude-global 的覆盖情况按 `## 小节标题` 比对（文件里 n 个小节有几节已落进 CLAUDE.md）。
+ *  2. claude-global 孤儿小节：CLAUDE.md 里不被任何规则文件、也不被规则库覆盖的 `## ` 小节
+ *     （如手工写过但没建规则文件的规则），slug 用 `rule-<哈希8>` 占位，导入时可改。
+ *
+ * ZCode 项目记忆**不作为发现源**：里面大多是项目级笔记而非跨工具核心法则，只能当同步目标。
+ *
+ * @returns {Promise<{items:Array, paths:Object}>}
+ *   items: [{ slug, name, description, body, sources:[目标...], claude_coverage:'n/m',
+ *             in_library, rule_id, section_count }]
+ */
+async function discoverSources(opts) {
+  const paths = resolvePaths(opts && opts.homeDir);
+  const library = (opts && opts.library) || [];
+  const items = [];
+
+  // ---- 1. CodeBuddy 规则文件：一条候选 = 一个文件 ----
+  const cbTitles = new Set();   // 所有规则文件里出现过的 `## ` 标题（判孤儿用）
+  let cbFiles = [];
+  try {
+    cbFiles = (await fsp.readdir(paths.codebuddyRulesDir, { withFileTypes: true }))
+      .filter(d => d.isFile() && d.name.endsWith('.md'))
+      .map(d => d.name).sort();
+  } catch (e) { cbFiles = []; }
+
+  const claudeText = (await readIfExists(paths.claudeFile)) || '';
+  const claudeSections = listSections(claudeText);
+  const claudeTitles = new Set(claudeSections.map(s => s.title));
+
+  for (const fname of cbFiles) {
+    const body = await readIfExists(path.join(paths.codebuddyRulesDir, fname));
+    if (body === null) continue;
+    const slug = fname.replace(/\.md$/, '');
+    const sections = listSections(body);
+    if (!sections.length) continue;   // 没有小节的文件无法按小节合并，跳过
+    for (const s of sections) cbTitles.add(s.title);
+    const covered = sections.filter(s => claudeTitles.has(s.title)).length;
+    const name = sections[0].title;
+    const hit = library.find(r => r.slug === slug || r.name === name);
+    items.push({
+      slug,
+      name,
+      description: frontmatterDescription(body),
+      body,
+      sources: ['codebuddy-rule'].concat(claudeText && covered > 0 ? ['claude-global'] : []),
+      claude_coverage: covered + '/' + sections.length,
+      in_library: !!hit,
+      rule_id: hit ? hit.id : '',
+      section_count: sections.length
+    });
+  }
+
+  // ---- 2. Claude 孤儿小节：不被规则文件覆盖、也不被规则库管理 ----
+  for (const sec of claudeSections) {
+    if (cbTitles.has(sec.title)) continue;
+    if (library.some(r => r.name === sec.title)) continue;
+    const firstLine = sec.text.split('\n').map(l => l.trim()).find(l => l && !l.startsWith('## ')) || '';
+    items.push({
+      slug: 'rule-' + sha256(sec.title).slice(0, 8),
+      name: sec.title,
+      description: truncLine(firstLine.replace(/^[-*>\s]+/, ''), 80),
+      body: '---\ndescription: ' + truncLine(firstLine.replace(/^[-*>\s]+/, ''), 80)
+        + '\nalwaysApply: true\n---\n\n' + sec.text + '\n',
+      sources: ['claude-global'],
+      claude_coverage: '1/1',
+      in_library: false,
+      rule_id: '',
+      section_count: 1
+    });
+  }
+
+  return { items, paths: describeTargets(paths) };
+}
+
+function truncLine(s, n) {
+  const x = String(s || '').replace(/\s+/g, ' ').trim();
+  return x.length > n ? x.slice(0, n - 1) + '…' : x;
+}
+
+/**
+ * 批量导入发现到的候选规则（逐条走 createRule，单条失败不影响其余）。
+ * @param {Object[]} entries [{ slug, name, description, targets, body }]
+ * @returns {Promise<{imported:number, failed:number, results:Object[]}>}
+ */
+async function importRules(store, dataDir, entries) {
+  const results = [];
+  let imported = 0, failed = 0;
+  for (const e of entries || []) {
+    try {
+      const input = validateRuleInput(e);
+      if (input.error) throw new Error(input.error);
+      await createRule(store, dataDir, input);
+      imported++;
+      results.push({ slug: input.slug, ok: true });
+    } catch (err) {
+      failed++;
+      results.push({ slug: String((e && e.slug) || ''), ok: false, error: String((e && e.message) || err) });
+    }
+  }
+  return { imported, failed, results };
 }
 
 // ---------------- ZCode 项目匹配 ----------------
@@ -479,16 +615,21 @@ async function upsertSyncRow(store, ruleId, target, patch) {
 /**
  * 同步一条规则到它启用的目标（先备份后幂等写；重复调用零副作用）。
  * 「重新覆盖」就是再次调用本函数。
+ * @param {Object} opts { target } 可选：只同步这一类目标（须已启用）
  * @returns {Promise<{rule:Object, results:Object[]}>}
  */
-async function syncRule(rule, ctx) {
+async function syncRule(rule, ctx, opts) {
   const store = ctx.store;
   const body = await readRuleBody(ctx.dataDir, rule.slug);
   const stamp = stampOf();
   const now = nowStr();
   const results = [];
+  const enabled = ruleTargets(rule);
+  const only = opts && opts.target;
+  const targets = only ? enabled.filter(t => t === only) : enabled;
+  if (only && !targets.length) throw new Error('该规则未启用目标：' + only);
 
-  for (const target of ruleTargets(rule)) {
+  for (const target of targets) {
     let patch;
     try {
       const r = await WRITERS[target](rule, body, ctx, stamp);
@@ -737,12 +878,13 @@ module.exports = {
   SLUG_RE, BACKUP_KEEP,
   resolvePaths, sha256,
   stripFrontmatter, extractSection, buildSectionText, buildZcodeMemoryText, memoryIndexLine,
-  mergeClaudeSection, sectionInFile,
+  mergeClaudeSection, sectionInFile, listSections, frontmatterDescription,
   projectPrefix, matchZcodeProjects,
   readRuleBody, ruleTargets,
   syncRule, checkRule,
   createRule, updateRule, deleteRule, getRule, getRuleBySlug,
   ensureSeeded, listBackups, describeTargets, validateRuleInput,
+  discoverSources, importRules,
   // 暴露给调度器与 API 的批量入口
   syncAll, checkAll
 };
