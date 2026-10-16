@@ -36,6 +36,8 @@
     queue: [],            // 当前项目的目标队列（按 sort_order 排序后渲染）
     queueProject: '',     // 队列视图当前选中的项目
     queueOverview: '',    // 最近一次评估的整体架构关系说明（会话内横幅展示）
+    rules: { items: [], targets: [], labels: {}, paths: {} },   // 规则同步（v1.9）
+    ruleBackups: { items: [], backupRoot: '' },
     loading: false,
     online: true
   };
@@ -231,7 +233,8 @@
       up: '<path d="M12 19V5M5 12l7-7 7 7"/>',
       down: '<path d="M12 5v14M19 12l-7 7-7-7"/>',
       flag: '<path d="M6 21V4"/><path d="M6 4h12.5l-2.6 3.5L18.5 11H6"/>',
-      gauge: '<path d="M4 15a8 8 0 0 1 16 0"/><path d="M12 15l3.5-3.5"/><circle cx="12" cy="15" r="1.5"/>'
+      gauge: '<path d="M4 15a8 8 0 0 1 16 0"/><path d="M12 15l3.5-3.5"/><circle cx="12" cy="15" r="1.5"/>',
+      cube: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>'
     };
     return P + (M[name] || '') + '</svg>';
   }
@@ -320,6 +323,11 @@
           state.analysis.ctxPreview = a.ctxPreview;
         }
         renderAnalysis();
+      } else if (v === 'rules') {
+        const [r, b] = await Promise.all([api('/api/rules'), api('/api/rules/backups')]);
+        if (stale()) return;
+        state.rules = r; state.ruleBackups = b;
+        renderRules();
       } else if (v === 'settings') {
         const [s, n] = await Promise.all([api('/api/settings'), api('/api/night/runs')]);
         if (stale()) return;
@@ -356,7 +364,7 @@
     state.view = v;
     $$('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === v));
     $$('.tab-item').forEach(n => n.classList.toggle('active', n.dataset.view === v));
-    ['dashboard', 'projects', 'commits', 'tasks', 'queue', 'architecture', 'analysis', 'settings'].forEach(k => {
+    ['dashboard', 'projects', 'commits', 'tasks', 'queue', 'architecture', 'analysis', 'rules', 'settings'].forEach(k => {
       const el = $('#view-' + k);
       if (el) el.classList.toggle('hide', k !== v);
     });
@@ -1220,6 +1228,199 @@
     }
 
     renderInto(host, html);
+  }
+
+  // ---------------- 渲染：规则同步（v1.9）----------------
+  const RULE_STATUS = {
+    'in-sync': { cls: 'pill-ok', label: '一致' },
+    'drift': { cls: 'pill-danger', label: '漂移' },
+    'missing': { cls: 'pill-p1', label: '缺失' },
+    'unmatched': { cls: '', label: '未匹配' },
+    'pending': { cls: '', label: '未同步' },
+    'error': { cls: 'pill-danger', label: '出错' }
+  };
+  function ruleStatusPill(st) {
+    const d = RULE_STATUS[st] || RULE_STATUS['pending'];
+    return '<span class="pill ' + d.cls + '">' + d.label + '</span>';
+  }
+
+  function renderRules() {
+    const host = $('#view-rules');
+    const rs = state.rules || { items: [], targets: [], labels: {}, paths: {} };
+    const items = rs.items || [];
+    const labels = rs.labels || {};
+
+    // 状态计数（漂移即告警，>0 醒目）
+    const counts = {};
+    items.forEach(r => Object.values(r.syncs || {}).forEach(s => { counts[s.status] = (counts[s.status] || 0) + 1; }));
+
+    let html = '<div class="page-head"><div>' +
+      '<div class="page-title">规则同步</div>' +
+      '<div class="page-sub">核心工作法则单一可信源 → Claude / CodeBuddy / ZCode 三目标分发 → 漂移监控（同步先备份、逐字节幂等）</div>' +
+      '</div><div class="head-actions">' +
+      '<button class="btn btn-sm" id="btnRulesCheck">' + icon('search', 15) + ' 漂移检测</button>' +
+      '<button class="btn btn-sm" id="btnRulesSync">' + icon('refresh', 15) + ' 全量同步</button>' +
+      '<button class="btn btn-primary btn-sm" id="btnRuleNew">' + icon('plus', 15) + ' 新建规则</button>' +
+      '</div></div>';
+
+    if (items.length) {
+      html += '<div class="row-wrap mb16">' +
+        Object.keys(RULE_STATUS).filter(k => k !== 'error').map(k => {
+          const n = counts[k] || 0;
+          if (!n && k !== 'drift') return '';
+          const d = RULE_STATUS[k];
+          const warn = k === 'drift' && n > 0;
+          return '<span class="pill ' + d.cls + '" style="' + (warn ? 'font-weight:650' : '') + '">' + d.label + ' ' + n + '</span>';
+        }).join('') +
+        '</div>';
+    }
+
+    if (!items.length) {
+      html += '<div class="glass card mb16">' + emptyState('还没有规则。首次启动会自动导入本机蓝本（先建分支，验收后才合并 main）；也可以手动新建。') + '</div>';
+    }
+
+    // 规则卡片 = 规则 × 目标状态矩阵
+    items.forEach(rule => {
+      const syncs = rule.syncs || {};
+      const cells = (rs.targets || []).map(t => {
+        const s = syncs[t];
+        let inner;
+        if (!s) {
+          const enabled = String(rule.targets || '').split(',').map(x => x.trim()).includes(t);
+          inner = enabled
+            ? ruleStatusPill('pending') + '<div class="muted mt8" style="font-size:11.5px">尚未同步</div>' +
+              '<div class="mt8"><button class="btn btn-sm" data-rtarget-sync="' + t + '" data-rule="' + esc(rule.id) + '">' + icon('play', 13) + ' 同步</button></div>'
+            : '<span class="pill">未启用</span>';
+        } else {
+          let extra = '';
+          if (s.error) extra += '<div class="muted mt8" style="font-size:11.5px;color:var(--danger)">' + esc(s.error) + '</div>';
+          // zcode unmatched 明细：哪个项目没匹配上、为什么（不猜测、零写入）
+          if (s.status === 'unmatched' && s.detail && Array.isArray(s.detail.unmatched) && s.detail.unmatched.length) {
+            extra += '<div class="muted mt8" style="font-size:11.5px">' +
+              s.detail.unmatched.map(u => '· ' + esc(u.name || '') + '：' + esc(u.reason || '')).join('<br>') + '</div>';
+          }
+          inner = ruleStatusPill(s.status) +
+            '<div class="muted mt8" style="font-size:11.5px">' +
+            (s.synced_at ? '同步于 ' + esc(relTime(s.synced_at)) : '未同步') +
+            (s.checked_at ? ' · 检测于 ' + esc(relTime(s.checked_at)) : '') + '</div>' +
+            extra +
+            '<div class="mt8"><button class="btn btn-sm" data-rtarget-sync="' + t + '" data-rule="' + esc(rule.id) + '" title="重新覆盖（先备份后幂等写）">' + icon('refresh', 13) + ' 同步</button></div>';
+        }
+        return '<div class="glass" style="padding:12px;border-radius:12px">' +
+          '<div class="row mb8"><span style="font-size:12.5px;font-weight:600">' + esc(labels[t] || t) + '</span></div>' + inner + '</div>';
+      }).join('');
+      html += '<div class="glass card mb16">' +
+        '<div class="card-head">' + icon('cube', 17) + '<span class="card-title">' + esc(rule.name) + '</span>' +
+        (String(rule.enabled) === '1' ? '' : '<span class="pill">已停用</span>') +
+        '<span class="spacer"></span>' +
+        '<span class="mono muted" style="font-size:11px" title="正文内容哈希">' + esc(String(rule.content_hash || '').slice(0, 10)) + '</span>' +
+        '<button class="btn btn-sm" data-rulesync="' + esc(rule.id) + '">' + icon('refresh', 14) + ' 同步</button>' +
+        '<button class="btn btn-icon btn-sm" data-rule-edit="' + esc(rule.id) + '" title="编辑" aria-label="编辑规则">' + icon('edit', 14) + '</button>' +
+        '<button class="btn btn-icon btn-sm btn-danger" data-rule-del="' + esc(rule.id) + '" title="删除" aria-label="删除规则">' + icon('trash', 14) + '</button>' +
+        '</div>' +
+        (rule.description ? '<div class="muted mb8" style="font-size:12.5px">' + esc(rule.description) + '</div>' : '') +
+        '<div class="mono muted mb12" style="font-size:11.5px">' + esc(rule.slug) + '</div>' +
+        '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr))">' + cells + '</div>' +
+        '</div>';
+    });
+
+    // 最近备份
+    const bk = state.ruleBackups || { items: [], backupRoot: '' };
+    html += '<div class="glass card mb16"><div class="card-head">' + icon('save', 17) + '<span class="card-title">最近备份</span>' +
+      '<span class="spacer"></span><button class="btn btn-sm" id="btnOpenData">' + icon('folder', 15) + ' 打开数据目录</button></div>' +
+      '<div class="hint mb8">同步只在「确实要改写」目标文件前生成快照（data/rules-backups/&lt;目标&gt;/&lt;时间戳&gt;/）；取最近一份可手工回滚。</div>';
+    if (!(bk.items || []).length) {
+      html += '<div class="muted" style="font-size:12.5px">还没有备份 —— 目标内容已一致（幂等）或尚未同步。</div>';
+    } else {
+      html += bk.items.slice(0, 10).map(b =>
+        '<div class="row-wrap" style="padding:7px 0;border-bottom:1px solid var(--glass-brd);font-size:12px">' +
+        '<span class="pill">' + esc(labels[b.target] || b.target) + '</span>' +
+        '<span class="mono">' + esc(b.stamp) + '</span>' +
+        '<span class="muted">' + b.files.length + ' 个文件</span>' +
+        '<span class="mono muted ellipsis" style="flex:1;min-width:160px">' + esc(b.path) + '</span>' +
+        '</div>').join('');
+    }
+    html += '</div>';
+
+    // 目标说明（写入边界）
+    const paths = rs.paths || {};
+    const tgtDesc = [
+      ['claude-global', '对 ~/.claude/CLAUDE.md 做 `## 规则名称` 小节级合并：不存在则文末追加，存在则只替换该小节，绝不重排、绝不动其他章节'],
+      ['codebuddy-rule', '写 ~/.codebuddy/rules/<slug>.md 整文件（含 alwaysApply frontmatter）'],
+      ['zcode-memory', '遍历 ~/.zcode/cli/memories/projects/，按受管项目目录名前缀唯一匹配 → 写 memory/<slug>.md 并在 MEMORY.md 末尾追加索引；匹配不到/不唯一 → 未匹配，零写入']
+    ];
+    html += '<div class="glass card"><div class="card-head">' + icon('grid', 17) + '<span class="card-title">同步目标</span></div>' +
+      tgtDesc.map(x => '<div class="row-wrap" style="padding:6px 0;font-size:12.5px;align-items:flex-start">' +
+        '<span class="pill" style="flex:0 0 auto">' + esc(labels[x[0]] || x[0]) + '</span>' +
+        '<span class="muted" style="flex:1;min-width:200px">' + esc(x[1]) + '</span>' +
+        '</div>').join('') +
+      '<div class="hint mt8">写的是本机 AI 工具的「全局配置目录」，不属于任何被扫描项目；被修改的文件都会先备份，且只追加/更新本工具写入的内容。</div>' +
+      '</div>';
+
+    renderInto(host, html);
+  }
+
+  /** 规则弹窗（新建 / 编辑）。编辑时先拉正文 */
+  async function openRuleModal(ruleId) {
+    let rule = null, body = '';
+    if (ruleId) {
+      try {
+        const d = await api('/api/rules/' + ruleId);
+        rule = d.rule; body = d.body || '';
+      } catch (e) { return toast('读取规则失败：' + e.message, 'err'); }
+    }
+    const rs = state.rules || { targets: [], labels: {} };
+    const enabledTargets = rule ? String(rule.targets || '').split(',').map(x => x.trim()) : (rs.targets || []).slice();
+    const html = '<div class="scrim" id="scrim"><div class="modal modal-wide">' +
+      '<div class="modal-head"><span class="modal-title">' + (rule ? '编辑规则' : '新建规则') + '</span>' +
+      '<span class="spacer"></span><button class="btn btn-icon btn-sm" id="mClose" aria-label="关闭">' + icon('close', 16) + '</button></div>' +
+      '<div class="field-row">' +
+      '<div class="field"><label class="field-label">slug（唯一标识，即正文文件名）</label>' +
+      '<input class="input mono" id="r_slug" placeholder="feature-branch-workflow" value="' + esc(rule ? rule.slug : '') + '"' + (rule ? ' disabled' : '') + '></div>' +
+      '<div class="field"><label class="field-label">规则名称（= Claude 全局里的小节标题）</label>' +
+      '<input class="input" id="r_name" placeholder="新功能开发：先建分支，验收后才合并 main" value="' + esc(rule ? rule.name : '') + '"></div>' +
+      '</div>' +
+      '<div class="field"><label class="field-label">描述</label><input class="input" id="r_desc" placeholder="一句话描述，会写进 ZCode 记忆 frontmatter 与 MEMORY.md 索引" value="' + esc(rule ? rule.description : '') + '"></div>' +
+      '<div class="field"><label class="field-label">同步目标</label><div class="row-wrap">' +
+      (rs.targets || []).map(t =>
+        '<label class="row" style="gap:6px;font-size:13.5px;cursor:pointer"><input type="checkbox" class="r_target" value="' + esc(t) + '"' +
+        (enabledTargets.includes(t) ? ' checked' : '') + '> ' + esc((rs.labels || {})[t] || t) + '</label>').join('') +
+      '</div></div>' +
+      '<div class="field"><label class="field-label">规则正文（CodeBuddy 整文件格式，需含 `## 规则名称` 小节）</label>' +
+      '<textarea class="textarea mono" id="r_body" style="min-height:260px" placeholder="---\ndescription: …\nalwaysApply: true\n---\n\n## 规则名称\n\n- …">' + esc(body) + '</textarea></div>' +
+      '<div class="set-row"><div class="set-label">启用<small>停用后不参与全量同步与漂移检测</small></div>' +
+      '<div class="set-ctrl"><label class="switch"><input type="checkbox" id="r_enabled"' + (!rule || String(rule.enabled) === '1' ? ' checked' : '') + '>' +
+      '<span class="switch-slider"></span></label></div></div>' +
+      '<div class="hint">保存只更新规则库（单一可信源），不直接改目标文件；点「同步」才会分发。修改名称后旧标题小节不会被自动删除（工具绝不清理用户文件中的其他内容）。</div>' +
+      '<div class="modal-foot"><button class="btn" id="mCancel">取消</button>' +
+      '<button class="btn btn-primary" id="mSave">' + icon('save', 15) + ' 保存</button></div>' +
+      '</div></div>';
+    $('#modalHost').innerHTML = html;
+
+    const close = () => { $('#modalHost').innerHTML = ''; };
+    $('#mClose').onclick = close;
+    $('#mCancel').onclick = close;
+    $('#scrim').onclick = (e) => { if (e.target.id === 'scrim') close(); };
+    $('#mSave').onclick = async () => {
+      const payload = {
+        name: $('#r_name').value.trim(),
+        description: $('#r_desc').value.trim(),
+        targets: $$('.r_target').filter(x => x.checked).map(x => x.value),
+        enabled: $('#r_enabled').checked ? 1 : 0,
+        body: $('#r_body').value
+      };
+      if (!rule) payload.slug = $('#r_slug').value.trim();
+      if (!payload.name) return toast('请填写规则名称', 'err');
+      if (!rule && !payload.slug) return toast('请填写 slug', 'err');
+      if (!payload.targets.length) return toast('至少选择一个同步目标', 'err');
+      try {
+        if (rule) await api('/api/rules/' + rule.id, { method: 'PUT', body: payload });
+        else await api('/api/rules', { method: 'POST', body: payload });
+        close();
+        toast('规则已保存（尚未分发，点「同步」写入目标）', 'ok');
+        refreshAll('rules');
+      } catch (e) { toast('保存失败：' + e.message, 'err'); }
+    };
   }
 
   // ---------------- 渲染：设置 ----------------
@@ -2217,6 +2418,71 @@
         if (raw) raw.classList.toggle('hide');
         return;
       }
+      // ===== 规则同步（v1.9）=====
+      if (el('#btnRulesSync')) {
+        const btn = el('#btnRulesSync');
+        btn.disabled = true; const old = btn.innerHTML; btn.innerHTML = '同步中…';
+        try {
+          const r = await api('/api/rules/sync', { method: 'POST' });
+          const its = r.items || [];
+          const okN = its.filter(x => x.ok).length;
+          toast('全量同步完成：' + okN + '/' + its.length + ' 条规则成功', okN === its.length ? 'ok' : 'err');
+          refreshAll('rules');
+        } catch (err) { toast('同步失败：' + err.message, 'err'); }
+        finally { btn.disabled = false; btn.innerHTML = old; }
+        return;
+      }
+      if (el('#btnRulesCheck')) {
+        const btn = el('#btnRulesCheck');
+        btn.disabled = true; const old = btn.innerHTML; btn.innerHTML = '检测中…';
+        try {
+          const r = await api('/api/rules/check', { method: 'POST' });
+          const cnt = {};
+          (r.items || []).forEach(it => (it.results || []).forEach(x => { cnt[x.status] = (cnt[x.status] || 0) + 1; }));
+          const drift = cnt.drift || 0, miss = cnt.missing || 0;
+          toast('检测完成：一致 ' + (cnt['in-sync'] || 0) + (drift ? '、漂移 ' + drift : '') + (miss ? '、缺失 ' + miss : '') + (drift || miss ? '（可用「同步」重新覆盖）' : ''), drift || miss ? 'err' : 'ok');
+          refreshAll('rules');
+        } catch (err) { toast('检测失败：' + err.message, 'err'); }
+        finally { btn.disabled = false; btn.innerHTML = old; }
+        return;
+      }
+      if (el('#btnRuleNew')) { openRuleModal(null); return; }
+      // 单规则同步（=「重新覆盖」，先备份后幂等写）
+      const rsy = el('[data-rulesync]');
+      if (rsy) {
+        rsy.disabled = true;
+        try {
+          const r = await api('/api/rules/' + rsy.getAttribute('data-rulesync') + '/sync', { method: 'POST' });
+          const bad = (r.results || []).filter(x => !x.ok);
+          toast(bad.length ? '同步完成但有失败项：' + bad.map(x => x.target).join(', ') : '同步完成（重复同步零改动）', bad.length ? 'err' : 'ok');
+          refreshAll('rules');
+        } catch (err) { toast('同步失败：' + err.message, 'err'); rsy.disabled = false; }
+        return;
+      }
+      // 单规则 × 单目标同步
+      const rts = el('[data-rtarget-sync]');
+      if (rts) {
+        rts.disabled = true;
+        try {
+          await api('/api/rules/' + rts.getAttribute('data-rule') + '/sync', { method: 'POST', body: { target: rts.getAttribute('data-rtarget-sync') } });
+          toast('目标已同步', 'ok');
+          refreshAll('rules');
+        } catch (err) { toast('同步失败：' + err.message, 'err'); rts.disabled = false; }
+        return;
+      }
+      const red = el('[data-rule-edit]');
+      if (red) { openRuleModal(red.getAttribute('data-rule-edit')); return; }
+      const rdl = el('[data-rule-del]');
+      if (rdl) {
+        const rid = rdl.getAttribute('data-rule-del');
+        const rule = ((state.rules || {}).items || []).find(x => x.id === rid);
+        if (!rule) return;
+        confirmModal('删除规则', '确定删除规则「<b>' + esc(rule.name) + '</b>」吗？<br><br>只删除规则库与同步状态；已分发到 Claude / CodeBuddy / ZCode 的副本会保留，需要时请手工清理。', async () => {
+          try { await api('/api/rules/' + rid, { method: 'DELETE' }); toast('已删除', 'ok'); refreshAll('rules'); }
+          catch (err) { toast('删除失败：' + err.message, 'err'); }
+        }, '确定删除');
+        return;
+      }
       // 编辑 / 删除项目
       const ed = el('[data-edit]');
       if (ed) {
@@ -2532,7 +2798,7 @@
     const qp = new URLSearchParams(location.search);
     const urlView = qp.get('view');
     const urlTheme = qp.get('theme');
-    if (urlView && ['dashboard', 'projects', 'commits', 'tasks', 'queue', 'architecture', 'analysis', 'settings'].indexOf(urlView) >= 0) state.view = urlView;
+    if (urlView && ['dashboard', 'projects', 'commits', 'tasks', 'queue', 'architecture', 'analysis', 'rules', 'settings'].indexOf(urlView) >= 0) state.view = urlView;
     if (urlTheme) { state.theme = urlTheme; document.documentElement.setAttribute('data-theme', urlTheme); }
 
     bindEvents();

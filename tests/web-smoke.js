@@ -66,6 +66,8 @@ function defaultRoute(url) {
   }
   if (u.startsWith('/api/tasks')) return { data: { ok: true, data: [T1] } };
   if (u.startsWith('/api/queue')) return { data: { ok: true, data: [Q1] } };
+  if (u.startsWith('/api/rules/backups')) return { data: { ok: true, data: { items: [{ target: 'claude-global', stamp: '20261016-120000', files: [{ name: 'CLAUDE.md', bytes: 123 }], path: 'rules-backups/claude-global/20261016-120000' }], backupRoot: '/tmp/data/rules-backups' } } };
+  if (u.startsWith('/api/rules')) return { data: { ok: true, data: { items: [{ id: 'r1', slug: 'feature-branch-workflow', name: '新功能开发：先建分支', description: '核心法则', targets: 'claude-global,codebuddy-rule,zcode-memory', content_hash: 'a'.repeat(64), enabled: '1', last_sync_at: '', syncs: { 'claude-global': { status: 'in-sync', synced_at: '2026-10-16 12:00:00', checked_at: '', target_path: '~/.claude/CLAUDE.md', error: '', detail: null }, 'zcode-memory': { status: 'unmatched', synced_at: '', checked_at: '', target_path: '', error: '', detail: { matched: {}, unmatched: [{ id: 'p9', name: '歧义项目', reason: '匹配到 2 个 ZCode 记忆目录，无法唯一确定，已跳过（零写入）' }] } } } }], targets: ['claude-global', 'codebuddy-rule', 'zcode-memory'], labels: { 'claude-global': 'Claude 全局', 'codebuddy-rule': 'CodeBuddy 规则', 'zcode-memory': 'ZCode 项目记忆' }, paths: { 'claude-global': '~/.claude/CLAUDE.md', 'codebuddy-rule': '~/.codebuddy/rules', 'zcode-memory': '~/.zcode/cli/memories/projects' } } } };
   if (u.startsWith('/api/settings')) return { data: { ok: true, data: SETTINGS } };
   if (u.startsWith('/api/night/runs')) return { data: { ok: true, data: [] } };
   if (u.startsWith('/api/harness')) return { data: { ok: true, data: { items: [], installedCount: 0, current: { channel: 'manual' } } } };
@@ -250,9 +252,9 @@ async function waitFor(fn, ms) {
 }
 
 (async () => {
-  // ---------- 1. 八个视图渲染冒烟 ----------
-  console.log('\n── 1. 八个视图渲染冒烟 ──');
-  const views = ['dashboard', 'projects', 'commits', 'tasks', 'queue', 'architecture', 'analysis', 'settings'];
+  // ---------- 1. 九个视图渲染冒烟 ----------
+  console.log('\n── 1. 九个视图渲染冒烟 ──');
+  const views = ['dashboard', 'projects', 'commits', 'tasks', 'queue', 'architecture', 'analysis', 'rules', 'settings'];
   for (const v of views) {
     globalErrors.length = 0;
     const env = makeEnv({ search: '?view=' + v });

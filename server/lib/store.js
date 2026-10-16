@@ -64,6 +64,15 @@ const SCHEMA = {
     'depends_on', 'ai_summary', 'dev_prompt', 'sort_order', 'assessed_at',
     'is_demo', 'created_at', 'updated_at'
   ],
+  // 规则库（Rule Sync，v1.9）：正文在 data/rules/<slug>.md，本表只存元数据
+  rules: [
+    'id', 'slug', 'name', 'description', 'targets', 'content_hash',
+    'enabled', 'last_sync_at', 'created_at', 'updated_at'
+  ],
+  rule_syncs: [
+    'id', 'rule_id', 'target', 'status', 'target_path', 'synced_hash',
+    'synced_at', 'checked_at', 'detail', 'error', 'created_at', 'updated_at'
+  ],
   settings: ['key', 'value', 'updated_at']
 };
 
@@ -76,6 +85,8 @@ const TABLE_FILE = {
   architectures: 'architectures.csv',
   analyses: 'analyses.csv',
   feature_queue: 'feature_queue.csv',
+  rules: 'rules.csv',
+  rule_syncs: 'rule_syncs.csv',
   settings: 'settings.csv'
 };
 

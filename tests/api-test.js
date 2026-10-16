@@ -1196,6 +1196,248 @@ function section(t) { console.log(`\n── ${t} ──`); }
   if (anPid) await req('DELETE', '/api/projects/' + anPid);
   await req('POST', '/api/settings', { dispatch_channel: anChanBefore || 'manual' });
 
+  // 29 规则同步（v1.9）：纯函数 —— 小节合并 / ZCode 项目匹配
+  section('29. 规则同步纯函数');
+  const rsync = require('../server/lib/rulesync');
+  {
+    const title = '核心法则测试';
+    const sec = '## ' + title + '\n\n- 规则一\n- 规则二';
+    // 文末追加
+    const base1 = '# 全局指令\n\n## 已有小节\n\n- 原内容\n';
+    const m1 = rsync.mergeClaudeSection(base1, title, sec);
+    check('mergeClaudeSection 文末追加小节', m1.indexOf('## 已有小节') < m1.indexOf('## ' + title) && m1.indexOf('- 规则一') > 0, JSON.stringify(m1).slice(0, 120));
+    check('mergeClaudeSection 追加不动已有章节', m1.indexOf('- 原内容') > 0 && m1.indexOf('- 原内容') < m1.indexOf('## ' + title));
+    // 幂等：重复合并结果不变
+    check('mergeClaudeSection 幂等', rsync.mergeClaudeSection(m1, title, sec) === m1);
+    // 只替换目标小节：其余逐字节不变
+    const sec2 = '## ' + title + '\n\n- 规则一（改）\n- 规则二\n- 新增规则三';
+    const m2 = rsync.mergeClaudeSection(m1, title, sec2);
+    const head1 = m1.slice(0, m1.indexOf('## ' + title));
+    const tail1 = m1.slice(m1.indexOf('## ' + title)).split('\n').slice(1);
+    check('mergeClaudeSection 替换只动目标小节（前缀逐字节不变）', m2.slice(0, m1.indexOf('## ' + title)) === head1);
+    check('mergeClaudeSection 替换后包含新内容', m2.indexOf('规则一（改）') > 0 && m2.indexOf('新增规则三') > 0);
+    // CRLF 保留
+    const crlfBase = '# T\r\n\r\n## A\r\n\r\n- x\r\n';
+    const crlfOut = rsync.mergeClaudeSection(crlfBase, title, sec);
+    check('mergeClaudeSection 保留 CRLF 习惯', crlfOut.includes('\r\n') && !/\r[^\n]/.test(crlfOut), JSON.stringify(crlfOut.slice(0, 80)));
+    check('mergeClaudeSection CRLF 幂等', rsync.mergeClaudeSection(crlfOut, title, sec) === crlfOut);
+    // 小节提取
+    const exSec = rsync.extractSection(m1, title);
+    check('extractSection 提取小节原文', exSec === sec, JSON.stringify(exSec));
+    check('extractSection 找不到返回 null', rsync.extractSection(m1, '不存在的小节') === null);
+    // stripFrontmatter
+    check('stripFrontmatter 剥离围栏', rsync.stripFrontmatter('---\ndescription: x\n---\n\n正文').trim() === '正文');
+  }
+  {
+    // ZCode 项目匹配：唯一 / 多命中 / 零命中 / 最长前缀消歧
+    const rsFs = require('fs');
+    const rsOs = require('os');
+    const rsPath = require('path');
+    const zDir = rsFs.mkdtempSync(rsPath.join(rsOs.tmpdir(), 'pm-zcode-match-'));
+    for (const d of ['vibepi-aaaa11111111111', 'server-b11111111111111', 'server-b22222222222222', 'foo-bar-cccccccccccccc', 'unrelated-dddddddddddddd']) {
+      rsFs.mkdirSync(rsPath.join(zDir, d, 'memory'), { recursive: true });
+    }
+    const projects = [
+      { id: 'p1', name: 'VibePI', folder_path: '/work/VibePI', scan_enabled: '1' },
+      { id: 'p2', name: 'Server', folder_path: '/work/server', scan_enabled: '1' },
+      { id: 'p3', name: 'FooBar', folder_path: '/work/foo-bar', scan_enabled: '1' },
+      { id: 'p4', name: '未纳管', folder_path: '/work/nope', scan_enabled: '1' },
+      { id: 'p5', name: '归档项目', folder_path: '/work/vibepi2', scan_enabled: '0', status: 'archived' }
+    ];
+    const mm = rsync.matchZcodeProjects(projects, zDir);
+    check('唯一匹配成功（大小写不敏感前缀）', mm.matches.p1 && mm.matches.p1.key === 'vibepi-aaaa11111111111', JSON.stringify(mm.matches));
+    check('多目录命中记 unmatched', !mm.matches.p2 && mm.unmatched.some(u => u.id === 'p2' && /2 个/.test(u.reason)), JSON.stringify(mm.unmatched));
+    check('零命中记 unmatched', mm.unmatched.some(u => u.id === 'p4'));
+    check('最长前缀消歧（foo-bar 不被 foo 抢走）', mm.matches.p3 && mm.matches.p3.key === 'foo-bar-cccccccccccccc', JSON.stringify(mm.matches));
+    check('停用项目不参与匹配', !mm.matches.p5 && !mm.unmatched.some(u => u.id === 'p5'));
+    check('未纳管目录被忽略', !mm.matches.__x && Object.keys(mm.matches).length === 2, JSON.stringify(Object.keys(mm.matches)));
+    rsFs.rmSync(zDir, { recursive: true, force: true });
+    // 记忆文件生成（zcode 变体 + 索引行）
+    const zRule = { slug: 'demo-rule', name: '演示规则', description: '演示描述\n第二行', targets: 'zcode-memory' };
+    const zText = rsync.buildZcodeMemoryText(zRule, '## 演示规则\n\n- 条目');
+    check('zcode 记忆文本含 frontmatter 三键', zText.indexOf('name: demo-rule') >= 0 && zText.indexOf('description: 演示描述 第二行') >= 0 && zText.indexOf('type: feedback') >= 0, JSON.stringify(zText.slice(0, 160)));
+    check('zcode 记忆文本含小节正文', zText.indexOf('## 演示规则') > 0 && zText.indexOf('- 条目') > 0);
+    check('MEMORY.md 索引行格式', rsync.memoryIndexLine(zRule) === '- [演示规则](demo-rule.md) — 演示描述 第二行');
+  }
+
+  // 30 规则同步端到端：沙箱 HOME + 嵌入式服务（绝不触碰真实 ~/.claude ~/.codebuddy ~/.zcode）
+  section('30. 规则同步端到端（沙箱 HOME）');
+  {
+    const rsFs = require('fs');
+    const rsOs = require('os');
+    const rsPath = require('path');
+    const { createServer } = require('../server/server');
+
+    const sandboxHome = rsFs.mkdtempSync(rsPath.join(rsOs.tmpdir(), 'pm-rs-home-'));
+    const dataDir2 = rsFs.mkdtempSync(rsPath.join(rsOs.tmpdir(), 'pm-rs-data-'));
+    const rootBase = rsPath.basename(PROJ_ROOT).toLowerCase();
+    // 蓝本：~/.codebuddy/rules/feature-branch-workflow.md（首启导入源）
+    const blueprint = [
+      '---',
+      'description: 新功能开发必须先建分支，用户验收后才合并 main 并推送（沙箱蓝本）',
+      'alwaysApply: true',
+      '---',
+      '',
+      '# 用户全局指令（沙箱蓝本）',
+      '',
+      '## 新功能开发：先建分支，验收后才合并 main（核心法则）',
+      '',
+      '- **所有项目通用**：开发新功能必须先创建对应的 feature 分支，在分支上开发、验证、提交。',
+      '- 合并 `main` 并推送属于验收后动作，用户未验收前不得自行合并。',
+      ''
+    ].join('\n');
+    rsFs.mkdirSync(rsPath.join(sandboxHome, '.codebuddy', 'rules'), { recursive: true });
+    rsFs.writeFileSync(rsPath.join(sandboxHome, '.codebuddy', 'rules', 'feature-branch-workflow.md'), blueprint, 'utf8');
+    // ZCode 记忆目录：受管根项目唯一命中 + server 示例项目多命中（歧义）
+    const mkMem = (dirName, withMemoryMd) => {
+      const d = rsPath.join(sandboxHome, '.zcode', 'cli', 'memories', 'projects', dirName, 'memory');
+      rsFs.mkdirSync(d, { recursive: true });
+      if (withMemoryMd) rsFs.writeFileSync(rsPath.join(d, 'MEMORY.md'), '# Memory Index\n\n- [已有记忆](other-note.md) — 与本规则无关\n', 'utf8');
+      return d;
+    };
+    const memRoot = mkMem(rootBase + '-aaaa222222222222', true);
+    mkMem('server-b11111111111111', false);
+    mkMem('server-b22222222222222', false);
+
+    const oldRsHome = process.env.PM_RULESYNC_HOME;
+    process.env.PM_RULESYNC_HOME = sandboxHome;
+    let inst = null;
+    try {
+      inst = await createServer({ port: 0, baseDir: dataDir2, noBrowser: true, quiet: true });
+      const P = inst.port;
+      const req2 = (method, p, body) => new Promise((resolve, reject) => {
+        const data = body ? Buffer.from(JSON.stringify(body)) : null;
+        const rr = http.request({
+          host: '127.0.0.1', port: P, path: p, method,
+          headers: data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}
+        }, (res2) => {
+          let d = ''; res2.on('data', c => d += c);
+          res2.on('end', () => { try { resolve({ status: res2.statusCode, body: JSON.parse(d) }); } catch (e) { resolve({ status: res2.statusCode, body: { _raw: d.slice(0, 200) } }); } });
+        });
+        rr.on('error', reject);
+        if (data) rr.write(data);
+        rr.end();
+      });
+
+      const claudeFile = rsPath.join(sandboxHome, '.claude', 'CLAUDE.md');
+      const cbFile = rsPath.join(sandboxHome, '.codebuddy', 'rules', 'feature-branch-workflow.md');
+      const zcSlug = rsPath.join(memRoot, 'feature-branch-workflow.md');
+      const zcMem = rsPath.join(memRoot, 'MEMORY.md');
+      const mtimes = () => [claudeFile, cbFile, zcSlug, zcMem].map(f => {
+        try { return rsFs.statSync(f).mtimeMs; } catch (e) { return -1; }
+      });
+
+      // 首启导入：规则库来自蓝本
+      r = await req2('GET', '/api/rules');
+      check('首启自动导入蓝本规则', r.body.ok && r.body.data.items.length === 1 &&
+        r.body.data.items[0].slug === 'feature-branch-workflow', JSON.stringify(r.body).slice(0, 200));
+      const ruleId = r.body.data.items[0].id;
+      check('规则启用三个同步目标', r.body.data.items[0].targets === 'claude-global,codebuddy-rule,zcode-memory');
+      r = await req2('GET', '/api/rules/' + ruleId);
+      check('规则正文来自本机蓝本', r.body.ok && String(r.body.data.body).indexOf('沙箱蓝本') >= 0, String((r.body.data || {}).body || '').slice(0, 80));
+
+      // 第一次同步：三目标落盘
+      r = await req2('POST', '/api/rules/' + ruleId + '/sync');
+      check('首次同步成功', r.body.ok && r.body.data.results.length === 3 && r.body.data.results.every(x => x.ok),
+        JSON.stringify(r.body).slice(0, 260));
+      const claudeV1 = rsFs.existsSync(claudeFile) ? rsFs.readFileSync(claudeFile, 'utf8') : '';
+      check('claude-global 已写入小节', claudeV1.indexOf('## 新功能开发：先建分支，验收后才合并 main（核心法则）') >= 0, claudeV1.slice(0, 120));
+      check('claude-global 写入内容来自规则正文', claudeV1.indexOf('feature 分支') >= 0);
+      check('codebuddy-rule 与蓝本逐字节一致（幂等未重写）', rsFs.readFileSync(cbFile, 'utf8') === blueprint);
+      check('zcode 记忆文件已写入', rsFs.existsSync(zcSlug) && rsFs.readFileSync(zcSlug, 'utf8').indexOf('name: feature-branch-workflow') >= 0, rsFs.existsSync(zcSlug) ? rsFs.readFileSync(zcSlug, 'utf8').slice(0, 120) : '(缺失)');
+      const memMd = rsFs.readFileSync(zcMem, 'utf8');
+      check('MEMORY.md 追加索引且保留既有行', memMd.indexOf('[已有记忆]') >= 0 && memMd.indexOf('](feature-branch-workflow.md)') >= 0, memMd);
+      r = await req2('GET', '/api/rules');
+      const zcCell = (r.body.data.items[0].syncs || {})['zcode-memory'];
+      check('zcode 状态 in-sync 且 unmatched 明细含歧义项目',
+        zcCell && zcCell.status === 'in-sync' &&
+        Array.isArray(zcCell.detail && zcCell.detail.unmatched) &&
+        zcCell.detail.unmatched.some(u => /2 个/.test(u.reason || '')),
+        JSON.stringify(zcCell).slice(0, 300));
+      check('歧义 ZCode 目录零写入', !rsFs.existsSync(rsPath.join(sandboxHome, '.zcode', 'cli', 'memories', 'projects', 'server-b11111111111111', 'memory', 'feature-branch-workflow.md')) &&
+        !rsFs.existsSync(rsPath.join(sandboxHome, '.zcode', 'cli', 'memories', 'projects', 'server-b22222222222222', 'memory', 'feature-branch-workflow.md')));
+      const backupsAfterSync1 = (await req2('GET', '/api/rules/backups')).body.data.items.length;
+      check('改写过的文件生成了备份（MEMORY.md）', backupsAfterSync1 >= 1, '备份目录数 ' + backupsAfterSync1);
+
+      // 第二次同步：零副作用（mtime / 哈希断言）
+      const mtBefore = mtimes();
+      const backupDirsBefore = backupsAfterSync1;
+      await new Promise(res => setTimeout(res, 20));   // 保证 mtime 分辨率下确实可能变化
+      r = await req2('POST', '/api/rules/' + ruleId + '/sync');
+      check('第二次同步全部成功', r.body.ok && r.body.data.results.every(x => x.ok));
+      const mtAfter = mtimes();
+      check('第二次同步零文件改动（逐字节幂等）', JSON.stringify(mtBefore) === JSON.stringify(mtAfter),
+        '前 ' + JSON.stringify(mtBefore) + ' 后 ' + JSON.stringify(mtAfter));
+      check('第二次同步不新增备份', ((await req2('GET', '/api/rules/backups')).body.data.items.length) === backupDirsBefore);
+
+      // 漂移：手工改动 CLAUDE.md 小节内一行 → 检测报 drift
+      const drifted = claudeV1.replace('- 合并 `main` 并推送属于验收后动作，用户未验收前不得自行合并。',
+        '- 合并 `main` 并推送属于验收后动作（手工改动行）。');
+      check('漂移注入成功（找到目标行）', drifted !== claudeV1);
+      rsFs.writeFileSync(claudeFile, drifted, 'utf8');
+      r = await req2('POST', '/api/rules/check');
+      const cellClaude = r.body.ok && (r.body.data.items[0].results || []).find(x => x.target === 'claude-global');
+      check('检测报 drift', cellClaude && cellClaude.status === 'drift', JSON.stringify(r.body).slice(0, 260));
+      r = await req2('GET', '/api/rules');
+      check('状态矩阵读出 drift', ((r.body.data.items[0].syncs || {})['claude-global'] || {}).status === 'drift');
+
+      // 重新覆盖：恢复一致，且文件除该小节外逐字节不变
+      r = await req2('POST', '/api/rules/' + ruleId + '/sync');
+      check('重新覆盖成功', r.body.ok && r.body.data.results.every(x => x.ok));
+      const claudeV2 = rsFs.readFileSync(claudeFile, 'utf8');
+      check('重新覆盖后与首版逐字节一致', claudeV2 === claudeV1,
+        '长度 ' + claudeV1.length + ' → ' + claudeV2.length);
+      // 备份可回滚：最近一份 claude-global 备份 = 覆盖前的漂移版
+      const bkResp = await req2('GET', '/api/rules/backups');
+      const bkList = bkResp.body.data.items || [];
+      const cbkBk = bkList.find(b => b.target === 'claude-global');
+      check('覆盖前的漂移版已备份（可手工回滚）', !!cbkBk && cbkBk.files.length === 1,
+        JSON.stringify(bkList.map(b => b.target + '/' + b.stamp)));
+      if (cbkBk) {
+        // 路径以接口下发的 backupRoot 为基准（= 服务 dataDir 下的 rules-backups/<目标>/<时间戳>/）
+        const bkPath = rsPath.join(bkResp.body.data.backupRoot, cbkBk.target, cbkBk.stamp, cbkBk.files[0].name);
+        check('备份内容即漂移版', rsFs.readFileSync(bkPath, 'utf8') === drifted);
+      }
+
+      // 规则 CRUD：创建 / 重名拒绝 / 删除
+      r = await req2('POST', '/api/rules', { slug: 'test-rule', name: '测试规则', description: 'd', targets: ['codebuddy-rule'], body: '## 测试规则\n\n- 内容\n' });
+      check('新建规则成功', r.body.ok && r.body.data && r.body.data.slug === 'test-rule', JSON.stringify(r.body).slice(0, 160));
+      r = await req2('POST', '/api/rules', { slug: 'test-rule', name: 'x', targets: ['codebuddy-rule'], body: 'x' });
+      check('重复 slug 被拒绝', r.body.ok === false);
+      r = await req2('POST', '/api/rules', { slug: 'Bad_Slug', name: 'x', targets: ['codebuddy-rule'], body: 'x' });
+      check('非法 slug 被拒绝', r.body.ok === false);
+      const testRuleId = (await req2('GET', '/api/rules')).body.data.items.find(x => x.slug === 'test-rule').id;
+      r = await req2('DELETE', '/api/rules/' + testRuleId);
+      check('删除规则成功', r.body.ok && r.body.data.deleted === 1);
+      check('正文文件一并清理', !rsFs.existsSync(rsPath.join(dataDir2, 'rules', 'test-rule.md')));
+
+      // 外部接口：rules 出现在导出中
+      r = await req2('GET', '/api/export');
+      check('导出包含 rules 表', r.body.ok && Array.isArray(r.body.data.rules) && r.body.data.rules.length >= 1);
+    } finally {
+      if (inst) await inst.close();
+      if (oldRsHome === undefined) delete process.env.PM_RULESYNC_HOME;
+      else process.env.PM_RULESYNC_HOME = oldRsHome;
+      rsFs.rmSync(sandboxHome, { recursive: true, force: true });
+      rsFs.rmSync(dataDir2, { recursive: true, force: true });
+    }
+
+    // 调度器漂移检测告警（fake ctx，不连服务）
+    const { Scheduler: RsScheduler } = require('../server/lib/scheduler');
+    const rsLogs = [];
+    const rsSched = new RsScheduler({
+      config: { scan: { enabled: false }, rulesync: { checkIntervalMin: 30 } },
+      getProjects: async () => [], getTasks: async () => [],
+      store: { read: async () => [], append: async () => 1, update: async () => 1 },
+      scanAllFn: async () => [],
+      checkRulesFn: async () => ({ items: [{ rule_id: 'r1', slug: 'x', name: '规则甲', results: [{ target: 'claude-global', status: 'drift', error: '' }, { target: 'codebuddy-rule', status: 'in-sync', error: '' }] }] }),
+      log: (m) => rsLogs.push(String(m))
+    });
+    await rsSched.ruleCheckTick();
+    check('调度器漂移检测汇总进日志', rsLogs.some(l => /规则漂移检测完成/.test(l) && /漂移 1/.test(l)), rsLogs.join(' | '));
+    check('调度器对漂移逐条告警', rsLogs.some(l => /规则漂移 · 规则甲/.test(l) && /claude-global/.test(l)), rsLogs.join(' | '));
+  }
+
   // 汇总
   console.log(`通过 ${pass} 项，失败 ${fail} 项`);
   if (failures.length) {

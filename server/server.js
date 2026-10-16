@@ -41,6 +41,7 @@ const scanner = require('./lib/scanner');
 const promptLib = require('./lib/prompt');
 const dispatcher = require('./lib/dispatcher');
 const { Scheduler } = require('./lib/scheduler');
+const rulesync = require('./lib/rulesync');
 const api = require('./routes/api');
 const { nowStr, toInt, fmtDate, mapLimit } = require('./lib/util');
 
@@ -283,6 +284,8 @@ async function createServer(opts = {}) {
     store,
     config,
     configLocal: config.local || {},
+    // 规则同步的 HOME 重定向（默认 undefined → rulesync 内部按 PM_RULESYNC_HOME / os.homedir() 解析）
+    ruleSyncHome: opts.ruleSyncHome || undefined,
     themes: THEMES,
     lanToken: LAN_TOKEN,
     port: 0,
@@ -314,7 +317,12 @@ async function createServer(opts = {}) {
       apiKey: (app.configLocal || {}).apiKey
     }, opts2)),
     scanAllFn: (projects, trigger, cc) => app.withCtx(ctx => scanner.scanAll(projects, ctx, trigger, cc)),
-    analyzeFn: (projects, channel) => api.analyzeAll(app, projects, channel)
+    analyzeFn: (projects, channel) => api.analyzeAll(app, projects, channel),
+    // 规则漂移检测（只读重算）：调度器定时调用，drift/missing 逐条打日志告警
+    checkRulesFn: () => rulesync.checkAll({
+      store, dataDir: DATA_DIR, homeDir: app.ruleSyncHome,
+      getProjects: () => store.read('projects'), log
+    })
   };
 
   // 提示词同步版本（scheduler 需要同步调用）
@@ -331,6 +339,11 @@ async function createServer(opts = {}) {
   // 首次启动写入示例数据
   const seeded = await api.seedDemo(app);
   if (seeded) log('已写入示例数据（4 个示例项目 + 5 条示例任务），可在设置页一键清空');
+
+  // 首次启动导入规则库种子（规则同步 v1.9）：正文以本机蓝本为准，蓝本缺失用内置兜底
+  const ruleSeed = await rulesync.ensureSeeded(store, DATA_DIR);
+  if (ruleSeed === 'blueprint') log(`规则库已初始化：从本机蓝本导入首条规则「${rulesync.SEED_RULE.name}」`);
+  else if (ruleSeed === 'fallback') log(`规则库已初始化：未找到本机蓝本，使用内置正文导入「${rulesync.SEED_RULE.name}」`);
 
   // 启动调度器
   app.scheduler = new Scheduler({
