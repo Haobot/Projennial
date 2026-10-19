@@ -39,7 +39,7 @@
     rules: { items: [], targets: [], labels: {}, paths: {} },   // 规则同步（v1.9）
     ruleBackups: { items: [], backupRoot: '' },
     ruleDiscover: { items: null },   // 全局规则发现（null = 还没扫描过）
-    memory: { data: null, tab: 'overview', q: '', filterTool: 'all', filterKind: 'all', filterScope: 'all' }, // 记忆中心（M12.1）
+    memory: { data: null, tab: 'overview', toolTab: 'dsh', q: '', filterTool: 'all', filterKind: 'all', filterScope: 'all' }, // 记忆中心（M12.1）
     loading: false,
     online: true
   };
@@ -1692,37 +1692,49 @@
   }
 
   function memRenderTools(m) {
-    let html = '<div class="hint mb8">每个工具下方列出它读取的记忆位置（存在 / 条目数 / 只读）。标记「未找到」的位置说明该工具当前没有这份配置。</div>';
-    (m.tools || []).forEach((t) => {
-      const locs = (m.locations || []).filter((l) => (l.consumers || []).indexOf(t.id) >= 0);
-      html += '<div class="glass card mb16"><div class="card-head">' + icon('cube', 17) +
-        '<span class="card-title">' + esc(t.name) + '</span>' +
-        '<span class="pill ' + (t.installed ? 'pill-ok' : '') + '">' + (t.installed ? '已安装' : '未检测到') + '</span>' +
-        '<span class="muted" style="font-size:11.5px">' + esc(t.vendor || '') + '</span>' +
-        '<span class="spacer"></span>' +
-        '<span class="pill">' + num(t.itemCount) + ' 条可见</span>' +
-        (t.skills ? '<span class="pill">技能 ' + num(t.skills) + '</span>' : '') +
-        (t.sessionCount ? '<span class="pill">会话 ' + num(t.sessionCount) + '</span>' : '') +
-        '</div>';
-      if (!locs.length) {
-        html += '<div class="muted" style="font-size:12.5px">没有注册任何记忆位置。</div>';
-      } else {
-        locs.forEach((l) => {
-          html += '<div class="row-wrap" style="padding:6px 0;border-bottom:1px solid var(--glass-brd);align-items:flex-start">' +
-            '<span class="pill ' + (l.exists ? 'pill-ok' : '') + '" style="flex:0 0 auto;font-size:10px">' + (l.exists ? '存在' : '未找到') + '</span>' +
-            '<div style="flex:1 1 280px;min-width:0">' +
-            '<div style="font-size:12.5px;font-weight:550">' + esc(l.label) + (l.readOnly ? ' <span class="pill" style="font-size:10px">只读</span>' : '') +
-            (l.primary ? ' <span class="pill pill-info" style="font-size:10px">主来源</span>' : '') + '</div>' +
-            '<div class="mono muted ellipsis" style="font-size:11px">' + esc(l.path) + '</div>' +
-            (l.kind === 'sessions' ? '<div class="muted" style="font-size:11px">' + num(l.workspaceCount) + ' 个工作区 · ' + num(l.sessionCount) + ' 个会话/记录</div>' : '') +
-            (l.note ? '<div class="muted" style="font-size:11px">' + esc(l.note) + '</div>' : '') +
-            '</div>' +
-            (l.kind !== 'sessions' ? '<span class="pill" style="flex:0 0 auto">' + num(l.itemCount) + ' 条</span>' : '') +
-            '</div>';
-        });
-      }
-      html += '</div>';
-    });
+    const tools = m.tools || [];
+    let cur = state.memory.toolTab;
+    if (!tools.some((x) => x.id === cur)) cur = tools.length ? tools[0].id : '';
+    state.memory.toolTab = cur;
+    const t = tools.find((x) => x.id === cur) || null;
+
+    let html = '<div class="seg mb16" style="flex-wrap:wrap;max-width:100%">' +
+      tools.map((x) => '<button data-mem-tool-tab="' + esc(x.id) + '"' + (x.id === cur ? ' class="active"' : '') +
+        ' title="' + esc(x.name) + (x.installed ? '（已安装）' : '（未检测到）') + '">' +
+        esc(x.name) + (x.installed ? '' : ' ·未装') +
+        '<span style="opacity:.62;font-size:10px;margin-left:5px">' + num(x.itemCount) + '</span></button>').join('') +
+      '</div>';
+    html += '<div class="hint mb8">点上方标签切换工具（互斥）；下方只列出当前工具读取的记忆位置（存在 / 条目数 / 只读）。标记「未找到」的位置说明该工具当前没有这份配置。</div>';
+    if (!t) return html + '<div class="glass card">' + emptyState('没有可展示的工具。') + '</div>';
+
+    const locs = (m.locations || []).filter((l) => (l.consumers || []).indexOf(t.id) >= 0);
+    html += '<div class="glass card"><div class="card-head">' + icon('cube', 17) +
+      '<span class="card-title">' + esc(t.name) + '</span>' +
+      '<span class="pill ' + (t.installed ? 'pill-ok' : '') + '">' + (t.installed ? '已安装' : '未检测到') + '</span>' +
+      '<span class="muted" style="font-size:11.5px">' + esc(t.vendor || '') + '</span>' +
+      '<span class="spacer"></span>' +
+      '<span class="pill">' + num(t.itemCount) + ' 条可见</span>' +
+      (t.skills ? '<span class="pill">技能 ' + num(t.skills) + '</span>' : '') +
+      (t.sessionCount ? '<span class="pill">会话 ' + num(t.sessionCount) + '</span>' : '') +
+      '</div>';
+    if (!locs.length) {
+      html += '<div class="muted" style="font-size:12.5px">没有注册任何记忆位置。</div>';
+    } else {
+      locs.forEach((l) => {
+        html += '<div class="row-wrap" style="padding:6px 0;border-bottom:1px solid var(--glass-brd);align-items:flex-start">' +
+          '<span class="pill ' + (l.exists ? 'pill-ok' : '') + '" style="flex:0 0 auto;font-size:10px">' + (l.exists ? '存在' : '未找到') + '</span>' +
+          '<div style="flex:1 1 280px;min-width:0">' +
+          '<div style="font-size:12.5px;font-weight:550">' + esc(l.label) + (l.readOnly ? ' <span class="pill" style="font-size:10px">只读</span>' : '') +
+          (l.primary ? ' <span class="pill pill-info" style="font-size:10px">主来源</span>' : '') + '</div>' +
+          '<div class="mono muted ellipsis" style="font-size:11px">' + esc(l.path) + '</div>' +
+          (l.kind === 'sessions' ? '<div class="muted" style="font-size:11px">' + num(l.workspaceCount) + ' 个工作区 · ' + num(l.sessionCount) + ' 个会话/记录</div>' : '') +
+          (l.note ? '<div class="muted" style="font-size:11px">' + esc(l.note) + '</div>' : '') +
+          '</div>' +
+          (l.kind !== 'sessions' ? '<span class="pill" style="flex:0 0 auto">' + num(l.itemCount) + ' 条</span>' : '') +
+          '</div>';
+      });
+    }
+    html += '</div>';
     return html;
   }
 
@@ -2690,6 +2702,8 @@
       }
       const memTab = el('[data-mem-tab]');
       if (memTab) { state.memory.tab = memTab.getAttribute('data-mem-tab'); renderMemory(); return; }
+      const memToolTab = el('[data-mem-tool-tab]');
+      if (memToolTab) { state.memory.toolTab = memToolTab.getAttribute('data-mem-tool-tab'); renderMemory(); return; }
       const memItem = el('[data-mem-item]');
       if (memItem) { openMemoryDrawer(memItem.getAttribute('data-mem-item')); return; }
 

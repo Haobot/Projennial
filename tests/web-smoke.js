@@ -64,6 +64,10 @@ const MEMORY = {
       path: '~/.dsh/AGENTS.md', exists: true, consumers: ['dsh'], itemCount: 2, sessionCount: 0, workspaceCount: 0,
       readOnly: false, writable: true, primary: true, format: 'markdown', note: '', builtin: false,
       tools: { dsh: true, kimi: false, zcode: false, trae: false, codebuddy: false } },
+    { id: 'kimi-global', label: 'Kimi 全局指令', kind: 'instructions', scope: 'user', projectId: '', projectName: '',
+      path: '~/.kimi-code/AGENTS.md', exists: true, consumers: ['kimi'], itemCount: 2, sessionCount: 0, workspaceCount: 0,
+      readOnly: false, writable: true, primary: true, format: 'markdown', note: '', builtin: false,
+      tools: { dsh: false, kimi: true, zcode: false, trae: false, codebuddy: false } },
     { id: 'zcode-memory', label: 'ZCode 工作区记忆', kind: 'memory', scope: 'project', projectId: '', projectName: '',
       path: '~/.zcode/cli/memories/projects', exists: true, consumers: ['zcode'], itemCount: 3, sessionCount: 0, workspaceCount: 0,
       readOnly: true, writable: false, primary: false, format: '', note: '私有', builtin: false,
@@ -360,6 +364,19 @@ async function waitFor(fn, ms) {
     }, 3000);
     const dh = env.registry.get('drawerHost');
     check('条目详情抽屉打开并展示正文与来源', dh && dh.innerHTML.includes('正文') && dh.innerHTML.includes('~/.dsh/AGENTS.md'));
+
+    // 切到「工具」页签：互斥标签，只展示当前工具
+    const toolsTab = { closest: (sel) => (sel === '[data-mem-tab]' ? { getAttribute: () => 'tools' } : null) };
+    fire(env, 'click', { target: toolsTab, preventDefault() {} });
+    await sleep(30);
+    const host3 = env.registry.get('view-memory');
+    check('工具页签使用互斥标签', host3 && host3.innerHTML.includes('data-mem-tool-tab') && host3.innerHTML.includes('Kimi Code'));
+    check('默认只展示一个工具的位置', host3 && host3.innerHTML.includes('DSH 全局指令') && !host3.innerHTML.includes('Kimi 全局指令'));
+    const kimiTab = { closest: (sel) => (sel === '[data-mem-tool-tab]' ? { getAttribute: () => 'kimi' } : null) };
+    fire(env, 'click', { target: kimiTab, preventDefault() {} });
+    await sleep(30);
+    const host4 = env.registry.get('view-memory');
+    check('切换标签后只展示 Kimi 位置', host4 && host4.innerHTML.includes('Kimi 全局指令') && !host4.innerHTML.includes('DSH 全局指令'));
     check('记忆交互无异常', globalErrors.length === 0, globalErrors[0]);
   }
 
