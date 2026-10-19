@@ -440,6 +440,7 @@ A：设置 → AI 派发，填 OpenAI 兼容的 API 地址 + 模型名 + Key 即
 |---|---|
 | 配对 | 6 位一次性码 + 双端指纹核对；密钥存 `peers.json`（0600） |
 | 邮箱 | 4 类事件 note / handoff.request / handoff.result / peer.revoke；离线排队、自动补发、按 event id 幂等 |
+| 协作视图 | Web 侧栏「协作」：概览/收件箱/交接/目标板占位/设置，未读徽标；配对、查看交接提示词、回复回执、复制 DSH MCP 配置 |
 | 交接 | 结构化交接包（标题/说明/验收标准/约束/交付物），对端读完执行后回执（状态 + 摘要 + commit + 证据） |
 | Agent 接入 | 零依赖 MCP stdio server（7 个 `pm_*` 工具）+ CLI 降级 |
 | 安全 | 跨机只走 Peer 端口 + HMAC；本机 `/api/peer/*` 仅回环；密钥不进日志/导出 |
@@ -465,6 +466,8 @@ node server/peer-cli.js reply <eventId> done "构建通过，产物在 dist/"
 node server/peer-cli.js status
 ```
 
+> 也可以直接在 Web 界面侧栏「协作」里完成配对、收件箱查看与交接回复（M13）；CLI 适合无 UI 的服务器或脚本场景。
+>
 > CLI 与 MCP 都通过 `~/.projectmonitor/instance.json` 发现本机 PM；PM 未运行时会打印启动指引。
 > **dsh 插件内嵌的 PM 副本不注册实例、也不支持跨机** —— 请用桌面版或 CLI 实例。
 

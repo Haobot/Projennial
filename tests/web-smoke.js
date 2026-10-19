@@ -68,6 +68,18 @@ function defaultRoute(url) {
   if (u.startsWith('/api/queue')) return { data: { ok: true, data: [Q1] } };
   if (u.startsWith('/api/settings')) return { data: { ok: true, data: SETTINGS } };
   if (u.startsWith('/api/night/runs')) return { data: { ok: true, data: [] } };
+  if (u.startsWith('/api/peer/status')) return { data: { ok: true, data: {
+    enabled: true, listening: true, reason: '', port: 8788, registerInstance: true, pairingActive: false,
+    node: { nodeId: 'nd_test', name: '测试机', platform: 'darwin' },
+    peers: [{ nodeId: 'nd_peer1', name: 'Windows 工作站', platform: 'win32', urls: ['http://192.168.1.9:8788'],
+      fingerprint: 'abcd1234ef567890', pairedAt: '2026-10-19 18:00:00', lastOkAt: '2026-10-19 18:40:00',
+      protocol: 1, online: true, unread: 1, queued: 0, lastError: '' }]
+  } } };
+  if (u.startsWith('/api/peer/inbox')) return { data: { ok: true, data: { unread: 1, total: 1, messages: [{
+    eventId: 'evt_demo_1', id: 'evt_demo_1', peer: 'nd_peer1', peerName: 'Windows 工作站', kind: 'handoff.request',
+    title: 'Win 侧构建验证', preview: '跑 npm run dist 并回执产物路径', ts: '2026-10-19 18:30:00', read: false, threadId: '', replyTo: ''
+  }] } } };
+  if (u.startsWith('/api/peer/mcp-config')) return { data: { ok: true, data: { serverPath: PROJ + '/server/mcp/peer-mcp.js', instanceFile: '/tmp/instance.json', nodePath: '/usr/bin/node', env: {} } } };
   if (u.startsWith('/api/harness')) return { data: { ok: true, data: { items: [], installedCount: 0, current: { channel: 'manual' } } } };
   if (u.startsWith('/api/health')) return { data: { ok: true, data: { version: '1.8.0', node: 'v26', uptime: 1, rootDir: PROJ, dataDir: '/tmp/data' } } };
   return { data: { ok: true, data: null } };
@@ -250,9 +262,9 @@ async function waitFor(fn, ms) {
 }
 
 (async () => {
-  // ---------- 1. 八个视图渲染冒烟 ----------
-  console.log('\n── 1. 八个视图渲染冒烟 ──');
-  const views = ['dashboard', 'projects', 'commits', 'tasks', 'queue', 'architecture', 'analysis', 'settings'];
+  // ---------- 1. 九个视图渲染冒烟 ----------
+  console.log('\n── 1. 九个视图渲染冒烟 ──');
+  const views = ['dashboard', 'projects', 'commits', 'tasks', 'queue', 'architecture', 'analysis', 'peer', 'settings'];
   for (const v of views) {
     globalErrors.length = 0;
     const env = makeEnv({ search: '?view=' + v });
@@ -360,6 +372,47 @@ async function waitFor(fn, ms) {
     check('最终展示的是后发请求的结果 FRESH-BBB', html.includes('FRESH-BBB'), html.includes('STALE-AAA') ? '被过期响应 STALE-AAA 覆盖了' : html.slice(0, 200));
     check('过期响应 STALE-AAA 已被丢弃', !html.includes('STALE-AAA'));
     check('P2 无异常', globalErrors.length === 0, globalErrors[0]);
+  }
+
+  // ---------- 5. 协作视图（M13）----------
+  console.log('\n── 5. 协作视图（M13）──');
+  {
+    globalErrors.length = 0;
+    const env = makeEnv({ search: '?view=peer' });
+    run(env);
+    const rendered = await waitFor(() => {
+      const host = env.registry.get('view-peer');
+      return host && host.innerHTML.length > 60;
+    }, 5000);
+    await sleep(150);
+    const host = env.registry.get('view-peer');
+    const html = host ? host.innerHTML : '';
+    check('协作视图渲染且包含对端数据', !!rendered && (html.includes('协作') || html.includes('收件箱')) && html.includes('Windows'), html.slice(0, 180));
+    check('协作视图请求了 status + inbox',
+      env.fetchLog.some(u => u.startsWith('/api/peer/status')) && env.fetchLog.some(u => u.startsWith('/api/peer/inbox')),
+      JSON.stringify(env.fetchLog.slice(-6)));
+    const badge = env.registry.get('peerNavBadge');
+    check('侧栏未读徽标显示 1', !!badge && String(badge.textContent) === '1', 'badge=' + (badge && badge.textContent));
+    check('协作视图无未处理异常', globalErrors.length === 0, globalErrors[0]);
+  }
+  {
+    globalErrors.length = 0;
+    const route = (u) => {
+      if (u.startsWith('/api/peer/')) return { data: { ok: false, error: '跨机协作未初始化（dsh 内嵌副本不支持，请在桌面版/CLI 中操作）' } };
+      return defaultRoute(u);
+    };
+    const env = makeEnv({ search: '?view=peer', route });
+    run(env);
+    const rendered = await waitFor(() => {
+      const h = env.registry.get('view-peer');
+      return h && h.innerHTML.length > 40;
+    }, 5000);
+    await sleep(150);
+    const html = (env.registry.get('view-peer') || {}).innerHTML || '';
+    check('内嵌/未初始化时显示说明而非白屏',
+      !!rendered && (html.includes('内嵌') || html.includes('未初始化') || html.includes('不支持') || html.includes('桌面版')),
+      html.slice(0, 180));
+    check('错误态无未处理异常', globalErrors.length === 0, globalErrors[0]);
   }
 
   console.log('\n==============================================');
