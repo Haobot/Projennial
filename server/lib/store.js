@@ -83,6 +83,11 @@ const SCHEMA = {
     'id', 'item_id', 'target', 'status', 'synced_hash', 'target_path',
     'last_sync_at', 'error', 'detail', 'created_at', 'updated_at'
   ],
+  // 记忆扫描来源缓存（M12.3）：每次盘点后覆盖写，只记路径/哈希/条目数
+  memory_sources: [
+    'id', 'tool', 'location_id', 'project_id', 'scope', 'path',
+    'exists', 'item_count', 'file_hash', 'scanned_at'
+  ],
   settings: ['key', 'value', 'updated_at']
 };
 
@@ -99,6 +104,7 @@ const TABLE_FILE = {
   rule_syncs: 'rule_syncs.csv',
   memory_items: 'memory_items.csv',
   memory_targets: 'memory_targets.csv',
+  memory_sources: 'memory_sources.csv',
   settings: 'settings.csv'
 };
 

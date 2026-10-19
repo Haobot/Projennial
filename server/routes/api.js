@@ -23,6 +23,8 @@ const analyzer = require('../lib/analyzer');
 const rulesync = require('../lib/rulesync');
 const memory = require('../lib/memory');
 const memorylib = require('../lib/memorylib');
+const memorysync = require('../lib/memorysync');
+const crypto = require('crypto');
 const harness = require('../lib/harness');
 const { newId, nowStr, fmtDate, todayStr, toInt, toBool, safeJson, trunc, normPath, daysBetween, relTime, mapLimit } = require('../lib/util');
 
@@ -379,6 +381,36 @@ function ruleSyncCtx(app) {
   };
 }
 
+/** 把一次盘点结果写到 memory_sources（M12.3）：只记路径/哈希/条目数，不存正文 */
+async function persistMemorySources(app, snap) {
+  try {
+    const home = snap.homeDir || process.env.PM_MEMORY_HOME || os.homedir();
+    const now = nowStr();
+    const rows = [];
+    for (const l of snap.locations || []) {
+      if (l.kind === 'sessions') continue;
+      const key = l.id + '|' + (l.projectId || '');
+      const id = crypto.createHash('sha1').update(key).digest('hex').slice(0, 32);
+      let fileHash = '';
+      if (l.path && (l.format === 'markdown')) {
+        const abs = l.path.startsWith('~') ? path.join(home, l.path.slice(1)) : l.path;
+        try {
+          if (fs.statSync(abs).isFile()) fileHash = crypto.createHash('sha1').update(fs.readFileSync(abs)).digest('hex');
+        } catch (e) { fileHash = ''; }
+      }
+      rows.push({
+        id: id, tool: (l.consumers || [])[0] || '', location_id: l.id,
+        project_id: l.projectId || '', scope: l.scope || '', path: l.path || '',
+        exists: l.exists ? '1' : '0', item_count: String(l.itemCount || 0),
+        file_hash: fileHash, scanned_at: now
+      });
+    }
+    if (rows.length) await app.store.upsertMany('memory_sources', 'id', rows);
+  } catch (e) {
+    app.log && app.log('记忆来源缓存写入失败：' + String((e && e.message) || e));
+  }
+}
+
 // ---------------- 路由 ----------------
 async function handle(req, res, app, urlObj) {
   const method = (req.method || 'GET').toUpperCase();
@@ -415,7 +447,7 @@ async function handle(req, res, app, urlObj) {
         cap: {
           pickFolder: Object.assign({ platform: process.platform }, folderPicker.isSupported()),
           // 统一记忆盘点（M12.1）：只读、仅本机可看、结果缓存 60s
-          memory: { ok: true, readOnly: true, library: true, scanCacheSec: 60, loopbackOnly: true }
+          memory: { ok: true, readOnly: true, library: true, dispatch: true, sandbox: !!process.env.PM_MEMORY_HOME, scanCacheSec: 60, loopbackOnly: true }
         }
       });
     }
@@ -709,6 +741,7 @@ async function handle(req, res, app, urlObj) {
           await app.store.remove('memory_targets', r => memIds.indexOf(r.item_id) >= 0);
           await app.store.remove('memory_items', r => r.project_id === id);
         }
+        await app.store.remove('memory_sources', r => r.project_id === id);
         return ok(res, { deleted: n });
       }
       if (sub === 'scan' && method === 'POST') {
@@ -1270,6 +1303,7 @@ async function handle(req, res, app, urlObj) {
         const data = publicSnapshot(snap);
         data.libraryStats = await memorylib.stats(app.store);
         data.targets = { types: memorylib.TARGET_TYPES, labels: memorylib.TARGET_LABELS };
+        await persistMemorySources(app, snap);
         return ok(res, data);
       }
 
@@ -1327,6 +1361,35 @@ async function handle(req, res, app, urlObj) {
           const r = await memorylib.deleteItem(app.store, app.dataDir, id);
           return ok(res, r);
         }
+      }
+
+      // ---- 分发（M12.3）：预览 / 确认写入 / 漂移检测 ----
+      if (pathname === '/api/memory/sync/preview' && method === 'POST') {
+        const b = await readBody(req);
+        const itemsFull = await memorylib.listItemsFull(app.store, app.dataDir);
+        const ctx = { homeDir: app.memoryHome || undefined, dataDir: app.dataDir, projects: memProjects };
+        return ok(res, memorysync.preview(itemsFull, ctx, { itemIds: b.itemIds, targets: b.targets }));
+      }
+      if (pathname === '/api/memory/sync' && method === 'POST') {
+        const b = await readBody(req);
+        if (b.confirm !== true) return fail(res, '写入前需要确认：请先调用 /api/memory/sync/preview 查看 diff，再带 confirm=true 提交', 400);
+        const itemsFull = await memorylib.listItemsFull(app.store, app.dataDir);
+        const ctx = { homeDir: app.memoryHome || undefined, dataDir: app.dataDir, projects: memProjects };
+        const r = await memorysync.sync(app.store, app.dataDir, ctx, itemsFull, b);
+        return ok(res, r);
+      }
+      if (pathname === '/api/memory/sync/check' && method === 'POST') {
+        const b = await readBody(req).catch(() => ({}));
+        const itemsFull = await memorylib.listItemsFull(app.store, app.dataDir);
+        const ctx = { homeDir: app.memoryHome || undefined, dataDir: app.dataDir, projects: memProjects };
+        return ok(res, await memorysync.check(app.store, itemsFull, ctx, { itemIds: b.itemIds }));
+      }
+      if (pathname === '/api/memory/sync/status' && method === 'GET') {
+        const items = await memorylib.listItems(app.store);
+        return ok(res, {
+          items: items,
+          targets: { types: memorylib.TARGET_TYPES, labels: memorylib.TARGET_LABELS }
+        });
       }
 
       // ---- 项目视角（M12.2）：记忆覆盖 + 记忆库条目 + 会话数 ----
@@ -1426,7 +1489,7 @@ async function handle(req, res, app, urlObj) {
     // ============ 数据管理 ============
     if (pathname === '/api/export' && method === 'GET') {
       const out = {};
-      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'architectures', 'analyses', 'feature_queue', 'rules', 'rule_syncs', 'memory_items', 'memory_targets', 'settings']) {
+      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'architectures', 'analyses', 'feature_queue', 'rules', 'rule_syncs', 'memory_items', 'memory_targets', 'memory_sources', 'settings']) {
         out[t] = await app.store.read(t);
       }
       const settings = await getSettings(app);
@@ -1438,7 +1501,7 @@ async function handle(req, res, app, urlObj) {
     if (pathname === '/api/import' && method === 'POST') {
       const b = await readBody(req, 20 * 1024 * 1024);
       let n = 0;
-      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'feature_queue', 'memory_items', 'memory_targets']) {
+      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'feature_queue', 'memory_items', 'memory_targets', 'memory_sources']) {
         if (Array.isArray(b[t]) && b[t].length) { await app.store.append(t, b[t]); n += b[t].length; }
       }
       return ok(res, { imported: n });

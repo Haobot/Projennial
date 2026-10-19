@@ -230,6 +230,15 @@ async function getItem(store, dataDir, id) {
   return Object.assign({}, item, { body: await readBody(dataDir, item), targets: targets });
 }
 
+async function listItemsFull(store, dataDir) {
+  const rows = await listItems(store);
+  const out = [];
+  for (const r of rows) {
+    out.push(Object.assign({}, r, { body: await readBody(dataDir, r) }));
+  }
+  return out;
+}
+
 async function createItem(store, dataDir, input) {
   const v = validateInput(input);
   if (v.error) return { error: v.error };
@@ -385,5 +394,5 @@ module.exports = {
   SLUG_RE, MAX_BODY,
   sha256, normalizeBody, slugify, guessRisk,
   bodyFileAbs, backupDirOf, buildBodyFile, parseBodyFile, validateInput,
-  listItems, getItem, createItem, updateItem, deleteItem, adoptItems, stats
+  listItems, listItemsFull, getItem, createItem, updateItem, deleteItem, adoptItems, stats
 };

@@ -1625,6 +1625,76 @@ function section(t) { console.log(`\n── ${t} ──`); }
     check('删除后详情 404', r.status === 404 && r.body.ok === false);
   }
 
+  // 37. 记忆分发（Memory Hub，M12.3）
+  section('37. 记忆分发（M12.3）');
+  {
+    let r = await req('GET', '/api/bootstrap');
+    const sandbox = !!(r.body.data && r.body.data.cap && r.body.data.cap.memory && r.body.data.cap.memory.sandbox);
+    check('bootstrap 下发 memory.sandbox 标记（测试/实机区分）', !!r.body.data.cap.memory && typeof r.body.data.cap.memory.sandbox === 'boolean');
+
+    r = await req('POST', '/api/memory/sync/preview', {});
+    check('分发预览接口可用（只读）', r.status === 200 && r.body.ok && Array.isArray(r.body.data.items) && r.body.data.summary);
+
+    r = await req('POST', '/api/memory/sync', {});
+    check('未确认（confirm=false）的写入被拒绝', r.status === 400 && r.body.ok === false, JSON.stringify(r.body).slice(0, 160));
+
+    if (!sandbox) {
+      check('分发写盘（当前实例非沙箱 HOME，跳过）', true);
+      check('分发幂等/漂移（非沙箱跳过）', true);
+      check('项目 AGENTS.md 分发（非沙箱跳过）', true);
+    } else {
+      const fs2 = require('fs');
+      const os2 = require('os');
+      const path2 = require('path');
+      const tmpProj = fs2.mkdtempSync(path2.join(os2.tmpdir(), 'pm-api-proj-'));
+      let projectId = '';
+      try {
+        // 登记一个临时项目
+        r = await req('POST', '/api/projects', { name: 'A12 分发测试项目', folder_path: tmpProj, priority: 'P2' });
+        projectId = r.body.data && r.body.data.id;
+        check('登记分发测试项目', r.body.ok && !!projectId, JSON.stringify(r.body).slice(0, 160));
+
+        r = await req('POST', '/api/memory/library', {
+          title: '分发测试规则', slug: 'dispatch-smoke', kind: 'rule', scope: 'project', project_id: projectId,
+          body: '- 分发冒烟正文。', description: '分发测试', targets: ['dsh-global', 'project-agents']
+        });
+        const libId = r.body.data && r.body.data.id;
+        check('创建带分发目标的记忆', r.body.ok && !!libId, JSON.stringify(r.body).slice(0, 160));
+
+        r = await req('POST', '/api/memory/sync/preview', { itemIds: [libId] });
+        const preview = r.body.data || { items: [] };
+        const expect = {};
+        preview.items.forEach((x) => { expect[x.key] = x.beforeHash; });
+        const actions = preview.items.map((x) => x.target + ':' + x.action);
+        check('预览给出目标动作', preview.items.length === 2 &&
+          preview.items.every((x) => x.action === 'create' || x.action === 'append'), JSON.stringify(actions));
+
+        r = await req('POST', '/api/memory/sync', { itemIds: [libId], confirm: true, expect: expect });
+        check('确认后写入 2 个目标', r.body.ok && r.body.data.written === 2, JSON.stringify(r.body).slice(0, 200));
+        const sandboxHome = process.env.PM_MEMORY_HOME || '';
+        check('DSH 全局文件已写入沙箱 HOME', !!sandboxHome && fs2.existsSync(path2.join(sandboxHome, '.dsh', 'AGENTS.md')) &&
+          fs2.readFileSync(path2.join(sandboxHome, '.dsh', 'AGENTS.md'), 'utf8').indexOf('分发测试规则') >= 0);
+        check('项目 AGENTS.md 已写入', fs2.existsSync(path2.join(tmpProj, 'AGENTS.md')) &&
+          fs2.readFileSync(path2.join(tmpProj, 'AGENTS.md'), 'utf8').indexOf('分发测试规则') >= 0);
+
+        r = await req('POST', '/api/memory/sync', { itemIds: [libId], confirm: true });
+        check('重复分发零写入（幂等）', r.body.ok && r.body.data.written === 0, JSON.stringify(r.body).slice(0, 160));
+
+        const dshFile = path2.join(sandboxHome, '.dsh', 'AGENTS.md');
+        fs2.writeFileSync(dshFile, fs2.readFileSync(dshFile, 'utf8').replace('分发冒烟正文', '被外部改过'));
+        r = await req('POST', '/api/memory/sync/check', { itemIds: [libId] });
+        const driftRow = (r.body.data.items || []).find((x) => x.target === 'dsh-global');
+        check('手动改动后检测为 drift', r.body.ok && driftRow && driftRow.status === 'drift', JSON.stringify(driftRow));
+        r = await req('POST', '/api/memory/sync', { itemIds: [libId], confirm: true });
+        check('再次分发恢复内容', r.body.ok && r.body.data.written >= 1 &&
+          fs2.readFileSync(dshFile, 'utf8').indexOf('分发冒烟正文') >= 0);
+      } finally {
+        try { if (projectId) await req('DELETE', '/api/projects/' + projectId); } catch (e) { }
+        try { fs2.rmSync(tmpProj, { recursive: true, force: true }); } catch (e) { }
+      }
+    }
+  }
+
   // 汇总
   console.log(`通过 ${pass} 项，失败 ${fail} 项`);
   if (failures.length) {

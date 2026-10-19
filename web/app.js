@@ -1780,6 +1780,8 @@
       '<span class="pill pill-ok">启用 ' + num(st.enabled) + '</span>' +
       Object.keys(st.byKind || {}).map((k) => '<span class="pill">' + esc(MEM_KIND_LABEL[k] || k) + ' ' + num(st.byKind[k]) + '</span>').join('') +
       '<span class="spacer"></span>' +
+      '<button class="btn btn-sm" id="btnMemSyncCheck">' + icon('search', 15) + ' 漂移检测</button>' +
+      '<button class="btn btn-sm" id="btnMemPreviewAll">' + icon('refresh', 15) + ' 全量分发预览</button>' +
       '<button class="btn btn-primary btn-sm" id="btnMemNew">' + icon('plus', 15) + ' 新建记忆</button>' +
       '</div>';
     if (!items.length) {
@@ -1798,12 +1800,107 @@
         '</div>' +
         (String(it.enabled) === '1' ? '' : '<span class="pill" style="flex:0 0 auto">已停用</span>') +
         '<span class="pill" style="flex:0 0 auto">' + esc((lib.statuses || MEM_STATUS_LABEL)[it.status] || it.status) + '</span>' +
-        '<span class="pill ' + (tgtN ? 'pill-info' : '') + '" style="flex:0 0 auto" title="分发目标（M12.3 起生效）">目标 ' + tgtN + '</span>' +
+        memTargetStatusPills(it) +
         '<span class="muted" style="font-size:11px;flex:0 0 auto">' + esc(relTime(it.updated_at) || it.updated_at) + '</span>' +
+        (tgtN ? '<button class="btn btn-sm" data-mem-preview-item="' + esc(it.id) + '" title="预览分发 diff（不会写入）">' + icon('refresh', 13) + ' 预览分发</button>' : '') +
         '</div>';
     });
     html += '</div>';
     return html;
+  }
+
+  function memTargetStatusPills(item) {
+    const list = item.targets || [];
+    if (!list.length) return '<span class="pill" style="flex:0 0 auto">无目标</span>';
+    const count = { 'in-sync': 0, pending: 0, drift: 0, missing: 0, unmatched: 0, error: 0 };
+    for (const t of list) count[t.status] = (count[t.status] || 0) + 1;
+    return '<span class="pill ' + (count['in-sync'] ? 'pill-ok' : '') + '" style="flex:0 0 auto" title="分发目标状态（M12.3）">' +
+      '目标 ' + list.length +
+      (count['in-sync'] ? ' · 一致 ' + count['in-sync'] : '') +
+      (count.pending ? ' · 待发 ' + count.pending : '') +
+      (count.drift ? ' · 漂移 ' + count.drift : '') +
+      (count.missing ? ' · 缺失 ' + count.missing : '') +
+      (count.error ? ' · 失败 ' + count.error : '') +
+      '</span>';
+  }
+
+  async function memSyncCheck() {
+    try {
+      const r = await api('/api/memory/sync/check', { method: 'POST', body: {} });
+      const c = { 'in-sync': 0, pending: 0, drift: 0, missing: 0, unmatched: 0, error: 0 };
+      (r.items || []).forEach((x) => { c[x.status] = (c[x.status] || 0) + 1; });
+      toast('漂移检测：一致 ' + c['in-sync'] + ' · 漂移 ' + c.drift + ' · 缺失 ' + c.missing + ' · 待发 ' + c.pending +
+        (c.unmatched ? ' · 不适用 ' + c.unmatched : ''), c.drift || c.missing ? 'info' : 'ok');
+      refreshAll('memory');
+    } catch (e) { toast('漂移检测失败：' + e.message, 'err'); }
+  }
+
+  async function openSyncPreview(itemIds) {
+    let pv;
+    try {
+      pv = await api('/api/memory/sync/preview', { method: 'POST', body: { itemIds: itemIds || [] } });
+    } catch (e) { return toast('分发预览失败：' + e.message, 'err'); }
+    const items = pv.items || [];
+    const s = pv.summary || {};
+    const changes = items.filter((x) => x.action === 'create' || x.action === 'append' || x.action === 'update');
+    let html = '<div class="scrim" id="syncScrim"><div class="modal modal-wide">' +
+      '<div class="modal-head">' + icon('refresh', 18) + '<span class="modal-title">分发预览</span>' +
+      '<span class="spacer"></span><button class="btn btn-icon btn-sm" id="syncClose" aria-label="关闭">' + icon('close', 16) + '</button></div>' +
+      '<div class="hint mb8">预览不会写任何文件。确认后才会「先备份 → 原子写 → 更新分发状态」；目标在预览后若被外部改动会拒绝写入（乐观锁）。</div>' +
+      '<div class="row-wrap mb12">' +
+      '<span class="pill pill-ok">一致 ' + num(s['in-sync']) + '</span>' +
+      '<span class="pill">新建 ' + num(s.create) + '</span>' +
+      '<span class="pill">追加 ' + num(s.append) + '</span>' +
+      '<span class="pill">更新 ' + num(s.update) + '</span>' +
+      (s.skipped ? '<span class="pill">跳过 ' + num(s.skipped) + '</span>' : '') +
+      '</div>';
+    if (!items.length) {
+      html += '<div class="muted">没有可分发的目标。先在记忆库编辑条目，勾选「分发目标」。</div>';
+    }
+    items.forEach((x) => {
+      const actionLabel = { create: '新建', append: '追加', update: '更新', 'in-sync': '已一致', skipped: '跳过', error: '失败' }[x.action] || x.action;
+      const cls = x.action === 'in-sync' ? 'pill-ok' : (x.action === 'skipped' ? '' : 'pill-p2');
+      html += '<div class="glass mb12" style="padding:12px;border-radius:12px">' +
+        '<div class="row-wrap" style="align-items:flex-start">' +
+        '<span class="pill ' + cls + '" style="flex:0 0 auto">' + esc(actionLabel) + '</span>' +
+        '<div style="flex:1 1 260px;min-width:0">' +
+        '<div style="font-size:13px;font-weight:550">' + esc(x.itemTitle) + ' → ' + esc(x.targetLabel) + '</div>' +
+        '<div class="mono muted ellipsis" style="font-size:11px" title="' + esc(x.path) + '">' + esc(x.path || '') + '</div>' +
+        (x.reason ? '<div class="muted" style="font-size:11.5px">' + esc(x.reason) + '</div>' : '') +
+        '</div></div>' +
+        ((x.risk || []).length ? '<div class="row-wrap mt8">' + x.risk.map((r) => '<span class="pill pill-p1" style="font-size:10px">' + esc(r) + '</span>').join('') + '</div>' : '') +
+        (x.action !== 'in-sync' && x.action !== 'skipped'
+          ? '<div class="field mt8" style="margin-bottom:0"><label class="field-label">变更预览（上方 before → 下方 after）</label>' +
+            '<pre class="result-box" style="white-space:pre-wrap;max-height:120px;overflow:auto;font-size:11px;opacity:.72">' + esc(x.before || '（目标不存在）') + '</pre>' +
+            '<pre class="result-box" style="white-space:pre-wrap;max-height:150px;overflow:auto;font-size:11px">' + esc(x.after || '') + '</pre></div>'
+          : '') +
+        '</div>';
+    });
+    html += '<div class="modal-foot">' +
+      '<button class="btn" id="syncCancel">取消</button>' +
+      '<button class="btn btn-primary" id="syncConfirm"' + (changes.length ? '' : ' disabled') + '>' +
+      icon('download', 15) + ' 确认写入 ' + changes.length + ' 个目标</button>' +
+      '</div></div></div>';
+    $('#modalHost').innerHTML = html;
+    const close = () => { $('#modalHost').innerHTML = ''; };
+    $('#syncClose').onclick = close;
+    $('#syncCancel').onclick = close;
+    $('#syncScrim').onclick = (e) => { if (e.target.id === 'syncScrim') close(); };
+    const confirmBtn = $('#syncConfirm');
+    if (confirmBtn) {
+      confirmBtn.onclick = async () => {
+        const expect = {};
+        changes.forEach((x) => { expect[x.key] = x.beforeHash; });
+        confirmBtn.disabled = true;
+        try {
+          const r = await api('/api/memory/sync', { method: 'POST', body: { itemIds: itemIds || [], confirm: true, expect: expect } });
+          const failed = (r.items || []).filter((x) => x.action === 'error').length;
+          toast('分发完成：写入 ' + num(r.written) + ' 个文件' + (failed ? ' · 失败 ' + failed + ' 个（见状态）' : ''), failed ? 'info' : 'ok');
+          close();
+          refreshAll('memory');
+        } catch (e) { toast('分发失败：' + e.message, 'err'); confirmBtn.disabled = false; }
+      };
+    }
   }
 
   function memRenderProjects() {
@@ -2913,6 +3010,10 @@
       }
       const memTab = el('[data-mem-tab]');
       if (memTab) { state.memory.tab = memTab.getAttribute('data-mem-tab'); renderMemory(); return; }
+      if (el('#btnMemSyncCheck')) { await memSyncCheck(); return; }
+      if (el('#btnMemPreviewAll')) { await openSyncPreview([]); return; }
+      const memPreviewItem = el('[data-mem-preview-item]');
+      if (memPreviewItem) { await openSyncPreview([memPreviewItem.getAttribute('data-mem-preview-item')]); return; }
       if (el('#btnMemNew')) { openMemoryEditor(null); return; }
       const memLibItem = el('[data-mem-lib-item]');
       if (memLibItem) { openMemoryEditor(memLibItem.getAttribute('data-mem-lib-item')); return; }

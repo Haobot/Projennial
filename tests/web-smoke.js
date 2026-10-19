@@ -129,6 +129,9 @@ function defaultRoute(url) {
   if (u.startsWith('/api/rules/backups')) return { data: { ok: true, data: { items: [{ target: 'claude-global', stamp: '20261016-120000', files: [{ name: 'CLAUDE.md', bytes: 123 }], path: 'rules-backups/claude-global/20261016-120000' }], backupRoot: '/tmp/data/rules-backups' } } };
   if (u.startsWith('/api/rules/discover')) return { data: { ok: true, data: { items: [{ slug: 'auto-commit-and-push', name: '提交与推送：测试成功即自动提交并推送', description: 'd', body: 'x', sources: ['claude-global', 'codebuddy-rule'], claude_coverage: '2/2', in_library: false, rule_id: '', section_count: 2 }], paths: {} } } };
   if (u.startsWith('/api/rules')) return { data: { ok: true, data: { items: [{ id: 'r1', slug: 'feature-branch-workflow', name: '新功能开发：先建分支', description: '核心法则', targets: 'claude-global,codebuddy-rule,zcode-memory', content_hash: 'a'.repeat(64), enabled: '1', last_sync_at: '', syncs: { 'claude-global': { status: 'in-sync', synced_at: '2026-10-16 12:00:00', checked_at: '', target_path: '~/.claude/CLAUDE.md', error: '', detail: null }, 'zcode-memory': { status: 'unmatched', synced_at: '', checked_at: '', target_path: '', error: '', detail: { matched: {}, unmatched: [{ id: 'p9', name: '歧义项目', reason: '匹配到 2 个 ZCode 记忆目录，无法唯一确定，已跳过（零写入）' }] } } } }], targets: ['claude-global', 'codebuddy-rule', 'zcode-memory'], labels: { 'claude-global': 'Claude 全局', 'codebuddy-rule': 'CodeBuddy 规则', 'zcode-memory': 'ZCode 项目记忆' }, paths: { 'claude-global': '~/.claude/CLAUDE.md', 'codebuddy-rule': '~/.codebuddy/rules', 'zcode-memory': '~/.zcode/cli/memories/projects' } } } };
+  if (u.startsWith('/api/memory/sync/preview')) return { data: { ok: true, data: { items: [{ key: 'lib1|shared-agents', itemId: 'lib1', itemTitle: '提交前必须跑全量测试', target: 'shared-agents', targetLabel: '共享 agents 指令（~/.agents/AGENTS.md）', action: 'append', path: '~/.agents/AGENTS.md', before: '', after: '## 提交前必须跑全量测试\n\n- 正文', risk: ['将写入本机 AI 工具全局文件'], beforeHash: 'h-before', managedHash: 'h-m' }], summary: { create: 0, append: 1, update: 0, 'in-sync': 0, skipped: 0 } } } };
+  if (u.startsWith('/api/memory/sync/check')) return { data: { ok: true, data: { items: [{ itemId: 'lib1', target: 'shared-agents', status: 'drift', path: '~/.agents/AGENTS.md' }] } } };
+  if (u.startsWith('/api/memory/sync')) return { data: { ok: true, data: { written: 1, items: [{ key: 'lib1|shared-agents', action: 'append' }], summary: {} } } };
   if (u.startsWith('/api/memory/library/adopt')) return { data: { ok: true, data: { created: 1, skipped: 0, failed: 0, items: [{ id: 'lib1' }] } } };
   if (u.startsWith('/api/memory/library/')) return { data: { ok: true, data: MEMORY_LIB_ITEM } };
   if (u.startsWith('/api/memory/library')) return { data: { ok: true, data: { items: [MEMORY_LIB_ITEM], stats: { total: 1, enabled: 1, byKind: { instruction: 1 }, byScope: { user: 1 }, byStatus: { active: 1 } }, targets: { types: ['shared-agents', 'dsh-global'], labels: { 'shared-agents': '共享 agents 指令（~/.agents/AGENTS.md）', 'dsh-global': 'DSH 全局' } }, kinds: { rule: '规则', instruction: '指令', skill: '技能', note: '笔记', project: '项目事实' }, scopes: { user: '用户级', shared: '共享', project: '项目级' }, statuses: { draft: '草稿', active: '生效中', archived: '已归档' } } } };
@@ -410,6 +413,24 @@ async function waitFor(fn, ms) {
     fire(env, 'click', { target: libRow, preventDefault() {} });
     await sleep(40);
     check('编辑弹窗打开并带出标题/正文', !!env.registry.get('memTitle') && env.registry.get('memTitle').value === '提交前必须跑全量测试' && !!env.registry.get('memBody'));
+
+    // 分发：预览弹窗 → 确认写入
+    const pvBtn = { closest: (sel) => (sel === '[data-mem-preview-item]' ? { getAttribute: () => 'lib1' } : null) };
+    fire(env, 'click', { target: pvBtn, preventDefault() {} });
+    await waitFor(() => env.registry.get('syncConfirm'), 3000);
+    const modal = env.registry.get('modalHost');
+    check('分发预览弹窗打开并展示 diff/风险', !!env.registry.get('syncConfirm') && modal.innerHTML.includes('分发预览') &&
+      modal.innerHTML.includes('共享 agents 指令') && modal.innerHTML.includes('将写入本机 AI 工具全局文件'));
+    const confirm = env.registry.get('syncConfirm');
+    await confirm.onclick();
+    await sleep(40);
+    check('确认预览后调用 /api/memory/sync 写入', env.fetchLog.some((u) => u.indexOf('/api/memory/sync') === 0 &&
+      u.indexOf('/api/memory/sync/') !== 0), JSON.stringify(env.fetchLog.slice(-5)));
+    // 漂移检测
+    const checkBtn = { closest: (sel) => (sel === '#btnMemSyncCheck' ? {} : null) };
+    fire(env, 'click', { target: checkBtn, preventDefault() {} });
+    await sleep(40);
+    check('漂移检测调用 /api/memory/sync/check', env.fetchLog.some((u) => u.indexOf('/api/memory/sync/check') === 0));
 
     // 项目页签：项目级载体 + 会话数
     const projTab = { closest: (sel) => (sel === '[data-mem-tab]' ? { getAttribute: () => 'projects' } : null) };

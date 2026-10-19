@@ -20,6 +20,7 @@ const crypto = require('crypto');
 const memory = require('../server/lib/memory');
 const memorylib = require('../server/lib/memorylib');
 const { Store } = require('../server/lib/store');
+const memorysync = require('../server/lib/memorysync');
 
 let pass = 0, fail = 0;
 const failures = [];
@@ -261,6 +262,96 @@ function treeStamp(root) {
         check('删除后 targets 级联清空', !(await store.read('memory_targets')).some((t) => t.item_id === item.id));
       } finally {
         fs.rmSync(libRoot, { recursive: true, force: true });
+      }
+    }
+
+    section('12. 分发适配器（M12.3）');
+    {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-mem-sync-'));
+      const home = path.join(root, 'home');
+      const projectDir = path.join(root, 'proj');
+      const dataDir = path.join(root, 'data');
+      fs.mkdirSync(home, { recursive: true });
+      fs.mkdirSync(projectDir, { recursive: true });
+      fs.mkdirSync(path.join(projectDir, '.git'), { recursive: true });
+      fs.mkdirSync(path.join(home, '.dsh'), { recursive: true });
+      fs.writeFileSync(path.join(home, '.dsh', 'AGENTS.md'), '# 手工头部\n\n## 用户自定义小节\n\n- 不要动我。\n');
+      const store = new Store(dataDir, path.join(root, 'backups'));
+      const ctx = { homeDir: home, dataDir: dataDir, projects: [{ id: 'p1', name: '项目一', folder_path: projectDir }] };
+      try {
+        const r1 = await memorylib.createItem(store, dataDir, {
+          title: '提交前跑全量测试', kind: 'rule', scope: 'user',
+          targets: ['dsh-global', 'shared-agents', 'codebuddy-rule'],
+          body: '- 任何提交前先跑全量测试。', description: '测试纪律'
+        });
+        check('创建带 3 个分发目标的记忆', !r1.error && (r1.item.targets || []).length === 3, JSON.stringify(r1.error || ''));
+        const r2 = await memorylib.createItem(store, dataDir, {
+          title: '项目专属约定', kind: 'project', scope: 'project', project_id: 'p1',
+          targets: ['project-agents', 'project-agents-skills'],
+          body: '- 本项目用 npm run test。', description: '项目约定'
+        });
+        check('创建项目级记忆', !r2.error && r2.item.project_id === 'p1', JSON.stringify(r2.error || ''));
+        const item1 = r1.item, item2 = r2.item;
+        let itemsFull = await memorylib.listItemsFull(store, dataDir);
+
+        let pv = memorysync.preview(itemsFull, ctx, { itemIds: [item1.id] });
+        const byTarget = {};
+        for (const x of pv.items) byTarget[x.target] = x;
+        check('预览返回目标与动作', !!byTarget['dsh-global'] && !!byTarget['shared-agents'] && !!byTarget['codebuddy-rule']);
+        check('预览动作：dsh 追加 / shared 新建 / codebuddy 新建',
+          byTarget['dsh-global'].action === 'append' && byTarget['shared-agents'].action === 'create' && byTarget['codebuddy-rule'].action === 'create',
+          JSON.stringify(pv.summary));
+        check('预览带 before/after diff 与风险', typeof byTarget['dsh-global'].before === 'string' &&
+          byTarget['dsh-global'].after.indexOf('## 提交前跑全量测试') >= 0 && byTarget['dsh-global'].risk.length > 0);
+
+        const pv2 = memorysync.preview(itemsFull, ctx, { itemIds: [item1.id] });
+        const expect = {};
+        for (const x of pv2.items) expect[x.key] = x.beforeHash;
+        const sr = await memorysync.sync(store, dataDir, ctx, itemsFull, { itemIds: [item1.id], confirm: true, expect: expect });
+        check('确认写入 3 个目标', sr.written >= 3, JSON.stringify(sr.summary));
+        const dshFile = path.join(home, '.dsh', 'AGENTS.md');
+        const dshText = fs.readFileSync(dshFile, 'utf8');
+        check('dsh 全局文件追加小节且保留手工内容', dshText.indexOf('# 手工头部') >= 0 && dshText.indexOf('不要动我') >= 0 && dshText.indexOf('## 提交前跑全量测试') >= 0);
+        check('shared-agents 文件新建', fs.existsSync(path.join(home, '.agents', 'AGENTS.md')) &&
+          fs.readFileSync(path.join(home, '.agents', 'AGENTS.md'), 'utf8').indexOf('提交前跑全量测试') >= 0);
+        check('codebuddy 规则整文件写入（含 frontmatter）', fs.readFileSync(path.join(home, '.codebuddy', 'rules', item1.slug + '.md'), 'utf8').indexOf('alwaysApply: true') >= 0);
+        check('targets 标记 in-sync', (await store.read('memory_targets')).filter((t) => t.item_id === item1.id && t.status === 'in-sync').length === 3);
+        check('写前生成了备份', fs.existsSync(path.join(dataDir, 'memory-backups', 'sync')) &&
+          fs.readdirSync(path.join(dataDir, 'memory-backups', 'sync')).length >= 1);
+
+        const snapshot = fs.statSync(dshFile).mtimeMs;
+        const pvIdem = memorysync.preview(itemsFull, ctx, { itemIds: [item1.id] });
+        check('再次预览全部 in-sync', pvIdem.items.every((x) => x.action === 'in-sync'), JSON.stringify(pvIdem.summary));
+        const srIdem = await memorysync.sync(store, dataDir, ctx, itemsFull, { itemIds: [item1.id], confirm: true });
+        check('重复同步零写入（mtime 不变）', srIdem.written === 0 && fs.statSync(dshFile).mtimeMs === snapshot);
+
+        fs.writeFileSync(dshFile, fs.readFileSync(dshFile, 'utf8').replace('先跑全量测试', '先跑单元测试'));
+        const chk = await memorysync.check(store, itemsFull, ctx, { itemIds: [item1.id] });
+        const dshCheck = chk.items.find((x) => x.itemId === item1.id && x.target === 'dsh-global');
+        check('手工改动后检测为 drift', dshCheck && dshCheck.status === 'drift', JSON.stringify(dshCheck));
+        const srFix = await memorysync.sync(store, dataDir, ctx, itemsFull, { itemIds: [item1.id], confirm: true });
+        check('再次同步恢复内容', fs.readFileSync(dshFile, 'utf8').indexOf('先跑全量测试') >= 0 && srFix.written >= 1);
+
+        const pvLock = memorysync.preview(itemsFull, ctx, { itemIds: [item1.id] });
+        const dshLock = pvLock.items.find((x) => x.target === 'dsh-global');
+        fs.writeFileSync(dshFile, fs.readFileSync(dshFile, 'utf8') + '\n- 外部改动。\n');
+        const srLock = await memorysync.sync(store, dataDir, ctx, itemsFull, { itemIds: [item1.id], confirm: true, expect: { [dshLock.key]: dshLock.beforeHash } });
+        const lockRow = srLock.items.find((x) => x.target === 'dsh-global');
+        check('预览后文件被改动 -> 乐观锁拒绝写入', lockRow && lockRow.action === 'error' && /重新预览/.test(lockRow.error || ''), JSON.stringify(lockRow && lockRow.error));
+
+        const pvProj = memorysync.preview(itemsFull, ctx, { itemIds: [item2.id] });
+        const projRow = pvProj.items.find((x) => x.target === 'project-agents');
+        check('项目级预览带 git 风险提示', projRow && projRow.risk.some((x) => /git/.test(x)) && projRow.git && projRow.git.isRepo);
+        const srProj = await memorysync.sync(store, dataDir, ctx, itemsFull, { itemIds: [item2.id], confirm: true });
+        check('写入项目 AGENTS.md 与项目技能', fs.existsSync(path.join(projectDir, 'AGENTS.md')) &&
+          fs.existsSync(path.join(projectDir, '.agents', 'skills', item2.slug, 'SKILL.md')) && srProj.written === 2);
+
+        const r3 = await memorylib.createItem(store, dataDir, { title: '无项目目标', kind: 'note', scope: 'user', targets: ['project-agents'], body: 'x' });
+        itemsFull = await memorylib.listItemsFull(store, dataDir);
+        const bad = memorysync.preview(itemsFull, ctx, { itemIds: [r3.item.id] });
+        check('项目级目标未关联项目 -> skipped', bad.items.length === 1 && bad.items[0].action === 'skipped', JSON.stringify(bad.items.map((x) => x.action)));
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
       }
     }
 
