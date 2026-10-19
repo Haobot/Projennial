@@ -1527,6 +1527,43 @@ function section(t) { console.log(`\n── ${t} ──`); }
     check('调度器对漂移逐条告警', rsLogs.some(l => /规则漂移 · 规则甲/.test(l) && /claude-global/.test(l)), rsLogs.join(' | '));
   }
 
+  // 35. 统一记忆盘点（Memory Hub，M12.1，只读）
+  section('35. 统一记忆盘点（M12.1）');
+  {
+    let r = await req('GET', '/api/memory/overview');
+    check('记忆总览可读取', r.status === 200 && r.body.ok && r.body.data && Array.isArray(r.body.data.tools),
+      JSON.stringify(r.body).slice(0, 200));
+    const d = r.body.data || {};
+    check('五工具注册表', (d.tools || []).length === 5 && d.tools.every(t => t.id && t.name),
+      JSON.stringify((d.tools || []).map(t => t.id)));
+    check('位置矩阵与统计结构', Array.isArray(d.locations) && d.locations.length > 0 && d.stats &&
+      typeof d.stats.itemCount === 'number' && typeof d.stats.scannedFiles === 'number');
+    check('条目列表不含正文（按需取详情）', Array.isArray(d.items) && d.items.every(x => !Object.prototype.hasOwnProperty.call(x, 'body')));
+    check('建议结构可解释', Array.isArray(d.suggestions) && d.suggestions.every(s => s.type && s.title && s.reason && s.impact && Array.isArray(s.impact.risk)));
+    check('体检分在 0-100', d.health && Number.isFinite(d.health.score) && d.health.score >= 0 && d.health.score <= 100,
+      JSON.stringify(d.health));
+
+    r = await req('POST', '/api/memory/scan');
+    check('强制重新扫描返回最新快照', r.status === 200 && r.body.ok && r.body.data.stats &&
+      Array.isArray(r.body.data.items), JSON.stringify(r.body).slice(0, 160));
+    const fresh = r.body.data || {};
+
+    const first = (fresh.items || [])[0];
+    if (first) {
+      r = await req('GET', '/api/memory/items/' + encodeURIComponent(first.id));
+      check('条目详情返回正文', r.status === 200 && r.body.ok && typeof r.body.data.body === 'string',
+        JSON.stringify(r.body).slice(0, 160));
+    } else {
+      check('条目详情（当前无条目，跳过）', true);
+    }
+    r = await req('GET', '/api/memory/items/m_not_exist');
+    check('未知条目返回 404', r.status === 404 && r.body.ok === false);
+
+    r = await req('GET', '/api/bootstrap');
+    check('bootstrap 下发 cap.memory', r.body.ok && r.body.data.cap && r.body.data.cap.memory &&
+      r.body.data.cap.memory.readOnly === true && r.body.data.cap.memory.loopbackOnly === true);
+  }
+
   // 汇总
   console.log(`通过 ${pass} 项，失败 ${fail} 项`);
   if (failures.length) {

@@ -3,7 +3,7 @@
  * pm-web-smoke.js —— 前端最小 DOM 仿真冒烟（零第三方依赖）
  *
  * 目的：在没有浏览器的环境里，至少验证 web/app.js 的
- *   1) 8 个视图都能渲染不抛错；
+ *   1) 10 个视图都能渲染不抛错；
  *   2) P1 焦点保持（renderInto）；
  *   3) P3 抽屉关闭后的空引用守卫（派发途中按 ESC）；
  *   4) P2 refreshAll 过期响应丢弃（并发两个刷新，慢的旧响应不得覆盖新响应）。
@@ -46,6 +46,60 @@ const Q1 = { id: 'q1', project_id: 'p1', title: '功能一号', status: 'draft',
 const SETTINGS = { theme: 'oled', density: 'normal', scan_enabled: '1', dispatch_channel: 'manual',
   night_enabled: '0', api_key: 'sk-1234567890abcdef', prompt_continue: '模板A' };
 
+const MEMORY = {
+  scannedAt: '2026-10-19 12:00:00', durationMs: 42, homeDir: '/tmp/home', sandbox: true,
+  tools: [
+    { id: 'dsh', name: 'DSH', vendor: 'DeepSeek', installed: true, locations: 3, itemCount: 2, skills: 1, sessionCount: 3, workspaceCount: 1 },
+    { id: 'kimi', name: 'Kimi Code', vendor: 'Moonshot', installed: true, locations: 3, itemCount: 2, skills: 1, sessionCount: 4, workspaceCount: 2 },
+    { id: 'zcode', name: 'ZCode', vendor: 'Z.AI', installed: true, locations: 3, itemCount: 3, skills: 1, sessionCount: 0, workspaceCount: 0 },
+    { id: 'trae', name: 'TRAE', vendor: '字节跳动', installed: true, locations: 2, itemCount: 1, skills: 0, sessionCount: 0, workspaceCount: 0 },
+    { id: 'codebuddy', name: 'CodeBuddy', vendor: '腾讯', installed: true, locations: 2, itemCount: 1, skills: 0, sessionCount: 0, workspaceCount: 0 }
+  ],
+  locations: [
+    { id: 'shared-agents', label: '共享 agents 指令', kind: 'instructions', scope: 'user', projectId: '', projectName: '',
+      path: '~/.agents/AGENTS.md', exists: false, consumers: ['dsh', 'kimi'], itemCount: 0, sessionCount: 0, workspaceCount: 0,
+      readOnly: false, writable: true, primary: false, format: 'markdown', note: 'DSH/Kimi 会读', builtin: false,
+      tools: { dsh: true, kimi: true, zcode: false, trae: false, codebuddy: false } },
+    { id: 'dsh-global', label: 'DSH 全局指令', kind: 'instructions', scope: 'user', projectId: '', projectName: '',
+      path: '~/.dsh/AGENTS.md', exists: true, consumers: ['dsh'], itemCount: 2, sessionCount: 0, workspaceCount: 0,
+      readOnly: false, writable: true, primary: true, format: 'markdown', note: '', builtin: false,
+      tools: { dsh: true, kimi: false, zcode: false, trae: false, codebuddy: false } },
+    { id: 'zcode-memory', label: 'ZCode 工作区记忆', kind: 'memory', scope: 'project', projectId: '', projectName: '',
+      path: '~/.zcode/cli/memories/projects', exists: true, consumers: ['zcode'], itemCount: 3, sessionCount: 0, workspaceCount: 0,
+      readOnly: true, writable: false, primary: false, format: '', note: '私有', builtin: false,
+      tools: { dsh: false, kimi: false, zcode: true, trae: false, codebuddy: false } },
+    { id: 'dsh-sessions', label: 'DSH 会话', kind: 'sessions', scope: 'user', projectId: '', projectName: '',
+      path: '~/.dsh/sessions', exists: true, consumers: ['dsh'], itemCount: 0, sessionCount: 3, workspaceCount: 1,
+      readOnly: true, writable: false, primary: false, format: 'count', note: '', builtin: false,
+      tools: { dsh: true, kimi: false, zcode: false, trae: false, codebuddy: false } }
+  ],
+  projects: [{ id: 'p1', name: '示例项目', folderPath: '/tmp/p1', displayPath: '~/p1', zcodeMemoryCount: 3,
+    locations: [
+      { id: 'project-agents', label: '项目 AGENTS.md', path: '~/p1/AGENTS.md', exists: true, itemCount: 2 },
+      { id: 'project-claude', label: '项目 CLAUDE.md', path: '~/p1/CLAUDE.md', exists: false, itemCount: 0 }
+    ] }],
+  items: [
+    { id: 'm1', locationId: 'dsh-global', locationLabel: 'DSH 全局指令', kind: 'section', scope: 'user', projectId: '', projectName: '',
+      title: '提交与推送：测试成功即自动提交并推送', description: '自动提交规则', preview: 'preview', bytes: 100,
+      mtime: '2026-10-19 12:00:00', path: '~/.dsh/AGENTS.md', readOnly: false, builtin: false, managedByRule: false,
+      memoryType: '', toolIds: ['dsh'], coverageTools: ['dsh'], public: false, body: 'body' },
+    { id: 'm2', locationId: 'shared-skills', locationLabel: '共享技能', kind: 'skill', scope: 'user', projectId: '', projectName: '',
+      title: 'reverse-engineer-anything', description: '逆向技能', preview: 'preview', bytes: 200,
+      mtime: '2026-10-19 12:00:00', path: '~/.agents/skills/reverse-engineer-anything/SKILL.md', readOnly: false, builtin: false,
+      managedByRule: true, memoryType: '', toolIds: ['dsh', 'kimi', 'zcode'], coverageTools: ['dsh', 'kimi', 'zcode'], public: true, body: 'body' }
+  ],
+  duplicates: [], orphans: [],
+  suggestions: [{ id: 's1', type: 'shared-home', severity: 'warn',
+    title: '建议把 1 条 DSH/Kimi 共同法则收敛到本机共享位置', reason: '~/.agents/AGENTS.md 不存在。',
+    evidence: [{ title: '提交与推送', path: '~/.dsh/AGENTS.md' }],
+    impact: { write: '~/.agents/AGENTS.md', coverage: ['dsh', 'kimi'], risk: ['ZCode / TRAE / CodeBuddy 不读该文件'] } }],
+  stats: { toolsTotal: 5, toolsInstalled: 5, locationsTotal: 4, locationsExisting: 3, itemCount: 2, itemCountAll: 2,
+    publicItemCount: 1, privateItemCount: 1, duplicateClusterCount: 0, duplicateItemCount: 0, managedItemCount: 1,
+    orphanCount: 0, scannedFiles: 7, truncated: false, warnings: 0 },
+  health: { score: 72, label: '需关注', reasons: ['DSH/Kimi 有共同法则，但缺少共享位置'], penalties: {} },
+  warnings: []
+};
+
 /** 默认路由：按路径返回 { data, delay?, status? } */
 function defaultRoute(url) {
   const u = String(url);
@@ -69,6 +123,8 @@ function defaultRoute(url) {
   if (u.startsWith('/api/rules/backups')) return { data: { ok: true, data: { items: [{ target: 'claude-global', stamp: '20261016-120000', files: [{ name: 'CLAUDE.md', bytes: 123 }], path: 'rules-backups/claude-global/20261016-120000' }], backupRoot: '/tmp/data/rules-backups' } } };
   if (u.startsWith('/api/rules/discover')) return { data: { ok: true, data: { items: [{ slug: 'auto-commit-and-push', name: '提交与推送：测试成功即自动提交并推送', description: 'd', body: 'x', sources: ['claude-global', 'codebuddy-rule'], claude_coverage: '2/2', in_library: false, rule_id: '', section_count: 2 }], paths: {} } } };
   if (u.startsWith('/api/rules')) return { data: { ok: true, data: { items: [{ id: 'r1', slug: 'feature-branch-workflow', name: '新功能开发：先建分支', description: '核心法则', targets: 'claude-global,codebuddy-rule,zcode-memory', content_hash: 'a'.repeat(64), enabled: '1', last_sync_at: '', syncs: { 'claude-global': { status: 'in-sync', synced_at: '2026-10-16 12:00:00', checked_at: '', target_path: '~/.claude/CLAUDE.md', error: '', detail: null }, 'zcode-memory': { status: 'unmatched', synced_at: '', checked_at: '', target_path: '', error: '', detail: { matched: {}, unmatched: [{ id: 'p9', name: '歧义项目', reason: '匹配到 2 个 ZCode 记忆目录，无法唯一确定，已跳过（零写入）' }] } } } }], targets: ['claude-global', 'codebuddy-rule', 'zcode-memory'], labels: { 'claude-global': 'Claude 全局', 'codebuddy-rule': 'CodeBuddy 规则', 'zcode-memory': 'ZCode 项目记忆' }, paths: { 'claude-global': '~/.claude/CLAUDE.md', 'codebuddy-rule': '~/.codebuddy/rules', 'zcode-memory': '~/.zcode/cli/memories/projects' } } } };
+  if (u.startsWith('/api/memory/overview') || u.startsWith('/api/memory/scan')) return { data: { ok: true, data: MEMORY } };
+  if (u.startsWith('/api/memory/items/')) return { data: { ok: true, data: Object.assign({}, MEMORY.items[0], { body: '# 提交与推送\n\n正文内容' }) } };
   if (u.startsWith('/api/settings')) return { data: { ok: true, data: SETTINGS } };
   if (u.startsWith('/api/night/runs')) return { data: { ok: true, data: [] } };
   if (u.startsWith('/api/harness')) return { data: { ok: true, data: { items: [], installedCount: 0, current: { channel: 'manual' } } } };
@@ -254,8 +310,8 @@ async function waitFor(fn, ms) {
 
 (async () => {
   // ---------- 1. 九个视图渲染冒烟 ----------
-  console.log('\n── 1. 九个视图渲染冒烟 ──');
-  const views = ['dashboard', 'projects', 'commits', 'tasks', 'queue', 'architecture', 'analysis', 'rules', 'settings'];
+  console.log('\n── 1. 十个视图渲染冒烟 ──');
+  const views = ['dashboard', 'projects', 'commits', 'tasks', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'settings'];
   for (const v of views) {
     globalErrors.length = 0;
     const env = makeEnv({ search: '?view=' + v });
@@ -268,6 +324,43 @@ async function waitFor(fn, ms) {
     await sleep(80);
     check('渲染 ' + v + ' 不抛错且有内容', !err && rendered && globalErrors.length === 0,
       (err && err.message) || (globalErrors[0] || '未渲染'));
+  }
+
+  // ---------- 1b. 记忆中心：矩阵 / 工具 / 建议 / 详情抽屉 ----------
+  console.log('\n── 1b. 记忆中心（M12.1）交互冒烟 ──');
+  {
+    globalErrors.length = 0;
+    const env = makeEnv({ search: '?view=memory' });
+    run(env);
+    await waitFor(() => {
+      const host = env.registry.get('view-memory');
+      return host && host.innerHTML.includes('记忆体检');
+    }, 4000);
+    const host = env.registry.get('view-memory');
+    const html = host ? host.innerHTML : '';
+    check('记忆视图渲染体检卡', html.includes('记忆体检') && html.includes('记忆中心'));
+    check('渲染「谁会看到」矩阵', html.includes('谁会看到（位置 × 工具）') && html.includes('共享 agents 指令'));
+    check('渲染项目视角', html.includes('项目视角') && html.includes('示例项目'));
+    check('渲染建议预览', html.includes('最需要关注的建议') && html.includes('收敛到本机共享位置'));
+    check('记忆视图无异常', globalErrors.length === 0, globalErrors[0]);
+
+    // 切到「条目」页签
+    const tabTarget = { closest: (sel) => (sel === '[data-mem-tab]' ? { getAttribute: () => 'items' } : null) };
+    fire(env, 'click', { target: tabTarget, preventDefault() {} });
+    await sleep(30);
+    const host2 = env.registry.get('view-memory');
+    check('切到条目页签并渲染列表', host2 && host2.innerHTML.includes('提交与推送：测试成功即自动提交并推送') && host2.innerHTML.includes('memSearch'));
+
+    // 点击条目打开详情抽屉
+    const itemTarget = { closest: (sel) => (sel === '[data-mem-item]' ? { getAttribute: () => 'm1' } : null) };
+    fire(env, 'click', { target: itemTarget, preventDefault() {} });
+    await waitFor(() => {
+      const dh = env.registry.get('drawerHost');
+      return dh && dh.innerHTML.includes('谁会看到');
+    }, 3000);
+    const dh = env.registry.get('drawerHost');
+    check('条目详情抽屉打开并展示正文与来源', dh && dh.innerHTML.includes('正文') && dh.innerHTML.includes('~/.dsh/AGENTS.md'));
+    check('记忆交互无异常', globalErrors.length === 0, globalErrors[0]);
   }
 
   // ---------- 2. P1 焦点/光标保持 ----------

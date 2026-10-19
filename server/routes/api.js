@@ -20,6 +20,7 @@ const architect = require('../lib/architect');
 const queueEval = require('../lib/queueEval');
 const analyzer = require('../lib/analyzer');
 const rulesync = require('../lib/rulesync');
+const memory = require('../lib/memory');
 const harness = require('../lib/harness');
 const { newId, nowStr, fmtDate, todayStr, toInt, toBool, safeJson, trunc, normPath, daysBetween, relTime, mapLimit } = require('../lib/util');
 
@@ -409,7 +410,9 @@ async function handle(req, res, app, urlObj) {
         // 前端据此决定「浏览…」按钮是否可用、不可用时怎么解释；
         // platform 一并下发：前端据此选示例路径写法（C:\Work 还是 /Users/.../Work）
         cap: {
-          pickFolder: Object.assign({ platform: process.platform }, folderPicker.isSupported())
+          pickFolder: Object.assign({ platform: process.platform }, folderPicker.isSupported()),
+          // 统一记忆盘点（M12.1）：只读、仅本机可看、结果缓存 60s
+          memory: { ok: true, readOnly: true, scanCacheSec: 60, loopbackOnly: true }
         }
       });
     }
@@ -1216,6 +1219,39 @@ async function handle(req, res, app, urlObj) {
         const r = await rulesync.syncRule(rule, ruleSyncCtx(app), { target: target || null });
         return ok(res, r);
       }
+    }
+
+    // ============ 统一记忆盘点（Memory Hub，M12.1，只读）============
+    // 只读扫描本机 AI 工具的记忆载体（全局指令/项目指令/技能/自动记忆），不写任何文件。
+    // 记忆内容属于个人隐私（含本机路径、项目笔记），所有入口只放行 loopback。
+    if (pathname.indexOf('/api/memory/') === 0) {
+      if (!folderPicker.isLoopback((req.socket && req.socket.remoteAddress) || '')) {
+        return fail(res, '记忆只在运行本服务的这台机器上可查看（涉及个人规则与项目笔记）。', 403);
+      }
+      const projects = await app.store.read('projects');
+      const rules = await app.store.read('rules');
+      const rulesWithBody = [];
+      for (const r of rules) {
+        let body = '';
+        try { body = await fsp.readFile(path.join(app.dataDir, 'rules', r.slug + '.md'), 'utf8'); } catch (e) { body = ''; }
+        rulesWithBody.push(Object.assign({}, r, { body: body }));
+      }
+      const memCtx = { homeDir: app.memoryHome || undefined, projects: projects, rules: rulesWithBody };
+      const force = pathname === '/api/memory/scan' && method === 'POST';
+      if ((pathname === '/api/memory/overview' && method === 'GET') || force) {
+        const snap = memory.getSnapshotCached(memCtx, force);
+        const data = Object.assign({}, snap);
+        data.items = snap.items.map((x) => { const y = Object.assign({}, x); delete y.body; return y; });
+        return ok(res, data);
+      }
+      const mm = /^\/api\/memory\/items\/([^/]+)$/.exec(pathname);
+      if (mm && method === 'GET') {
+        const snap = memory.getSnapshotCached(memCtx, false);
+        const item = snap.items.find((x) => x.id === mm[1]);
+        if (!item) return fail(res, '记忆条目不存在或已变化，请重新扫描', 404);
+        return ok(res, item);
+      }
+      return fail(res, '未知记忆接口', 404);
     }
 
     // ============ 总览 ============

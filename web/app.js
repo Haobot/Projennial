@@ -39,6 +39,7 @@
     rules: { items: [], targets: [], labels: {}, paths: {} },   // 规则同步（v1.9）
     ruleBackups: { items: [], backupRoot: '' },
     ruleDiscover: { items: null },   // 全局规则发现（null = 还没扫描过）
+    memory: { data: null, tab: 'overview', q: '', filterTool: 'all', filterKind: 'all', filterScope: 'all' }, // 记忆中心（M12.1）
     loading: false,
     online: true
   };
@@ -235,7 +236,8 @@
       down: '<path d="M12 5v14M19 12l-7 7-7-7"/>',
       flag: '<path d="M6 21V4"/><path d="M6 4h12.5l-2.6 3.5L18.5 11H6"/>',
       gauge: '<path d="M4 15a8 8 0 0 1 16 0"/><path d="M12 15l3.5-3.5"/><circle cx="12" cy="15" r="1.5"/>',
-      cube: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>'
+      cube: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>',
+      brain: '<path d="M9 4.5a3 3 0 0 0-3 3V9a3 3 0 0 0-1 5.4V16a3 3 0 0 0 3 3h1V4.5H9z"/><path d="M15 4.5a3 3 0 0 1 3 3V9a3 3 0 0 1 1 5.4V16a3 3 0 0 1-3 3h-1V4.5h0z"/><path d="M12 4.5v15"/>'
     };
     return P + (M[name] || '') + '</svg>';
   }
@@ -329,6 +331,11 @@
         if (stale()) return;
         state.rules = r; state.ruleBackups = b;
         renderRules();
+      } else if (v === 'memory') {
+        const m = await api('/api/memory/overview');
+        if (stale()) return;
+        state.memory.data = m;
+        renderMemory();
       } else if (v === 'settings') {
         const [s, n] = await Promise.all([api('/api/settings'), api('/api/night/runs')]);
         if (stale()) return;
@@ -365,7 +372,7 @@
     state.view = v;
     $$('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === v));
     $$('.tab-item').forEach(n => n.classList.toggle('active', n.dataset.view === v));
-    ['dashboard', 'projects', 'commits', 'tasks', 'queue', 'architecture', 'analysis', 'rules', 'settings'].forEach(k => {
+    ['dashboard', 'projects', 'commits', 'tasks', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'settings'].forEach(k => {
       const el = $('#view-' + k);
       if (el) el.classList.toggle('hide', k !== v);
     });
@@ -1469,6 +1476,336 @@
   }
 
   // ---------------- 渲染：设置 ----------------
+  // ---------------- 渲染：记忆中心（M12.1，只读盘点） ----------------
+  const MEM_KIND_LABEL = { section: '规则小节', file: '整文件', skill: '技能', memory: '自动记忆' };
+  const MEM_SCOPE_LABEL = { user: '用户级', project: '项目级' };
+  const MEM_SEV = {
+    action: ['可执行', 'pill-accent'],
+    warn: ['建议关注', 'pill-p1'],
+    info: ['提示', 'pill-info']
+  };
+
+  function memToolName(id) {
+    const t = ((state.memory.data || {}).tools || []).find((x) => x.id === id);
+    return t ? t.name : id;
+  }
+  function memCoveragePills(tools) {
+    const list = tools || [];
+    if (!list.length) return '<span class="pill" style="opacity:.6">没有工具读取</span>';
+    return list.map((id) => '<span class="pill pill-ok">' + esc(memToolName(id)) + '</span>').join('');
+  }
+  function memToolCells(loc) {
+    const tools = ((state.memory.data || {}).tools || []);
+    return tools.map((t) => {
+      const on = !!(loc.tools && loc.tools[t.id]);
+      return '<span class="pill' + (on ? ' pill-ok' : '') + '" style="font-size:10px;padding:1px 5px;' +
+        (on ? '' : 'opacity:.32') + '" title="' + esc(t.name) + (on ? ' 会读取' : ' 不读') + '">' +
+        esc(t.name) + '</span>';
+    }).join('');
+  }
+
+  function renderMemory() {
+    const host = $('#view-memory');
+    const m = state.memory.data;
+    const head = '<div class="page-head"><div>' +
+      '<div class="page-title">记忆中心</div>' +
+      '<div class="page-sub">盘点 DSH / Kimi Code / ZCode / TRAE / CodeBuddy 的全局指令、项目指令、技能与自动记忆；只读，不修改任何文件</div>' +
+      '</div><div class="head-actions">' +
+      '<span class="pill pill-info" title="记忆含个人规则与项目笔记，只在运行本服务的机器上可查看">仅本机可见</span>' +
+      '<button class="btn btn-primary btn-sm" id="btnMemScan">' + icon('scan', 15) + ' 重新扫描</button>' +
+      '</div></div>';
+
+    if (!m) {
+      renderInto(host, head + '<div class="glass card">' + emptyState(
+        '还没有盘点数据。点「重新扫描」读取本机 AI 工具的记忆分布。',
+        '<button class="btn btn-primary btn-sm" id="btnMemScan">' + icon('scan', 15) + ' 开始扫描</button>'
+      ) + '</div>');
+      return;
+    }
+
+    const stats = m.stats || {};
+    const health = m.health || { score: 0, label: '', reasons: [] };
+    const tab = state.memory.tab || 'overview';
+
+    let html = head;
+    // 体检卡
+    html += '<div class="glass card mb16"><div class="card-head">' + icon('gauge', 17) +
+      '<span class="card-title">记忆体检</span>' +
+      '<span class="pill ' + (health.score >= 80 ? 'pill-ok' : health.score >= 60 ? 'pill-p1' : 'pill-danger') + '">' +
+      num(health.score) + ' 分 · ' + esc(health.label || '') + '</span>' +
+      '<span class="spacer"></span>' +
+      '<span class="muted" style="font-size:11.5px">扫描于 ' + esc(relTime(m.scannedAt) || m.scannedAt) + ' · ' + num(m.durationMs) + 'ms · ' + num(stats.scannedFiles) + ' 个文件</span>' +
+      '</div>' +
+      '<div class="row-wrap mb8">' +
+      '<span class="pill">条目 ' + num(stats.itemCount) + '</span>' +
+      '<span class="pill pill-ok">公共 ' + num(stats.publicItemCount) + '</span>' +
+      '<span class="pill">仅单工具 ' + num(stats.privateItemCount) + '</span>' +
+      '<span class="pill p1">重复 ' + num(stats.duplicateClusterCount) + ' 组</span>' +
+      '<span class="pill p1">孤立 ' + num(stats.orphanCount) + '</span>' +
+      '<span class="pill">已纳管 ' + num(stats.managedItemCount) + '</span>' +
+      '<span class="pill">位置 ' + num(stats.locationsExisting) + '/' + num(stats.locationsTotal) + '</span>' +
+      '</div>' +
+      ((health.reasons || []).length ? '<div class="muted" style="font-size:12.5px;line-height:1.6">' +
+        health.reasons.map((x) => '· ' + esc(x)).join('<br>') + '</div>' : '') +
+      '</div>';
+
+    // 子页签
+    html += '<div class="seg mb16">' +
+      [['overview', '概览'], ['items', '条目'], ['tools', '工具'], ['suggestions', '建议' + ((m.suggestions || []).length ? ' ' + m.suggestions.length : '')]]
+        .map((x) => '<button data-mem-tab="' + x[0] + '"' + (tab === x[0] ? ' class="active"' : '') + '>' + x[1] + '</button>').join('') +
+      '</div>';
+
+    if (tab === 'overview') html += memRenderOverview(m);
+    else if (tab === 'items') html += memRenderItems(m);
+    else if (tab === 'tools') html += memRenderTools(m);
+    else html += memRenderSuggestions(m);
+
+    renderInto(host, html);
+  }
+
+  function memRenderOverview(m) {
+    let html = '';
+    const userLocs = (m.locations || []).filter((l) => l.scope === 'user' && l.kind !== 'sessions' &&
+      (l.exists || l.itemCount > 0 || l.primary || l.id === 'shared-agents'));
+    html += '<div class="glass card mb16"><div class="card-head">' + icon('grid', 17) +
+      '<span class="card-title">谁会看到（位置 × 工具）</span>' +
+      '<span class="spacer"></span><span class="muted" style="font-size:11.5px">按工具真实读取路径计算；空位置也展示，便于发现缺口</span></div>' +
+      '<div class="hint mb8">用户级记忆载体。项目级（项目 AGENTS.md / 技能 / TRAE 工作区规则 / CODEBUDDY.md）在下方「项目」区。</div>';
+    userLocs.forEach((l) => {
+      html += '<div class="row-wrap" style="padding:8px 0;border-bottom:1px solid var(--glass-brd);align-items:flex-start">' +
+        '<div style="flex:1 1 260px;min-width:0">' +
+        '<div style="font-size:13px;font-weight:550">' + esc(l.label) +
+        (l.exists ? '' : ' <span class="pill p1" style="font-size:10px">未找到</span>') +
+        (l.readOnly ? ' <span class="pill" style="font-size:10px">只读</span>' : '') + '</div>' +
+        '<div class="mono muted ellipsis" style="font-size:11px" title="' + esc(l.path) + '">' + esc(l.path) + '</div>' +
+        (l.note ? '<div class="muted" style="font-size:11px;margin-top:2px">' + esc(l.note) + '</div>' : '') +
+        '</div>' +
+        '<span class="pill" style="flex:0 0 auto">' + num(l.itemCount) + ' 条</span>' +
+        '<div class="row" style="gap:3px;flex-wrap:wrap;flex:0 0 auto">' + memToolCells(l) + '</div>' +
+        '</div>';
+    });
+    if (!userLocs.length) html += '<div class="muted">没有找到用户级记忆位置。</div>';
+    html += '</div>';
+
+    // 项目区
+    html += '<div class="glass card mb16"><div class="card-head">' + icon('folder', 17) +
+      '<span class="card-title">项目视角</span><span class="spacer"></span>' +
+      '<span class="muted" style="font-size:11.5px">' + ((m.projects || []).length) + ' 个受管项目</span></div>';
+    if (!(m.projects || []).length) {
+      html += '<div class="muted">还没有受管项目。先在「项目」页登记项目后，这里会显示项目级记忆。</div>';
+    } else {
+      (m.projects || []).forEach((p) => {
+        const locs = p.locations || [];
+        const zc = num(p.zcodeMemoryCount);
+        html += '<div class="row-wrap" style="padding:8px 0;border-bottom:1px solid var(--glass-brd);align-items:flex-start">' +
+          '<div style="flex:1 1 240px;min-width:0">' +
+          '<div style="font-size:13px;font-weight:550">' + esc(p.name) + '</div>' +
+          '<div class="mono muted ellipsis" style="font-size:11px">' + esc(p.displayPath) + '</div></div>' +
+          '<span class="pill' + (zc ? ' pill-ok' : '') + '" title="ZCode 工作区记忆（仅 ZCode 可见）">ZCode 记忆 ' + zc + '</span>' +
+          locs.map((l) => {
+            const on = l.exists && l.itemCount > 0;
+            return '<span class="pill' + (on ? '' : '') + '" style="font-size:10.5px;' + (on ? '' : 'opacity:.5') +
+              '" title="' + esc(l.path) + '">' + esc(l.label) + (on ? ' ' + l.itemCount : ' · 无') + '</span>';
+          }).join('') +
+          '</div>';
+      });
+    }
+    html += '</div>';
+
+    // 建议预览
+    const sug = (m.suggestions || []).slice(0, 3);
+    html += '<div class="glass card"><div class="card-head">' + icon('bolt', 17) +
+      '<span class="card-title">最需要关注的建议</span><span class="spacer"></span>' +
+      '<button class="btn btn-sm" data-mem-tab="suggestions">查看全部 ' + ((m.suggestions || []).length) + ' 条</button></div>';
+    if (!sug.length) html += '<div class="muted">没有发现需要处理的问题。</div>';
+    sug.forEach((s) => {
+      const sev = MEM_SEV[s.severity] || MEM_SEV.info;
+      html += '<div class="row-wrap" style="padding:8px 0;border-bottom:1px solid var(--glass-brd);align-items:flex-start">' +
+        '<span class="pill ' + sev[1] + '" style="flex:0 0 auto">' + sev[0] + '</span>' +
+        '<div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:550">' + esc(s.title) + '</div>' +
+        '<div class="muted" style="font-size:11.5px">' + esc(s.reason) + '</div></div></div>';
+    });
+    html += '</div>';
+    return html;
+  }
+
+  function memFilteredItems(m) {
+    const f = state.memory;
+    const q = String(f.q || '').trim().toLowerCase();
+    return (m.items || []).filter((it) => {
+      if (f.filterTool !== 'all' && (it.coverageTools || []).indexOf(f.filterTool) < 0) return false;
+      if (f.filterKind !== 'all' && it.kind !== f.filterKind) return false;
+      if (f.filterScope !== 'all' && it.scope !== f.filterScope) return false;
+      if (q) {
+        const hay = (it.title + ' ' + (it.description || '') + ' ' + (it.path || '') + ' ' + (it.locationLabel || '')).toLowerCase();
+        if (hay.indexOf(q) < 0) return false;
+      }
+      return true;
+    });
+  }
+
+  function memRenderItems(m) {
+    const tools = m.tools || [];
+    const items = memFilteredItems(m);
+    let html = '<div class="searchbar">' +
+      '<div style="position:relative;flex:1;min-width:180px;display:flex;align-items:center">' +
+      '<span style="position:absolute;left:11px;color:var(--text-3);display:flex">' + icon('search', 16) + '</span>' +
+      '<input class="input" id="memSearch" style="padding-left:36px" placeholder="搜索标题 / 摘要 / 路径" value="' + esc(state.memory.q) + '">' +
+      '</div>' +
+      '<select class="select" id="memTool"><option value="all">全部工具</option>' +
+      tools.map((t) => '<option value="' + esc(t.id) + '"' + (state.memory.filterTool === t.id ? ' selected' : '') + '>' + esc(t.name) + '</option>').join('') +
+      '</select>' +
+      '<select class="select" id="memKind"><option value="all">全部类型</option>' +
+      [['section', '规则小节'], ['file', '整文件'], ['skill', '技能'], ['memory', '自动记忆']]
+        .map((x) => '<option value="' + x[0] + '"' + (state.memory.filterKind === x[0] ? ' selected' : '') + '>' + x[1] + '</option>').join('') +
+      '</select>' +
+      '<select class="select" id="memScope"><option value="all">全部范围</option>' +
+      '<option value="user"' + (state.memory.filterScope === 'user' ? ' selected' : '') + '>用户级</option>' +
+      '<option value="project"' + (state.memory.filterScope === 'project' ? ' selected' : '') + '>项目级</option>' +
+      '</select>' +
+      '</div>';
+
+    html += '<div class="hint mb8">共 ' + items.length + ' 条（点击查看正文、来源与「谁会看到」）' +
+      (items.length > 300 ? ' · 仅显示前 300 条，请用筛选缩小范围' : '') + '</div>';
+
+    if (!items.length) {
+      html += '<div class="glass card">' + emptyState('没有匹配的记忆条目。') + '</div>';
+      return html;
+    }
+    html += '<div class="glass card">';
+    items.slice(0, 300).forEach((it) => {
+      html += '<div class="row-wrap" data-mem-item="' + esc(it.id) + '" style="padding:9px 0;border-bottom:1px solid var(--glass-brd);cursor:pointer;align-items:flex-start">' +
+        '<div style="flex:1 1 300px;min-width:0">' +
+        '<div style="font-size:13.5px;font-weight:550" class="ellipsis">' + esc(it.title) + '</div>' +
+        '<div class="muted ellipsis" style="font-size:11.5px">' + esc(it.locationLabel) + ' · ' + esc(it.path || '') + '</div>' +
+        (it.description ? '<div class="muted" style="font-size:11.5px">' + esc(it.description) + '</div>' : '') +
+        '</div>' +
+        '<span class="pill" style="flex:0 0 auto">' + esc(MEM_KIND_LABEL[it.kind] || it.kind) + '</span>' +
+        '<span class="pill" style="flex:0 0 auto">' + esc(MEM_SCOPE_LABEL[it.scope] || it.scope) + '</span>' +
+        (it.managedByRule ? '<span class="pill pill-info" style="flex:0 0 auto">规则库已纳管</span>' : '') +
+        '<div class="row" style="gap:3px;flex-wrap:wrap;flex:0 0 auto">' + memCoveragePills(it.coverageTools) + '</div>' +
+        '<span class="muted" style="font-size:11px;flex:0 0 auto">' + nfmt(it.bytes) + 'B</span>' +
+        '</div>';
+    });
+    html += '</div>';
+    return html;
+  }
+
+  function memRenderTools(m) {
+    let html = '<div class="hint mb8">每个工具下方列出它读取的记忆位置（存在 / 条目数 / 只读）。标记「未找到」的位置说明该工具当前没有这份配置。</div>';
+    (m.tools || []).forEach((t) => {
+      const locs = (m.locations || []).filter((l) => (l.consumers || []).indexOf(t.id) >= 0);
+      html += '<div class="glass card mb16"><div class="card-head">' + icon('cube', 17) +
+        '<span class="card-title">' + esc(t.name) + '</span>' +
+        '<span class="pill ' + (t.installed ? 'pill-ok' : '') + '">' + (t.installed ? '已安装' : '未检测到') + '</span>' +
+        '<span class="muted" style="font-size:11.5px">' + esc(t.vendor || '') + '</span>' +
+        '<span class="spacer"></span>' +
+        '<span class="pill">' + num(t.itemCount) + ' 条可见</span>' +
+        (t.skills ? '<span class="pill">技能 ' + num(t.skills) + '</span>' : '') +
+        (t.sessionCount ? '<span class="pill">会话 ' + num(t.sessionCount) + '</span>' : '') +
+        '</div>';
+      if (!locs.length) {
+        html += '<div class="muted" style="font-size:12.5px">没有注册任何记忆位置。</div>';
+      } else {
+        locs.forEach((l) => {
+          html += '<div class="row-wrap" style="padding:6px 0;border-bottom:1px solid var(--glass-brd);align-items:flex-start">' +
+            '<span class="pill ' + (l.exists ? 'pill-ok' : '') + '" style="flex:0 0 auto;font-size:10px">' + (l.exists ? '存在' : '未找到') + '</span>' +
+            '<div style="flex:1 1 280px;min-width:0">' +
+            '<div style="font-size:12.5px;font-weight:550">' + esc(l.label) + (l.readOnly ? ' <span class="pill" style="font-size:10px">只读</span>' : '') +
+            (l.primary ? ' <span class="pill pill-info" style="font-size:10px">主来源</span>' : '') + '</div>' +
+            '<div class="mono muted ellipsis" style="font-size:11px">' + esc(l.path) + '</div>' +
+            (l.kind === 'sessions' ? '<div class="muted" style="font-size:11px">' + num(l.workspaceCount) + ' 个工作区 · ' + num(l.sessionCount) + ' 个会话/记录</div>' : '') +
+            (l.note ? '<div class="muted" style="font-size:11px">' + esc(l.note) + '</div>' : '') +
+            '</div>' +
+            (l.kind !== 'sessions' ? '<span class="pill" style="flex:0 0 auto">' + num(l.itemCount) + ' 条</span>' : '') +
+            '</div>';
+        });
+      }
+      html += '</div>';
+    });
+    return html;
+  }
+
+  function memRenderSuggestions(m) {
+    const list = m.suggestions || [];
+    let html = '<div class="hint mb8">建议由「内容 + 位置 + 工具读取关系」推导，只读、不改任何文件；每条都附证据与影响，M12.2 起支持一键执行。</div>';
+    if (!list.length) return html + '<div class="glass card">' + emptyState('没有发现需要处理的问题。') + '</div>';
+    list.forEach((s) => {
+      const sev = MEM_SEV[s.severity] || MEM_SEV.info;
+      const impact = s.impact || {};
+      html += '<div class="glass card mb16"><div class="card-head">' +
+        '<span class="pill ' + sev[1] + '">' + sev[0] + '</span>' +
+        '<span class="pill">' + esc(s.type || '') + '</span>' +
+        '<span class="spacer"></span></div>' +
+        '<div style="font-size:14px;font-weight:600;margin-bottom:4px">' + esc(s.title) + '</div>' +
+        '<div class="muted mb12" style="font-size:12.5px;line-height:1.6">' + esc(s.reason) + '</div>';
+      const ev = s.evidence || [];
+      if (ev.length) {
+        html += '<div class="card-head" style="padding-top:0">' + icon('target', 15) + '<span class="card-title" style="font-size:12.5px">证据</span></div>';
+        ev.forEach((e) => {
+          html += '<div class="row-wrap" style="padding:3px 0;font-size:11.5px;align-items:flex-start">' +
+            (e.title ? '<span style="font-weight:550">' + esc(e.title) + '</span>' : '') +
+            (e.description ? '<span class="muted">' + esc(e.description) + '</span>' : '') +
+            (e.path ? '<span class="mono muted ellipsis" style="flex:1;min-width:120px">' + esc(e.path) + '</span>' : '') +
+            (e.location ? '<span class="pill" style="font-size:10px">' + esc(e.location) + '</span>' : '') +
+            '</div>';
+        });
+      }
+      html += '<div class="row-wrap mt8" style="gap:6px">' +
+        (impact.write ? '<span class="pill">写入 ' + esc(impact.write) + '</span>' : '') +
+        ((impact.coverage || []).length ? '<span class="pill pill-ok">覆盖 ' + esc((impact.coverage || []).map(memToolName).join(' / ')) + '</span>' : '') +
+        '</div>';
+      if ((impact.risk || []).length) {
+        html += '<div class="muted" style="font-size:11.5px;margin-top:6px;color:var(--warn)">风险：' + (impact.risk || []).map(esc).join('；') + '</div>';
+      }
+      html += '</div>';
+    });
+    return html;
+  }
+
+  async function openMemoryDrawer(id) {
+    let item;
+    try {
+      item = await api('/api/memory/items/' + encodeURIComponent(id));
+    } catch (e) {
+      return toast('读取条目失败：' + e.message, 'err');
+    }
+    const m = state.memory.data || { tools: [] };
+    const toolNames = {};
+    (m.tools || []).forEach((t) => { toolNames[t.id] = t.name; });
+    const cov = (item.coverageTools || []).map((x) => toolNames[x] || x);
+    const html = '<div class="scrim" id="dscrim" style="justify-content:flex-end;padding:0">' +
+      '<div class="drawer" id="drawer">' +
+      '<div class="modal-head"><span class="modal-title">' + esc(item.title) + '</span>' +
+      '<span class="spacer"></span><button class="btn btn-icon btn-sm" id="dClose" aria-label="关闭">' + icon('close', 16) + '</button></div>' +
+      '<div class="row-wrap mb12">' +
+      '<span class="pill">' + esc(MEM_KIND_LABEL[item.kind] || item.kind) + '</span>' +
+      '<span class="pill">' + esc(MEM_SCOPE_LABEL[item.scope] || item.scope) + '</span>' +
+      ((item.coverageTools || []).length >= 2 ? '<span class="pill pill-ok">公共</span>' : '<span class="pill">仅单工具</span>') +
+      (item.readOnly ? '<span class="pill">只读</span>' : '') +
+      (item.managedByRule ? '<span class="pill pill-info">规则库已纳管</span>' : '') +
+      '</div>' +
+      (item.description ? '<div class="muted mb12" style="line-height:1.6">' + esc(item.description) + '</div>' : '') +
+      '<div class="card-head">' + icon('target', 17) + '<span class="card-title">谁会看到</span></div>' +
+      '<div class="row-wrap mb8">' + memCoveragePills(item.coverageTools) + '</div>' +
+      '<div class="hint mb12">生效时机：对应工具的下一次会话 / 请求（DSH 项目指令在下次请求刷新；ZCode 记忆在下次会话加载）。</div>' +
+      '<div class="card-head">' + icon('folder', 17) + '<span class="card-title">来源</span></div>' +
+      '<div class="mono muted" style="font-size:11.5px;word-break:break-all">' + esc(item.path || '') + '</div>' +
+      '<div class="muted mt8" style="font-size:11.5px">' +
+      (item.mtime ? '修改于 ' + esc(item.mtime) + ' · ' : '') + nfmt(item.bytes) + ' 字节' +
+      (item.projectName ? ' · 项目 ' + esc(item.projectName) : '') +
+      (item.memoryType ? ' · 类型 ' + esc(item.memoryType) : '') +
+      '</div>' +
+      '<div class="card-head mt16">' + icon('code', 17) + '<span class="card-title">正文</span></div>' +
+      '<pre class="result-box" style="white-space:pre-wrap;max-height:42vh;overflow:auto;font-size:12px">' + esc(item.body || '') + '</pre>' +
+      '<div class="hint mt8">M12.1 为只读盘点：这里只展示内容。合并 / 提升为公共 / 同步到其他工具将在 M12.2+ 提供。</div>' +
+      '</div></div>';
+    $('#drawerHost').innerHTML = html;
+    const close = () => { $('#drawerHost').innerHTML = ''; };
+    $('#dClose').onclick = close;
+    $('#dscrim').onclick = (ev) => { if (ev.target.id === 'dscrim') close(); };
+  }
+
   function renderSettings() {
     const host = $('#view-settings');
     const s = state.settings || {};
@@ -2336,6 +2673,26 @@
       const t = e.target;
       const el = (sel) => t.closest ? t.closest(sel) : null;
 
+      // 记忆中心（M12.1，只读）
+      if (el('#btnMemScan')) {
+        const btn = el('#btnMemScan');
+        btn.disabled = true;
+        const old = btn.innerHTML;
+        btn.innerHTML = '扫描中…';
+        try {
+          const d = await api('/api/memory/scan', { method: 'POST' });
+          state.memory.data = d;
+          renderMemory();
+          toast('扫描完成：' + d.stats.itemCount + ' 条记忆 · ' + d.stats.locationsExisting + ' 个位置', 'ok');
+        } catch (err) { toast('扫描失败：' + err.message, 'err'); }
+        if (btn.isConnected !== false) { btn.disabled = false; btn.innerHTML = old; }
+        return;
+      }
+      const memTab = el('[data-mem-tab]');
+      if (memTab) { state.memory.tab = memTab.getAttribute('data-mem-tab'); renderMemory(); return; }
+      const memItem = el('[data-mem-item]');
+      if (memItem) { openMemoryDrawer(memItem.getAttribute('data-mem-item')); return; }
+
       // 扫描目录导入（指定总目录，发现旗下子项目）
       if (el('[data-discover]')) { openDiscoverModal(); return; }
       // 新增项目
@@ -2796,8 +3153,15 @@
 
     // 输入类事件（防抖）
     let timer = null;
+    let memTimer = null;
     document.addEventListener('input', (e) => {
       const id = e.target.id;
+      if (id === 'memSearch') {
+        clearTimeout(memTimer);
+        const val = e.target.value;
+        memTimer = setTimeout(() => { state.memory.q = val; renderMemory(); }, 250);
+        return;
+      }
       if (id === 'fProjectKw' || id === 'fCommitQ' || id === 'fCommitAuthor') {
         clearTimeout(timer);
         const val = e.target.value;
@@ -2813,6 +3177,9 @@
     });
     document.addEventListener('change', (e) => {
       const id = e.target.id;
+      if (id === 'memTool') { state.memory.filterTool = e.target.value; renderMemory(); return; }
+      if (id === 'memKind') { state.memory.filterKind = e.target.value; renderMemory(); return; }
+      if (id === 'memScope') { state.memory.filterScope = e.target.value; renderMemory(); return; }
       if (id === 'fProjectPri') { state.filters.projectPriority = e.target.value; renderProjects(); }
       if (id === 'fCommitProj') { state.filters.commitProject = e.target.value; refreshAll('commits'); }
       if (id === 'fCommitFrom') { state.filters.commitFrom = e.target.value; refreshAll('commits'); }
@@ -2877,7 +3244,7 @@
     const qp = new URLSearchParams(location.search);
     const urlView = qp.get('view');
     const urlTheme = qp.get('theme');
-    if (urlView && ['dashboard', 'projects', 'commits', 'tasks', 'queue', 'architecture', 'analysis', 'rules', 'settings'].indexOf(urlView) >= 0) state.view = urlView;
+    if (urlView && ['dashboard', 'projects', 'commits', 'tasks', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'settings'].indexOf(urlView) >= 0) state.view = urlView;
     if (urlTheme) { state.theme = urlTheme; document.documentElement.setAttribute('data-theme', urlTheme); }
 
     bindEvents();

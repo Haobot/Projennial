@@ -196,6 +196,7 @@ async function ingestCommits(store, project, limit = 200) {
  * @param {string} [opts.logDir]           日志目录
  * @param {string} [opts.configDir]        config.local.json 所在目录（默认同 baseDir）
  * @param {string} [opts.sampleDir]        示例项目指向的目录（默认项目根）
+ * @param {string} [opts.memoryHome]      记忆盘点 HOME 重定向（默认 PM_MEMORY_HOME / 用户目录；测试专用）
  * @param {function} [opts.onLog]          日志回调，每行调用一次
  * @returns {Promise<{server, port, host, url, app, close}>}
  */
@@ -286,6 +287,8 @@ async function createServer(opts = {}) {
     configLocal: config.local || {},
     // 规则同步的 HOME 重定向（默认 undefined → rulesync 内部按 PM_RULESYNC_HOME / os.homedir() 解析）
     ruleSyncHome: opts.ruleSyncHome || undefined,
+    // 记忆盘点的 HOME 重定向（默认 undefined -> memory 内部按 PM_MEMORY_HOME / os.homedir() 解析）
+    memoryHome: opts.memoryHome || undefined,
     themes: THEMES,
     lanToken: LAN_TOKEN,
     port: 0,

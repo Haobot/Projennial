@@ -197,7 +197,15 @@ dsh web               # 重启 dsh；重启后**侧栏底部**会出现 ProjectM
 - **发现 → 导入 → 同步**：「规则同步」页点「扫描全局规则」，只读列出全局目录里已有、尚未纳管的规则（`~/.codebuddy/rules/*.md` 每文件一条 + `~/.claude/CLAUDE.md` 中不被规则文件覆盖的孤儿小节，标注来源与 Claude 小节覆盖情况），逐条或一键全部导入规则库，再点「同步」分发——让「哪些规则需要被同步」一目了然。
 - 首次启动自动导入本机蓝本（`~/.codebuddy/rules/feature-branch-workflow.md`）建首条规则「先建分支，验收后才合并 main」，蓝本缺失时用内置同构正文。界面入口：「规则同步」视图。
 
-### 8. 远期规划（本期未实现）
+### 8. 统一记忆盘点（v2.0 · M12.1，只读）
+
+- 一屏看清本机 5 个 AI 工具（DSH / Kimi Code / ZCode / TRAE / CodeBuddy）的记忆分布：全局指令、项目指令、技能、自动记忆、会话计数，按「位置 × 工具」矩阵展示谁真正会读到哪份文件。
+- 关系模型不猜：位置→读者来自工具注册表，实例是否生效看真实路径；ZCode 工作区记忆按项目绝对路径哈希（`sha256(absPath)[:16]`）精确关联，仓库搬家后的孤立记忆目录会被识别（本机实测识别出 8 个）。
+- 归类建议（只读）：本机共享缺口（`~/.agents/AGENTS.md`）、跨工具重复法则、项目内多份同源副本、ZCode 项目经验提升到项目 AGENTS.md、未纳管规则小节、孤立记忆目录；每条附证据、影响与风险。
+- 记忆含个人规则与项目笔记：所有记忆接口仅本机可访问；扫描严格只读（不写任何文件），M12.3 起才提供带预览/备份的分发。
+- 测试：`npm run test:memory`（36 项沙箱冒烟，含「扫描前后文件逐字节不变」断言）。
+
+### 9. 远期规划（本期未实现）
 任务复杂度评估 + 模型编排（方案设计用强模型、编码用便宜模型）→ 见 `docs/05-远期规划-模型编排.md`。
 
 ---
@@ -251,11 +259,11 @@ ProjectMonitor/
 │   └── build/       打包用图标（icon.ico 多尺寸 + tray.ico）
 ├── server/          本地服务（零依赖 Node）
 │   ├── server.js    入口：CLI 与可嵌入 createServer() 双模式
-│   └── lib/         csv / store / scanner / discover / git / prompt / dispatcher / scheduler / architect / queueEval
+│   └── lib/         csv / store / scanner / discover / git / prompt / dispatcher / scheduler / architect / queueEval / analyzer / rulesync / memory
 ├── web/             前端（index.html + theme.css + app.js）
 ├── tools/           构建辅助脚本（make-icons.py 生成图标；sync-dsh-plugin.js 同步 dsh 插件内嵌副本）
 ├── docs/            方案与界面设计文档（MD）
-├── tests/           测试（api-test.js 接口 / desktop-embed.js 嵌入契约 / desktop-main-smoke.js 主进程无 GUI 冒烟 / web-smoke.js 前端 DOM 仿真）
+├── tests/           测试（api-test.js 接口 / desktop-embed.js 嵌入契约 / desktop-main-smoke.js 主进程无 GUI 冒烟 / web-smoke.js 前端 DOM 仿真 / memory-smoke.js 记忆盘点）
 ├── data/            CSV 数据（默认不入库，见 .gitignore 说明）
 ├── dist/            electron-builder 产出的安装包（不入库）
 ├── logs/            运行日志（不入库）
@@ -370,11 +378,14 @@ node tests/desktop-embed.js
 node tests/desktop-main-smoke.js
 
 # 前端冒烟 —— 最小 DOM 仿真，无需浏览器，可直接跑（也可 npm run test:web）
-# 覆盖：9 视图渲染 / 搜索框焦点保持 / 抽屉派发途中关抽屉 / 并发刷新的过期响应丢弃
+# 覆盖：10 视图渲染 / 记忆条目抽屉 / 搜索框焦点保持 / 抽屉派发途中关抽屉 / 并发刷新的过期响应丢弃
 node tests/web-smoke.js
+
+# 记忆盘点冒烟 —— 沙箱 HOME，无需服务；含「扫描前后文件逐字节不变」只读断言
+node tests/memory-smoke.js
 ```
 
-`api-test.js` 共 30 节：健康检查、启动引导、设置读写、项目 CRUD、路径校验、扫描引擎、提交检索、并发去重、任务与提示词、派发执行、夜间调度、总览仪表盘、数据导出、清理、异常路径、AI Harness 探测、Harness 选用、会话 ID、端到端回写、目录扫描导入、扫描结论生成、系统目录选择器、扫描器排除规则、调度器失败上报、目标队列、项目分析、规则同步纯函数、规则同步端到端（沙箱 HOME，不触碰真实 `~/.claude` `~/.codebuddy` `~/.zcode`）。
+`api-test.js` 共 35 节：健康检查、启动引导、设置读写、项目 CRUD、路径校验、扫描引擎、提交检索、并发去重、任务与提示词、派发执行、夜间调度、总览仪表盘、数据导出、清理、异常路径、AI Harness 探测、Harness 选用、会话 ID、端到端回写、目录扫描导入、扫描结论生成、系统目录选择器、扫描器排除规则、调度器失败上报、目标队列、项目分析、规则同步纯函数、规则同步端到端（沙箱 HOME，不触碰真实 `~/.claude` `~/.codebuddy` `~/.zcode`）、记忆盘点（只读总览/扫描/详情/404/cap）。
 
 > 测试会真实写 CSV、跑 git 与扫描。若本机已有正在使用的实例，建议另起一个「独立端口 + 独立数据目录」的实例再跑（`tests/api-test.js` 支持传端口），避免动到在用数据。
 

@@ -13,6 +13,7 @@
     "test": "node tests/api-test.js",
     "test:dsh-plugin": "node tests/dsh-plugin-smoke.js",
     "test:web": "node tests/web-smoke.js",
+    "test:memory": "node tests/memory-smoke.js",
     "dsh:sync": "node tools/sync-dsh-plugin.js",
     "desktop": "electron .",
     "dist": "electron-builder --win nsis --x64"
