@@ -20,6 +20,7 @@ const architect = require('../lib/architect');
 const queueEval = require('../lib/queueEval');
 const analyzer = require('../lib/analyzer');
 const harness = require('../lib/harness');
+const peerApi = require('./peer-api');
 const { newId, nowStr, fmtDate, todayStr, toInt, toBool, safeJson, trunc, normPath, daysBetween, relTime, mapLimit } = require('../lib/util');
 
 // ---------------- 默认设置（扁平键，与 docs/02-数据字典.md 一致）----------------
@@ -48,7 +49,14 @@ const DEFAULT_SETTINGS = {
   cli_timeout_min: '20',
   api_base_url: '',
   api_model: '',
-  api_timeout_min: '10'
+  api_timeout_min: '10',
+  // ---- 跨机协作（LAN Peer，契约 §4）----
+  peer_enabled: '0',
+  peer_port: '8788',
+  peer_name: '',
+  peer_sync_interval_sec: '5',
+  peer_pair_ttl_min: '5',
+  peer_max_event_kb: '64'
 };
 
 const SENSITIVE_KEYS = ['api_key'];
@@ -374,6 +382,13 @@ async function handle(req, res, app, urlObj) {
         dataDir: app.dataDir,
         time: nowStr()
       });
+    }
+
+    // ============ 跨机协作（LAN Peer，仅本机回环）============
+    // 单独的路由文件：/api/peer/status|enable|pair/*|peers/*|inbox|messages|handoff|sync|mcp-config
+    // 必须在现有路由之前委托，末尾的 404 兜底才不会把它当成未知接口。
+    if (pathname.startsWith('/api/peer/')) {
+      return peerApi.handle(req, res, app, urlObj, pathname);
     }
 
     // ============ 启动引导 ============
