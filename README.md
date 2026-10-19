@@ -14,7 +14,7 @@
 
 ```bash
 npm install                  # 只装构建期工具（electron / electron-builder）
-npm run dist                 # 产出 dist/ProjectMonitor-Setup-1.9.0.exe
+npm run dist                 # 产出 dist/ProjectMonitor-Setup-2.0.0.exe
 ```
 
 **安装包特性：**
@@ -207,7 +207,8 @@ dsh web               # 重启 dsh；重启后**侧栏底部**会出现 ProjectM
 - **记忆库（M12.2）**：把扫描到的记忆「纳管」成本软件的权威副本（正文存 `data/memory/<slug>.md`，可编辑、可标记分发目标 M12.3 起生效）；支持从扫描条目抽屉 / 建议卡片一键纳管、重复来源自动跳过、删除前自动备份；「项目」子页展示每个项目的记忆载体、已纳管条目与 DSH/Kimi 会话数。
 - **分发适配器（M12.3）**：把记忆库条目安全写入 8 个白名单目标（共享 agents / DSH / Kimi / ZCode / TRAE 用户规则、CodeBuddy 规则、项目 AGENTS.md、项目 .agents/skills）——先出预览 diff（动作/路径/git 风险/前后内容），确认后才写；写前备份、原子写、字节幂等、乐观锁；支持漂移检测。
 - **建议执行闭环（M12.4）**：建议页支持「处理 / 忽略 / 恢复」，忽略决策持久化（不会每次扫描重复打扰）；处理=纳管进记忆库并预设分发目标（shared-home → 共享 agents，promote-project → 项目 AGENTS.md）；记忆编辑弹窗新增「移除分发」（先确认、先备份）；定时只读漂移检测（`memory_scan_interval_min`，默认 60 分钟，不改任何工具文件）。
-- 测试：`npm run test:memory`（86 项沙箱冒烟：只读盘点 / 记忆库 / 分发适配器 / 建议决策与移除分发，含「扫描前后文件逐字节不变」与「写前备份、幂等、乐观锁、外部改动拒绝移除」断言）。
+- **体检趋势与规则库桥接（M12.5）**：概览页展示近 14 天体检趋势（每日快照）；M11 规则库可一键「从规则库导入」到记忆库（单向桥接、按规则 slug 幂等、正文变化自动更新，规则库仍是分发权威）；记忆库支持标题/摘要/来源/标签搜索。版本升到 **2.0.0**。
+- 测试：`npm run test:memory`（95 项沙箱冒烟：只读盘点 / 记忆库 / 分发适配器 / 建议决策与移除分发 / 体检趋势与规则库桥接，含「扫描前后文件逐字节不变」与「写前备份、幂等、乐观锁、外部改动拒绝移除」断言）。
 
 ### 9. 远期规划（本期未实现）
 任务复杂度评估 + 模型编排（方案设计用强模型、编码用便宜模型）→ 见 `docs/05-远期规划-模型编排.md`。
@@ -250,6 +251,7 @@ dsh web               # 重启 dsh；重启后**侧栏底部**会出现 ProjectM
 | `memory_items.csv` / `memory_targets.csv` | 统一记忆库（M12.2）：条目元数据与分发目标；正文在 `data/memory/<slug>.md`，删除备份到 `data/memory-backups/` |
 | `memory_sources.csv` | 记忆扫描来源缓存（M12.3）：位置/路径/条目数/单文件 sha1 |
 | `memory_suggestions.csv` | 建议决策（M12.4）：accepted/ignored 持久化与执行摘要 |
+| `memory_health.csv` | 记忆体检每日快照（M12.5）：分数/条目/公共/重复/孤立/未纳管，保留 60 天 |
 | `rule_syncs.csv` | 规则 × 同步目标状态（in-sync / drift / missing / unmatched） |
 | `settings.csv` | 应用设置（键值表） |
 
@@ -304,7 +306,7 @@ Electron 主进程 (desktop/main.js)
 
 ```bash
 npm install          # 装 electron / electron-builder（构建期工具）
-npm run dist         # 产出 dist/ProjectMonitor-Setup-1.9.0.exe
+npm run dist         # 产出 dist/ProjectMonitor-Setup-2.0.0.exe
 ```
 
 `dependencies` 恒为空 —— 安装包里不含任何 `node_modules`，服务运行时零第三方依赖。
@@ -392,7 +394,7 @@ node tests/web-smoke.js
 node tests/memory-smoke.js
 ```
 
-`api-test.js` 共 38 节：健康检查、启动引导、设置读写、项目 CRUD、路径校验、扫描引擎、提交检索、并发去重、任务与提示词、派发执行、夜间调度、总览仪表盘、数据导出、清理、异常路径、AI Harness 探测、Harness 选用、会话 ID、端到端回写、目录扫描导入、扫描结论生成、系统目录选择器、扫描器排除规则、调度器失败上报、目标队列、项目分析、规则同步纯函数、规则同步端到端（沙箱 HOME，不触碰真实 `~/.claude` `~/.codebuddy` `~/.zcode`）、记忆盘点（只读总览/扫描/详情/404/cap）、记忆库（CRUD/纳管/项目视角/导出）、记忆分发（预览/确认写入/漂移检测/来源缓存）、建议决策与移除分发。
+`api-test.js` 共 39 节：健康检查、启动引导、设置读写、项目 CRUD、路径校验、扫描引擎、提交检索、并发去重、任务与提示词、派发执行、夜间调度、总览仪表盘、数据导出、清理、异常路径、AI Harness 探测、Harness 选用、会话 ID、端到端回写、目录扫描导入、扫描结论生成、系统目录选择器、扫描器排除规则、调度器失败上报、目标队列、项目分析、规则同步纯函数、规则同步端到端（沙箱 HOME，不触碰真实 `~/.claude` `~/.codebuddy` `~/.zcode`）、记忆盘点（只读总览/扫描/详情/404/cap）、记忆库（CRUD/纳管/项目视角/导出）、记忆分发（预览/确认写入/漂移检测/来源缓存）、建议决策与移除分发、体检趋势与规则库桥接。
 
 > 测试会真实写 CSV、跑 git 与扫描。若本机已有正在使用的实例，建议另起一个「独立端口 + 独立数据目录」的实例再跑（`tests/api-test.js` 支持传端口），避免动到在用数据。
 

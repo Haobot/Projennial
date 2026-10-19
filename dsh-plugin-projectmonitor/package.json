@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-projectmonitor",
-  "version": "1.9.0",
+  "version": "2.0.0",
   "description": "把 ProjectMonitor 多项目管理控制台嵌入 DeepSeek Harness Web UI（/pm 路由，iframe 承载完整界面，含健康探测与失败兜底页）",
   "type": "module",
   "main": "index.js",

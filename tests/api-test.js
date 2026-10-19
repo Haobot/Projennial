@@ -1770,6 +1770,26 @@ function section(t) { console.log(`\n── ${t} ──`); }
     }
   }
 
+  // 39. 体检趋势与规则库桥接（M12.5）
+  section('39. 体检趋势与规则库桥接（M12.5）');
+  {
+    let r = await req('GET', '/api/memory/overview');
+    check('overview 返回体检趋势数组', r.body.ok && Array.isArray(r.body.data.trend) && r.body.data.trend.length >= 1 &&
+      typeof r.body.data.trend[0].score === 'number', JSON.stringify(r.body.data.trend || []).slice(0, 160));
+    check('overview 返回可导入规则数', r.body.ok && typeof r.body.data.rulesImportable === 'number');
+
+    r = await req('GET', '/api/memory/trend?days=7');
+    check('体检趋势接口可用', r.body.ok && Array.isArray(r.body.data.items) && r.body.data.items.length >= 1);
+
+    r = await req('POST', '/api/memory/import/rules', {});
+    check('规则库桥接导入接口可用', r.body.ok && typeof r.body.data.created === 'number' &&
+      typeof r.body.data.updated === 'number' && typeof r.body.data.skipped === 'number',
+      JSON.stringify(r.body.data || {}).slice(0, 200));
+
+    r = await req('GET', '/api/export');
+    check('导出包含 memory_health 表', r.body.ok && Array.isArray(r.body.data.memory_health) && r.body.data.memory_health.length >= 1);
+  }
+
   // 汇总
   console.log(`通过 ${pass} 项，失败 ${fail} 项`);
   if (failures.length) {

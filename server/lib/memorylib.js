@@ -401,6 +401,98 @@ async function getSuggestionDecisions(store) {
   return out;
 }
 
+/** 记录当日体检快照（一天一行，upsert；保留最近 60 天） */
+async function recordHealthSnapshot(store, snap) {
+  try {
+    const stats = snap.stats || {};
+    const health = snap.health || {};
+    const day = nowStr().slice(0, 10);
+    const unmanaged = (snap.suggestions || []).filter((x) => x.type === 'unmanaged')
+      .reduce((n, x) => n + ((x.payload && x.payload.itemIds) || []).length, 0);
+    const now = nowStr();
+    const rows = await store.read('memory_health');
+    const old = rows.find((r) => r.id === day) || {};
+    const row = {
+      id: day, day: day,
+      score: String(health.score == null ? '' : health.score),
+      label: String(health.label || ''),
+      item_count: String(stats.itemCount || 0),
+      public_count: String(stats.publicItemCount || 0),
+      duplicate_clusters: String(stats.duplicateClusterCount || 0),
+      orphan_count: String(stats.orphanCount || 0),
+      unmanaged_count: String(unmanaged || 0),
+      scanned_files: String(stats.scannedFiles || 0),
+      created_at: old.created_at || now, updated_at: now
+    };
+    await store.upsert('memory_health', 'id', day, row);
+    const all = await store.read('memory_health');
+    const cutoff = new Date(Date.now() - 60 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+    for (const r of all) if (String(r.day || r.id) < cutoff) await store.remove('memory_health', (x) => x.id === r.id);
+    return row;
+  } catch (e) {
+    return null;
+  }
+}
+
+/** 最近 N 天的体检趋势（按日期升序） */
+async function getHealthTrend(store, days) {
+  const n = Math.max(1, Math.min(60, Number(days) || 14));
+  const rows = (await store.read('memory_health')).slice().sort((a, b) => String(a.day).localeCompare(String(b.day)));
+  const out = rows.slice(-n).map((r) => ({
+    day: r.day, score: Number(r.score || 0), label: r.label,
+    itemCount: Number(r.item_count || 0), publicCount: Number(r.public_count || 0),
+    duplicateClusters: Number(r.duplicate_clusters || 0), orphanCount: Number(r.orphan_count || 0),
+    unmanagedCount: Number(r.unmanaged_count || 0)
+  }));
+  return out;
+}
+
+/**
+ * 规则库 → 记忆库单向桥接（M12.5）：
+ * M11 rules 仍是分发权威；这里把规则正文纳管成记忆条目，便于统一查看/重复检测。
+ * 以 origin_path = 'rule:<slug>' 幂等，正文变化时更新。
+ */
+async function importRules(store, dataDir) {
+  const rules = await store.read('rules');
+  const items = await store.read('memory_items');
+  const created = []; const updated = []; const skipped = []; const failed = [];
+  for (const r of rules) {
+    if (String(r.enabled) === '0') { skipped.push({ slug: r.slug, reason: '规则已停用' }); continue; }
+    let body = '';
+    try { body = fs.readFileSync(path.join(dataDir, 'rules', r.slug + '.md'), 'utf8'); }
+    catch (e) { failed.push({ slug: r.slug, error: '规则正文文件不存在' }); continue; }
+    body = normalizeBody(body);
+    if (!body) { skipped.push({ slug: r.slug, reason: '正文为空' }); continue; }
+    const originPath = 'rule:' + r.slug;
+    const hash = sha256(body);
+    const targets = String(r.targets || '').split(',').map((x) => x.trim())
+      .filter((t) => TARGET_TYPES.indexOf(t) >= 0);
+    const ex = items.find((x) => x.origin_path === originPath);
+    if (!ex) {
+      const res = await createItem(store, dataDir, {
+        title: r.name || r.slug, description: r.description || '',
+        kind: 'rule', scope: 'user', tags: 'rulesync',
+        targets: targets, body: body,
+        source_kind: 'imported', origin_tool: 'rulesync',
+        origin_path: originPath, origin_hash: hash, risk: guessRisk(body)
+      });
+      if (res.error) failed.push({ slug: r.slug, error: res.error });
+      else created.push({ slug: r.slug, id: res.item.id, title: res.item.title });
+    } else if (ex.origin_hash !== hash) {
+      const res = await updateItem(store, dataDir, ex.id, {
+        title: r.name || r.slug, description: r.description || '',
+        body: body, targets: targets
+      });
+      if (res.error) failed.push({ slug: r.slug, error: res.error });
+      else { updated.push({ slug: r.slug, id: ex.id }); }
+    } else {
+      skipped.push({ slug: r.slug, reason: '已同步且内容一致' });
+    }
+  }
+  return { created: created.length, updated: updated.length, skipped: skipped.length,
+    failed: failed.length, items: created, updatedItems: updated, skippedItems: skipped, failedItems: failed };
+}
+
 function stats(store) {
   return (async () => {
     const rows = await store.read('memory_items');
@@ -422,5 +514,6 @@ module.exports = {
   sha256, normalizeBody, slugify, guessRisk,
   bodyFileAbs, backupDirOf, buildBodyFile, parseBodyFile, validateInput,
   listItems, listItemsFull, getItem, createItem, updateItem, deleteItem, adoptItems, stats,
-  decideSuggestion, getSuggestionDecisions
+  decideSuggestion, getSuggestionDecisions,
+  recordHealthSnapshot, getHealthTrend, importRules
 };

@@ -93,6 +93,12 @@ const SCHEMA = {
     'id', 'type', 'status', 'title', 'note', 'payload',
     'decided_at', 'created_at', 'updated_at'
   ],
+  // 记忆体检每日快照（M12.5）：一天一行，保留最近 60 天
+  memory_health: [
+    'id', 'day', 'score', 'label', 'item_count', 'public_count',
+    'duplicate_clusters', 'orphan_count', 'unmanaged_count', 'scanned_files',
+    'created_at', 'updated_at'
+  ],
   settings: ['key', 'value', 'updated_at']
 };
 
@@ -111,6 +117,7 @@ const TABLE_FILE = {
   memory_targets: 'memory_targets.csv',
   memory_sources: 'memory_sources.csv',
   memory_suggestions: 'memory_suggestions.csv',
+  memory_health: 'memory_health.csv',
   settings: 'settings.csv'
 };
 

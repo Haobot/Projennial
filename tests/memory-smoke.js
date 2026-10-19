@@ -403,6 +403,52 @@ function treeStamp(root) {
       }
     }
 
+    section('14. 体检趋势与规则库桥接（M12.5）');
+    {
+      const hRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-mem-h-'));
+      const hData = path.join(hRoot, 'data');
+      const hStore = new Store(hData, path.join(hRoot, 'backups'));
+      try {
+        const fakeSnap = {
+          stats: { itemCount: 12, publicItemCount: 5, duplicateClusterCount: 2, orphanCount: 1, scannedFiles: 40 },
+          health: { score: 72, label: '需关注' },
+          suggestions: [{ type: 'unmanaged', payload: { itemIds: ['a', 'b', 'c'] } }]
+        };
+        await memorylib.recordHealthSnapshot(hStore, fakeSnap);
+        let trend = await memorylib.getHealthTrend(hStore, 14);
+        check('体检快照记录当日一行', trend.length === 1 && trend[0].score === 72 && trend[0].itemCount === 12);
+        check('快照含未纳管数', trend[0].unmanagedCount === 3);
+        await memorylib.recordHealthSnapshot(hStore, Object.assign({}, fakeSnap, { health: { score: 80, label: '健康' } }));
+        trend = await memorylib.getHealthTrend(hStore, 14);
+        check('同一天重复记录是 upsert 不新增行', trend.length === 1 && trend[0].score === 80);
+
+        // 规则库 → 记忆库
+        fs.mkdirSync(path.join(hData, 'rules'), { recursive: true });
+        const ruleBody = '- 提交前必须跑全量测试，并保持远端同步。';
+        fs.writeFileSync(path.join(hData, 'rules', 'commit-rule.md'), ruleBody);
+        await hStore.append('rules', [{
+          id: 'r1', slug: 'commit-rule', name: '提交纪律', description: '来自 M11',
+          targets: 'codebuddy-rule', content_hash: 'x', enabled: '1',
+          last_sync_at: '', created_at: '2026-10-19 10:00:00', updated_at: '2026-10-19 10:00:00'
+        }]);
+        let imp = await memorylib.importRules(hStore, hData);
+        check('规则库导入记忆库', imp.created === 1 && imp.failed === 0, JSON.stringify(imp));
+        let libItems = await memorylib.listItems(hStore);
+        const imported = libItems.find((x) => x.origin_path === 'rule:commit-rule');
+        check('导入条目带来源与类型', imported && imported.origin_tool === 'rulesync' &&
+          imported.kind === 'rule' && imported.source_kind === 'imported');
+        check('规则目标映射到记忆目标', (imported.targets || []).some((t) => t.target === 'codebuddy-rule'));
+        imp = await memorylib.importRules(hStore, hData);
+        check('重复导入自动跳过', imp.created === 0 && imp.skipped === 1);
+        fs.writeFileSync(path.join(hData, 'rules', 'commit-rule.md'), ruleBody + '\n- 新增一条。');
+        imp = await memorylib.importRules(hStore, hData);
+        check('规则正文变化时更新条目', imp.updated === 1 && imp.created === 0);
+        check('导入正文写入正文文件', (await memorylib.getItem(hStore, hData, imported.id)).body.indexOf('新增一条') >= 0);
+      } finally {
+        fs.rmSync(hRoot, { recursive: true, force: true });
+      }
+    }
+
     section('10. 只读保证');
     // 注意：第 8 节主动创建了 ~/.agents/AGENTS.md，所以这里重新取一次「扫描前」基线
     const homeBeforeScan = treeStamp(fx.home);

@@ -103,6 +103,8 @@ const MEMORY = {
     publicItemCount: 1, privateItemCount: 1, duplicateClusterCount: 0, duplicateItemCount: 0, managedItemCount: 1,
     orphanCount: 0, scannedFiles: 7, truncated: false, warnings: 0 },
   health: { score: 72, label: '需关注', reasons: ['DSH/Kimi 有共同法则，但缺少共享位置'], penalties: {} },
+  trend: [{ day: '2026-10-16', score: 60 }, { day: '2026-10-17', score: 66 }, { day: '2026-10-18', score: 72 }],
+  rulesImportable: 2,
   warnings: []
 };
 
@@ -133,6 +135,8 @@ function defaultRoute(url) {
     if (u.indexOf('/accept') > 0) return { data: { ok: true, data: { created: 2, skipped: 0, failed: 0, targets: ['shared-agents'], note: '纳管 2 条，目标 shared-agents', items: [{ id: 'lib2' }] } } };
     return { data: { ok: true, data: { status: 'ignored' } } };
   }
+  if (u.startsWith('/api/memory/import/rules')) return { data: { ok: true, data: { created: 1, updated: 0, skipped: 1, failed: 0, items: [] } } };
+  if (u.startsWith('/api/memory/trend')) return { data: { ok: true, data: { items: [] } } };
   if (u.startsWith('/api/memory/sync/preview')) return { data: { ok: true, data: { items: [{ key: 'lib1|shared-agents', itemId: 'lib1', itemTitle: '提交前必须跑全量测试', target: 'shared-agents', targetLabel: '共享 agents 指令（~/.agents/AGENTS.md）', action: 'append', path: '~/.agents/AGENTS.md', before: '', after: '## 提交前必须跑全量测试\n\n- 正文', risk: ['将写入本机 AI 工具全局文件'], beforeHash: 'h-before', managedHash: 'h-m' }], summary: { create: 0, append: 1, update: 0, 'in-sync': 0, skipped: 0 } } } };
   if (u.startsWith('/api/memory/sync/check')) return { data: { ok: true, data: { items: [{ itemId: 'lib1', target: 'shared-agents', status: 'drift', path: '~/.agents/AGENTS.md' }] } } };
   if (u.startsWith('/api/memory/sync')) return { data: { ok: true, data: { written: 1, items: [{ key: 'lib1|shared-agents', action: 'append' }], summary: {} } } };
@@ -145,7 +149,7 @@ function defaultRoute(url) {
   if (u.startsWith('/api/settings')) return { data: { ok: true, data: SETTINGS } };
   if (u.startsWith('/api/night/runs')) return { data: { ok: true, data: [] } };
   if (u.startsWith('/api/harness')) return { data: { ok: true, data: { items: [], installedCount: 0, current: { channel: 'manual' } } } };
-  if (u.startsWith('/api/health')) return { data: { ok: true, data: { version: '1.9.0', node: 'v26', uptime: 1, rootDir: PROJ, dataDir: '/tmp/data' } } };
+  if (u.startsWith('/api/health')) return { data: { ok: true, data: { version: '2.0.0', node: 'v26', uptime: 1, rootDir: PROJ, dataDir: '/tmp/data' } } };
   return { data: { ok: true, data: null } };
 }
 
@@ -356,6 +360,7 @@ async function waitFor(fn, ms) {
     const host = env.registry.get('view-memory');
     const html = host ? host.innerHTML : '';
     check('记忆视图渲染体检卡', html.includes('记忆体检') && html.includes('记忆中心'));
+    check('体检卡渲染近 3 天趋势条', html.includes('近 3 天体检趋势'));
     check('渲染「谁会看到」矩阵', html.includes('谁会看到（位置 × 工具）') && html.includes('共享 agents 指令'));
     check('渲染项目视角', html.includes('项目视角') && html.includes('示例项目'));
     check('渲染建议预览', html.includes('最需要关注的建议') && html.includes('收敛到本机共享位置'));
@@ -412,6 +417,18 @@ async function waitFor(fn, ms) {
     await sleep(30);
     const host5 = env.registry.get('view-memory');
     check('记忆库页签渲染纳管条目与新建按钮', host5 && host5.innerHTML.includes('提交前必须跑全量测试') && host5.innerHTML.includes('btnMemNew'));
+    check('记忆库页提供从规则库导入按钮', host5 && host5.innerHTML.includes('btnMemImportRules') && host5.innerHTML.includes('从规则库导入 2'));
+    const importBtn = { closest: (sel) => (sel === '#btnMemImportRules' ? {} : null) };
+    fire(env, 'click', { target: importBtn, preventDefault() {} });
+    await sleep(40);
+    check('点击后调用规则库导入接口', env.fetchLog.some((u) => u.indexOf('/api/memory/import/rules') === 0));
+    // 搜索过滤（输入事件 + 250ms 防抖）
+    fire(env, 'input', { target: { id: 'memLibQ', value: '不存在的关键词' } });
+    await sleep(320);
+    const host5b = env.registry.get('view-memory');
+    check('记忆库搜索可过滤条目', host5b && host5b.innerHTML.includes('匹配 0 / 1 条'));
+    fire(env, 'input', { target: { id: 'memLibQ', value: '' } });
+    await sleep(320);
     // 点条目打开编辑弹窗
     const libRow = { closest: (sel) => (sel === '[data-mem-lib-item]' ? { getAttribute: () => 'lib1' } : null) };
     fire(env, 'click', { target: libRow, preventDefault() {} });

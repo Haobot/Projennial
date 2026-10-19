@@ -1310,6 +1310,10 @@ async function handle(req, res, app, urlObj) {
         data.targets = { types: memorylib.TARGET_TYPES, labels: memorylib.TARGET_LABELS };
         const decisions = await memorylib.getSuggestionDecisions(app.store);
         data.suggestions = (data.suggestions || []).map((x) => Object.assign({}, x, { decision: decisions[x.id] || null }));
+        await memorylib.recordHealthSnapshot(app.store, snap);
+        data.trend = await memorylib.getHealthTrend(app.store, 14);
+        const importedPaths = new Set(lib.filter((x) => x.origin_tool === 'rulesync').map((x) => x.origin_path));
+        data.rulesImportable = memRules.filter((r) => String(r.enabled) !== '0' && !importedPaths.has('rule:' + r.slug)).length;
         await persistMemorySources(app, snap);
         return ok(res, data);
       }
@@ -1452,6 +1456,16 @@ async function handle(req, res, app, urlObj) {
         return ok(res, memorysync.listBackups(app.dataDir, 20));
       }
 
+      // ---- 体检趋势 / 规则库桥接（M12.5）----
+      if (pathname === '/api/memory/trend' && method === 'GET') {
+        const days = toInt(urlObj.searchParams.get('days'), 14);
+        return ok(res, { items: await memorylib.getHealthTrend(app.store, days) });
+      }
+      if (pathname === '/api/memory/import/rules' && method === 'POST') {
+        const r = await memorylib.importRules(app.store, app.dataDir);
+        return ok(res, r);
+      }
+
       // ---- 项目视角（M12.2）：记忆覆盖 + 记忆库条目 + 会话数 ----
       if (pathname === '/api/memory/projects' && method === 'GET') {
         const snap = buildSnapshot(false);
@@ -1549,7 +1563,7 @@ async function handle(req, res, app, urlObj) {
     // ============ 数据管理 ============
     if (pathname === '/api/export' && method === 'GET') {
       const out = {};
-      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'architectures', 'analyses', 'feature_queue', 'rules', 'rule_syncs', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'settings']) {
+      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'architectures', 'analyses', 'feature_queue', 'rules', 'rule_syncs', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'memory_health', 'settings']) {
         out[t] = await app.store.read(t);
       }
       const settings = await getSettings(app);
@@ -1561,7 +1575,7 @@ async function handle(req, res, app, urlObj) {
     if (pathname === '/api/import' && method === 'POST') {
       const b = await readBody(req, 20 * 1024 * 1024);
       let n = 0;
-      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'feature_queue', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions']) {
+      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'feature_queue', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'memory_health']) {
         if (Array.isArray(b[t]) && b[t].length) { await app.store.append(t, b[t]); n += b[t].length; }
       }
       return ok(res, { imported: n });

@@ -41,7 +41,7 @@
     ruleDiscover: { items: null },   // 全局规则发现（null = 还没扫描过）
     memory: { data: null, tab: 'overview', toolTab: '', q: '', filterTool: 'all', filterKind: 'all', filterScope: 'all',
       library: { items: [], stats: null, targets: { types: [], labels: {} } },
-      projects: { items: [], tools: [], targets: { types: [], labels: {} } }, showIgnored: false }, // 记忆中心（M12.1 盘点 + M12.2 记忆库 + M12.3 分发 + M12.4 建议执行）；toolTab 为空时从 localStorage 恢复
+      projects: { items: [], tools: [], targets: { types: [], labels: {} } }, showIgnored: false, libQ: '' }, // 记忆中心（M12.1 盘点 + M12.2 记忆库 + M12.3 分发 + M12.4 建议执行）；toolTab 为空时从 localStorage 恢复
     loading: false,
     online: true
   };
@@ -1556,6 +1556,11 @@
       '</div>' +
       ((health.reasons || []).length ? '<div class="muted" style="font-size:12.5px;line-height:1.6">' +
         health.reasons.map((x) => '· ' + esc(x)).join('<br>') + '</div>' : '') +
+      (((m.trend || []).length > 1) ? '<div class="row-wrap mt8" style="align-items:flex-end;gap:4px">' +
+        (m.trend || []).map((t) => '<div title="' + esc(t.day) + ' · ' + num(t.score) + ' 分" style="flex:1;min-width:10px;max-width:36px">' +
+          '<div style="height:' + Math.max(6, Math.round(t.score / 100 * 30)) + 'px;border-radius:4px;background:' +
+          (t.score >= 80 ? '#3fb950' : t.score >= 60 ? '#d29922' : '#f85149') + '"></div></div>').join('') +
+        '</div><div class="muted" style="font-size:10.5px;margin-top:4px">近 ' + (m.trend || []).length + ' 天体检趋势（每日首次打开记录）</div>' : '') +
       '</div>';
 
     // 子页签
@@ -1772,9 +1777,12 @@
 
   function memRenderLibrary() {
     const lib = state.memory.library || { items: [], stats: null };
-    const items = lib.items || [];
+    const q = String(state.memory.libQ || '').trim().toLowerCase();
+    const all = lib.items || [];
+    const items = all.filter((it) => !q || [it.title, it.description, it.origin_path, it.tags, it.slug].join(' ').toLowerCase().includes(q));
     const st = lib.stats || { total: 0, enabled: 0, byKind: {}, byScope: {}, byStatus: {} };
-    let html = '<div class="hint mb8">记忆库 = 纳管后的权威副本：正文保存在本软件 data/memory/ 下，可编辑、可标记「分发目标」（M12.3 起才会真正写入各工具；本期只记录目标）。</div>';
+    let html = '<div class="hint mb8">记忆库 = 纳管后的权威副本：正文保存在本软件 data/memory/ 下，可编辑、可标记「分发目标」（M12.3 起才会真正写入各工具）。M11 规则库可单向桥接导入（规则库仍是分发权威）。</div>';
+    html += '<div class="field mb8"><input class="input" id="memLibQ" value="' + esc(state.memory.libQ || '') + '" placeholder="搜索记忆库（标题 / 摘要 / 来源路径 / 标签）"></div>';
     html += '<div class="row-wrap mb12">' +
       '<span class="pill">共 ' + num(st.total) + ' 条</span>' +
       '<span class="pill pill-ok">启用 ' + num(st.enabled) + '</span>' +
@@ -1782,10 +1790,12 @@
       '<span class="spacer"></span>' +
       '<button class="btn btn-sm" id="btnMemSyncCheck">' + icon('search', 15) + ' 漂移检测</button>' +
       '<button class="btn btn-sm" id="btnMemPreviewAll">' + icon('refresh', 15) + ' 全量分发预览</button>' +
+      ((state.memory.data && state.memory.data.rulesImportable) ? '<button class="btn btn-sm" id="btnMemImportRules">' + icon('download', 15) + ' 从规则库导入 ' + num(state.memory.data.rulesImportable) + '</button>' : '') +
       '<button class="btn btn-primary btn-sm" id="btnMemNew">' + icon('plus', 15) + ' 新建记忆</button>' +
       '</div>';
+    if (q) html += '<div class="muted mb8" style="font-size:11.5px">匹配 ' + num(items.length) + ' / ' + num(all.length) + ' 条</div>';
     if (!items.length) {
-      return html + '<div class="glass card">' + emptyState('记忆库还是空的。到「扫描条目」或「建议」里点「纳管」，或直接新建一条。') + '</div>';
+      return html + '<div class="glass card">' + emptyState(q ? '没有匹配的记忆条目，换个关键词试试。' : '记忆库还是空的。到「扫描条目」或「建议」里点「纳管」，或直接新建一条。') + '</div>';
     }
     html += '<div class="glass card">';
     items.forEach((it) => {
@@ -1798,6 +1808,7 @@
         (it.origin_path ? ' · 来源 ' + esc(it.origin_path) : '') + '</div>' +
         (it.description ? '<div class="muted" style="font-size:11.5px">' + esc(it.description) + '</div>' : '') +
         '</div>' +
+        (it.origin_tool === 'rulesync' ? '<span class="pill" style="flex:0 0 auto" title="从 M11 规则库单向桥接导入">规则库</span>' : '') +
         (String(it.enabled) === '1' ? '' : '<span class="pill" style="flex:0 0 auto">已停用</span>') +
         '<span class="pill" style="flex:0 0 auto">' + esc((lib.statuses || MEM_STATUS_LABEL)[it.status] || it.status) + '</span>' +
         memTargetStatusPills(it) +
@@ -3061,6 +3072,15 @@
       const memTab = el('[data-mem-tab]');
       if (memTab) { state.memory.tab = memTab.getAttribute('data-mem-tab'); renderMemory(); return; }
       if (el('#btnMemSyncCheck')) { await memSyncCheck(); return; }
+      if (el('#btnMemImportRules')) {
+        try {
+          const r = await api('/api/memory/import/rules', { method: 'POST', body: {} });
+          toast('规则库导入完成：新增 ' + num(r.created) + ' · 更新 ' + num(r.updated) + ' · 跳过 ' + num(r.skipped) +
+            (r.failed ? ' · 失败 ' + num(r.failed) : ''), r.failed ? 'info' : 'ok');
+          refreshAll('memory');
+        } catch (e) { toast('规则库导入失败：' + e.message, 'err'); }
+        return;
+      }
       if (el('#memToggleIgnored')) { state.memory.showIgnored = !state.memory.showIgnored; renderMemory(); return; }
       const sugAccept = el('[data-mem-sug-accept]');
       if (sugAccept) {
@@ -3598,6 +3618,12 @@
         clearTimeout(memTimer);
         const val = e.target.value;
         memTimer = setTimeout(() => { state.memory.q = val; renderMemory(); }, 250);
+        return;
+      }
+      if (id === 'memLibQ') {
+        clearTimeout(memTimer);
+        const val = e.target.value;
+        memTimer = setTimeout(() => { state.memory.libQ = val; renderMemory(); }, 250);
         return;
       }
       if (id === 'fProjectKw' || id === 'fCommitQ' || id === 'fCommitAuthor') {
