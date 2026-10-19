@@ -380,6 +380,9 @@ async function waitFor(fn, ms) {
     check('切换工具后写入 pm_mem_tool（记住上次选择）',
       env.sandbox.localStorage.getItem('pm_mem_tool') === 'kimi',
       'pm_mem_tool=' + env.sandbox.localStorage.getItem('pm_mem_tool'));
+    check('切换工具后同步写入服务端设置（跨端口/重启恢复）',
+      env.fetchLog.some((u) => u.indexOf('/api/settings') === 0),
+      JSON.stringify(env.fetchLog.slice(-4)));
     check('记忆交互无异常', globalErrors.length === 0, globalErrors[0]);
   }
 
@@ -396,6 +399,28 @@ async function waitFor(fn, ms) {
     const host = env.registry.get('view-memory');
     check('localStorage 有记录时默认恢复该工具', host && host.innerHTML.includes('Kimi 全局指令') && !host.innerHTML.includes('DSH 全局指令'));
     check('恢复场景无异常', globalErrors.length === 0, globalErrors[0]);
+  }
+
+  // ---------- 1d. 没有 localStorage 时从服务端设置恢复（桌面版随机端口） ----------
+  console.log('\n── 1d. 服务端设置恢复上次工具 ──');
+  {
+    globalErrors.length = 0;
+    const settingsWithTool = Object.assign({}, SETTINGS, { memory_tool_tab: 'kimi' });
+    const route = (u) => {
+      if (u.startsWith('/api/bootstrap')) {
+        return { data: { ok: true, data: { settings: settingsWithTool, counts: {}, hasProjects: true, themes: [{ id: 'oled', name: '纯黑', dark: true }], cap: { pickFolder: { supported: false } } } } };
+      }
+      return defaultRoute(u);
+    };
+    const env = makeEnv({ search: '?view=memory', route });
+    run(env);
+    await waitFor(() => env.registry.get('view-memory') && env.registry.get('view-memory').innerHTML.includes('记忆体检'), 4000);
+    const toolsTab = { closest: (sel) => (sel === '[data-mem-tab]' ? { getAttribute: () => 'tools' } : null) };
+    fire(env, 'click', { target: toolsTab, preventDefault() {} });
+    await sleep(30);
+    const host = env.registry.get('view-memory');
+    check('无 localStorage 时从服务端设置恢复上次工具', host && host.innerHTML.includes('Kimi 全局指令') && !host.innerHTML.includes('DSH 全局指令'));
+    check('服务端恢复场景无异常', globalErrors.length === 0, globalErrors[0]);
   }
 
   // ---------- 2. P1 焦点/光标保持 ----------

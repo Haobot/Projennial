@@ -46,6 +46,7 @@ const DEFAULT_SETTINGS = {
   night_channel: 'manual',
   night_analyze_enabled: '0',
   rulesync_check_interval_min: '30',
+  memory_tool_tab: '',
   dispatch_channel: 'manual',
   cli_command: '',
   cli_timeout_min: '20',

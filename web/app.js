@@ -1695,10 +1695,12 @@
     const tools = m.tools || [];
     let cur = state.memory.toolTab;
     if (!cur || !tools.some((x) => x.id === cur)) {
-      // 记住上次选中的工具（localStorage，与主题记忆同一套机制）；失效则回退到第一个工具
+      // 记住上次选中的工具：localStorage（同源快速缓存）+ 服务端 settings（桌面版端口随机、刷新/重启后仍可恢复）
       let saved = '';
       try { saved = localStorage.getItem('pm_mem_tool') || ''; } catch (e) { saved = ''; }
-      cur = tools.some((x) => x.id === saved) ? saved : (tools.length ? tools[0].id : '');
+      const serverSaved = String((state.settings && state.settings.memory_tool_tab) || '');
+      cur = tools.some((x) => x.id === saved) ? saved
+        : (tools.some((x) => x.id === serverSaved) ? serverSaved : (tools.length ? tools[0].id : ''));
     }
     state.memory.toolTab = cur;
     const t = tools.find((x) => x.id === cur) || null;
@@ -2712,6 +2714,12 @@
         const toolId = memToolTab.getAttribute('data-mem-tool-tab');
         state.memory.toolTab = toolId;
         try { localStorage.setItem('pm_mem_tool', toolId); } catch (e) { }
+        // 服务端也记一份：桌面版每次启动端口随机，localStorage 的 origin 会变，单靠它恢复不了
+        try {
+          api('/api/settings', { method: 'POST', body: { memory_tool_tab: toolId } })
+            .then(function () { if (state.settings) state.settings.memory_tool_tab = toolId; })
+            .catch(function () { });
+        } catch (e) { }
         renderMemory();
         return;
       }

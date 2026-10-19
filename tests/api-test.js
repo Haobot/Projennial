@@ -1562,6 +1562,9 @@ function section(t) { console.log(`\n── ${t} ──`); }
     r = await req('GET', '/api/bootstrap');
     check('bootstrap 下发 cap.memory', r.body.ok && r.body.data.cap && r.body.data.cap.memory &&
       r.body.data.cap.memory.readOnly === true && r.body.data.cap.memory.loopbackOnly === true);
+    check('bootstrap settings 含 memory_tool_tab（记住上次工具的服务端字段）',
+      r.body.ok && r.body.data.settings && Object.prototype.hasOwnProperty.call(r.body.data.settings, 'memory_tool_tab'),
+      JSON.stringify(r.body.data.settings && Object.keys(r.body.data.settings).slice(-4)));
   }
 
   // 汇总
