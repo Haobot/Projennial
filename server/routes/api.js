@@ -51,6 +51,7 @@ const DEFAULT_SETTINGS = {
   night_analyze_enabled: '0',
   rulesync_check_interval_min: '30',
   memory_tool_tab: '',
+  memory_scan_interval_min: '60',
   dispatch_channel: 'manual',
   cli_command: '',
   cli_timeout_min: '20',
@@ -189,6 +190,9 @@ async function syncConfig(app) {
   app.config.ui = { theme: s.theme, density: s.density };
   app.config.rulesync = {
     checkIntervalMin: toInt(s.rulesync_check_interval_min, 30)
+  };
+  app.config.memory = {
+    scanIntervalMin: toInt(s.memory_scan_interval_min, 60)
   };
   return app.config;
 }
@@ -742,6 +746,7 @@ async function handle(req, res, app, urlObj) {
           await app.store.remove('memory_items', r => r.project_id === id);
         }
         await app.store.remove('memory_sources', r => r.project_id === id);
+        await app.store.remove('memory_suggestions', r => r.id === 's_promote_' + id);
         return ok(res, { deleted: n });
       }
       if (sub === 'scan' && method === 'POST') {
@@ -1303,6 +1308,8 @@ async function handle(req, res, app, urlObj) {
         const data = publicSnapshot(snap);
         data.libraryStats = await memorylib.stats(app.store);
         data.targets = { types: memorylib.TARGET_TYPES, labels: memorylib.TARGET_LABELS };
+        const decisions = await memorylib.getSuggestionDecisions(app.store);
+        data.suggestions = (data.suggestions || []).map((x) => Object.assign({}, x, { decision: decisions[x.id] || null }));
         await persistMemorySources(app, snap);
         return ok(res, data);
       }
@@ -1390,6 +1397,59 @@ async function handle(req, res, app, urlObj) {
           items: items,
           targets: { types: memorylib.TARGET_TYPES, labels: memorylib.TARGET_LABELS }
         });
+      }
+
+      // ---- 建议决策与执行（M12.4）----
+      if (pathname === '/api/memory/suggestions/decisions' && method === 'GET') {
+        return ok(res, { decisions: await memorylib.getSuggestionDecisions(app.store) });
+      }
+      const sm = /^\/api\/memory\/suggestions\/([^/]+)\/(decision|accept)$/.exec(pathname);
+      if (sm) {
+        const sid = sm[1];
+        const action = sm[2];
+        if (action === 'decision' && method === 'POST') {
+          const b = await readBody(req);
+          const status = String(b.status || 'ignored');
+          if (['ignored', 'new'].indexOf(status) < 0) return fail(res, '决策状态只能是 ignored / new（接受请走 accept）');
+          const row = await memorylib.decideSuggestion(app.store, sid, status, b.note || '', {});
+          return ok(res, row);
+        }
+        if (action === 'accept' && method === 'POST') {
+          const snap = buildSnapshot(false);
+          const sug = (snap.suggestions || []).find((x) => x.id === sid);
+          if (!sug) return fail(res, '建议不存在或已变化，请重新扫描', 404);
+          const ids = (sug.payload && Array.isArray(sug.payload.itemIds)) ? sug.payload.itemIds : [];
+          if (!ids.length) return fail(res, '该建议暂不支持自动执行（没有可纳管条目），可忽略或按提示手动处理');
+          const picked = snap.items.filter((x) => ids.indexOf(x.id) >= 0);
+          if (!picked.length) return fail(res, '建议涉及的条目已变化，请重新扫描');
+          const ad = await memorylib.adoptItems(app.store, app.dataDir, picked);
+          const targetsByType = { 'shared-home': ['shared-agents'], 'promote-project': ['project-agents'] };
+          const targets = targetsByType[sug.type] || [];
+          for (const it of ad.items || []) {
+            if (targets.length) {
+              try { await memorylib.updateItem(app.store, app.dataDir, it.id, { targets: targets }); } catch (e) { }
+            }
+          }
+          const note = '纳管 ' + ad.created + ' 条' + (targets.length ? '，目标 ' + targets.join(',') : '');
+          await memorylib.decideSuggestion(app.store, sid, 'accepted', note,
+            { type: sug.type, title: sug.title, payload: sug.payload || {} });
+          return ok(res, { created: ad.created, skipped: ad.skipped, failed: ad.failed, targets: targets, items: ad.items || [], note: note });
+        }
+      }
+
+      // ---- 移除已分发内容 / 备份（M12.4）----
+      if (pathname === '/api/memory/sync/remove' && method === 'POST') {
+        const b = await readBody(req);
+        if (b.confirm !== true) return fail(res, '移除前需要确认：请传 confirm=true', 400);
+        const itemsFull = await memorylib.listItemsFull(app.store, app.dataDir);
+        const ctx = { homeDir: app.memoryHome || undefined, dataDir: app.dataDir, projects: memProjects };
+        const r = await memorysync.remove(app.store, app.dataDir, ctx, itemsFull, {
+          itemIds: b.itemIds, targets: b.targets, force: b.force === true
+        });
+        return ok(res, r);
+      }
+      if (pathname === '/api/memory/backups' && method === 'GET') {
+        return ok(res, memorysync.listBackups(app.dataDir, 20));
       }
 
       // ---- 项目视角（M12.2）：记忆覆盖 + 记忆库条目 + 会话数 ----
@@ -1489,7 +1549,7 @@ async function handle(req, res, app, urlObj) {
     // ============ 数据管理 ============
     if (pathname === '/api/export' && method === 'GET') {
       const out = {};
-      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'architectures', 'analyses', 'feature_queue', 'rules', 'rule_syncs', 'memory_items', 'memory_targets', 'memory_sources', 'settings']) {
+      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'architectures', 'analyses', 'feature_queue', 'rules', 'rule_syncs', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'settings']) {
         out[t] = await app.store.read(t);
       }
       const settings = await getSettings(app);
@@ -1501,7 +1561,7 @@ async function handle(req, res, app, urlObj) {
     if (pathname === '/api/import' && method === 'POST') {
       const b = await readBody(req, 20 * 1024 * 1024);
       let n = 0;
-      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'feature_queue', 'memory_items', 'memory_targets', 'memory_sources']) {
+      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'feature_queue', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions']) {
         if (Array.isArray(b[t]) && b[t].length) { await app.store.append(t, b[t]); n += b[t].length; }
       }
       return ok(res, { imported: n });

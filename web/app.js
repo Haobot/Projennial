@@ -41,7 +41,7 @@
     ruleDiscover: { items: null },   // 全局规则发现（null = 还没扫描过）
     memory: { data: null, tab: 'overview', toolTab: '', q: '', filterTool: 'all', filterKind: 'all', filterScope: 'all',
       library: { items: [], stats: null, targets: { types: [], labels: {} } },
-      projects: { items: [], tools: [], targets: { types: [], labels: {} } } }, // 记忆中心（M12.1 盘点 + M12.2 记忆库）；toolTab 为空时从 localStorage 恢复
+      projects: { items: [], tools: [], targets: { types: [], labels: {} } }, showIgnored: false }, // 记忆中心（M12.1 盘点 + M12.2 记忆库 + M12.3 分发 + M12.4 建议执行）；toolTab 为空时从 localStorage 恢复
     loading: false,
     online: true
   };
@@ -1986,6 +1986,7 @@
       (cur.risk ? '<div class="hint" style="color:var(--warn)">风险标记：' + esc(cur.risk === 'sensitive' ? '疑似敏感内容' : '含本机路径') + '</div>' : '') +
       '<div class="modal-foot">' +
       (id ? '<button class="btn btn-danger" id="memDelete">' + icon('trash', 15) + ' 删除</button>' : '') +
+      (id && (cur.targets || []).length ? '<button class="btn btn-sm" id="memRemoveDispatch">' + icon('refresh', 15) + ' 移除分发</button>' : '') +
       '<span class="spacer"></span>' +
       '<button class="btn" id="memCancel">取消</button>' +
       '<button class="btn btn-primary" id="memSave">' + icon('save', 15) + ' 保存</button>' +
@@ -2026,6 +2027,20 @@
         refreshAll('memory');
       } catch (e) { toast('保存失败：' + e.message, 'err'); }
     };
+    const removeBtn = $('#memRemoveDispatch');
+    if (removeBtn) {
+      removeBtn.onclick = () => {
+        confirmModal('移除已分发内容', '将从各目标文件移除「' + (cur.title || '') + '」写入的小节/文件（先备份到 data/memory-backups/sync/）。目标被外部改动过时会拒绝，可在记忆库重新分发覆盖后再移除。', async () => {
+          try {
+            const r = await api('/api/memory/sync/remove', { method: 'POST', body: { itemIds: [id], confirm: true } });
+            const failed = (r.items || []).filter((x) => x.result === 'error').length;
+            toast('移除完成：' + num(r.removed) + ' 个目标' + (failed ? ' · 失败 ' + failed + ' 个（目标被外部改动，需先重新分发）' : ''), failed ? 'info' : 'ok');
+            close();
+            refreshAll('memory');
+          } catch (e) { toast('移除失败：' + e.message, 'err'); }
+        }, '确定移除');
+      };
+    }
     if (id) {
       $('#memDelete').onclick = () => {
         confirmModal('删除记忆', '将从记忆库删除「' + (cur.title || '') + '」；正文会先备份到 data/memory-backups/。', async () => {
@@ -2041,15 +2056,40 @@
   }
 
   function memRenderSuggestions(m) {
-    const list = m.suggestions || [];
-    let html = '<div class="hint mb8">建议由「内容 + 位置 + 工具读取关系」推导，只读、不改任何文件；每条都附证据与影响，M12.2 起支持一键执行。</div>';
-    if (!list.length) return html + '<div class="glass card">' + emptyState('没有发现需要处理的问题。') + '</div>';
+    const all = m.suggestions || [];
+    const showIgnored = !!state.memory.showIgnored;
+    const ignoredCount = all.filter((x) => x.decision && x.decision.status === 'ignored').length;
+    const acceptedCount = all.filter((x) => x.decision && x.decision.status === 'accepted').length;
+    const list = all.filter((x) => showIgnored ? true : !(x.decision && x.decision.status === 'ignored'));
+    const acceptLabels = {
+      'shared-home': '纳管并设为本机共享目标',
+      'promote-project': '纳管并设为项目目标',
+      'duplicate': '纳管权威副本',
+      'duplicate-project': '纳管权威副本',
+      'orphan': '纳管到记忆库',
+      'unmanaged': '纳管到记忆库'
+    };
+    let html = '<div class="hint mb8">建议由「内容 + 位置 + 工具读取关系」推导；「处理」= 把建议涉及的条目纳管进记忆库（必要时预设分发目标），真正写工具文件仍需在记忆库「预览分发」后确认；「忽略」会持久记录，下次扫描不再打扰。</div>';
+    html += '<div class="row-wrap mb12">' +
+      '<span class="pill">建议 ' + num(all.length) + '</span>' +
+      '<span class="pill pill-ok">已接受 ' + num(acceptedCount) + '</span>' +
+      '<span class="pill">已忽略 ' + num(ignoredCount) + '</span>' +
+      '<span class="spacer"></span>' +
+      '<button class="btn btn-sm" id="memToggleIgnored">' + icon('filter', 14) + ' ' + (showIgnored ? '隐藏已忽略' : '显示已忽略') + '</button>' +
+      '</div>';
+    if (!list.length) {
+      return html + '<div class="glass card">' + emptyState(all.length ? '已忽略全部建议（可点「显示已忽略」恢复）。' : '没有发现需要处理的问题。') + '</div>';
+    }
     list.forEach((s) => {
       const sev = MEM_SEV[s.severity] || MEM_SEV.info;
       const impact = s.impact || {};
+      const dec = s.decision || null;
+      const adoptIds = (s.payload && Array.isArray(s.payload.itemIds)) ? s.payload.itemIds : [];
       html += '<div class="glass card mb16"><div class="card-head">' +
         '<span class="pill ' + sev[1] + '">' + sev[0] + '</span>' +
         '<span class="pill">' + esc(s.type || '') + '</span>' +
+        (dec && dec.status === 'accepted' ? '<span class="pill pill-ok">已接受</span>' : '') +
+        (dec && dec.status === 'ignored' ? '<span class="pill">已忽略</span>' : '') +
         '<span class="spacer"></span></div>' +
         '<div style="font-size:14px;font-weight:600;margin-bottom:4px">' + esc(s.title) + '</div>' +
         '<div class="muted mb12" style="font-size:12.5px;line-height:1.6">' + esc(s.reason) + '</div>';
@@ -2065,14 +2105,24 @@
             '</div>';
         });
       }
-      const adoptIds = (s.payload && Array.isArray(s.payload.itemIds)) ? s.payload.itemIds : [];
       html += '<div class="row-wrap mt8" style="gap:6px">' +
         (impact.write ? '<span class="pill">写入 ' + esc(impact.write) + '</span>' : '') +
         ((impact.coverage || []).length ? '<span class="pill pill-ok">覆盖 ' + esc((impact.coverage || []).map(memToolName).join(' / ')) + '</span>' : '') +
-        (adoptIds.length ? '<button class="btn btn-primary btn-sm" data-mem-adopt-sug="' + esc(s.id) + '">' + icon('download', 14) + ' 纳管 ' + adoptIds.length + ' 条到记忆库</button>' : '') +
         '</div>';
       if ((impact.risk || []).length) {
         html += '<div class="muted" style="font-size:11.5px;margin-top:6px;color:var(--warn)">风险：' + (impact.risk || []).map(esc).join('；') + '</div>';
+      }
+      if (dec && dec.status === 'ignored') {
+        html += '<div class="row-wrap mt8"><button class="btn btn-sm" data-mem-sug-restore="' + esc(s.id) + '">' + icon('refresh', 14) + ' 恢复此建议</button>' +
+          (dec.note ? '<span class="muted" style="font-size:11.5px">已忽略：' + esc(dec.note) + '</span>' : '') + '</div>';
+      } else if (!(dec && dec.status === 'accepted')) {
+        html += '<div class="row-wrap mt8">' +
+          (adoptIds.length ? '<button class="btn btn-primary btn-sm" data-mem-sug-accept="' + esc(s.id) + '">' + icon('download', 14) + ' ' +
+            esc(acceptLabels[s.type] || '纳管到记忆库') + '（' + adoptIds.length + ' 条）</button>' : '') +
+          '<button class="btn btn-sm" data-mem-sug-ignore="' + esc(s.id) + '">' + icon('close', 14) + ' 忽略</button>' +
+          '</div>';
+      } else if (dec && dec.note) {
+        html += '<div class="muted" style="font-size:11.5px;margin-top:8px">执行记录：' + esc(dec.note) + '</div>';
       }
       html += '</div>';
     });
@@ -3011,6 +3061,38 @@
       const memTab = el('[data-mem-tab]');
       if (memTab) { state.memory.tab = memTab.getAttribute('data-mem-tab'); renderMemory(); return; }
       if (el('#btnMemSyncCheck')) { await memSyncCheck(); return; }
+      if (el('#memToggleIgnored')) { state.memory.showIgnored = !state.memory.showIgnored; renderMemory(); return; }
+      const sugAccept = el('[data-mem-sug-accept]');
+      if (sugAccept) {
+        const sid = sugAccept.getAttribute('data-mem-sug-accept');
+        sugAccept.disabled = true;
+        try {
+          const r = await api('/api/memory/suggestions/' + encodeURIComponent(sid) + '/accept', { method: 'POST', body: {} });
+          toast('已处理：' + (r.note || ('纳管 ' + num(r.created) + ' 条')), r.failed ? 'info' : 'ok');
+          refreshAll('memory');
+        } catch (e) { toast('处理失败：' + e.message, 'err'); sugAccept.disabled = false; }
+        return;
+      }
+      const sugIgnore = el('[data-mem-sug-ignore]');
+      if (sugIgnore) {
+        const sid = sugIgnore.getAttribute('data-mem-sug-ignore');
+        try {
+          await api('/api/memory/suggestions/' + encodeURIComponent(sid) + '/decision', { method: 'POST', body: { status: 'ignored', note: '用户忽略' } });
+          toast('已忽略该建议（可在「显示已忽略」里恢复）', 'ok');
+          refreshAll('memory');
+        } catch (e) { toast('忽略失败：' + e.message, 'err'); }
+        return;
+      }
+      const sugRestore = el('[data-mem-sug-restore]');
+      if (sugRestore) {
+        const sid = sugRestore.getAttribute('data-mem-sug-restore');
+        try {
+          await api('/api/memory/suggestions/' + encodeURIComponent(sid) + '/decision', { method: 'POST', body: { status: 'new' } });
+          toast('已恢复该建议', 'ok');
+          refreshAll('memory');
+        } catch (e) { toast('恢复失败：' + e.message, 'err'); }
+        return;
+      }
       if (el('#btnMemPreviewAll')) { await openSyncPreview([]); return; }
       const memPreviewItem = el('[data-mem-preview-item]');
       if (memPreviewItem) { await openSyncPreview([memPreviewItem.getAttribute('data-mem-preview-item')]); return; }

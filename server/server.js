@@ -42,6 +42,8 @@ const promptLib = require('./lib/prompt');
 const dispatcher = require('./lib/dispatcher');
 const { Scheduler } = require('./lib/scheduler');
 const rulesync = require('./lib/rulesync');
+const memorylib = require('./lib/memorylib');
+const memorysync = require('./lib/memorysync');
 const api = require('./routes/api');
 const { nowStr, toInt, fmtDate, mapLimit } = require('./lib/util');
 
@@ -325,7 +327,14 @@ async function createServer(opts = {}) {
     checkRulesFn: () => rulesync.checkAll({
       store, dataDir: DATA_DIR, homeDir: app.ruleSyncHome,
       getProjects: () => store.read('projects'), log
-    })
+    }),
+    // 记忆分发漂移检测（只读重算，M12.4）：调度器定时调用，drift/missing/error 逐条打日志
+    checkMemoryFn: async () => {
+      const items = await memorylib.listItemsFull(store, DATA_DIR);
+      if (!items.length) return { items: [] };
+      const ctx = { homeDir: app.memoryHome || undefined, dataDir: DATA_DIR, projects: await store.read('projects') };
+      return memorysync.check(store, items, ctx, {});
+    }
   };
 
   // 提示词同步版本（scheduler 需要同步调用）

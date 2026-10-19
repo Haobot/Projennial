@@ -34,10 +34,15 @@ class Scheduler {
     const ruleMin = toInt(cfg.rulesync && cfg.rulesync.checkIntervalMin, 30);
     if (ruleMin > 0) {
       this.timers.push({ kind: 'interval', handle: setInterval(() => this.ruleCheckTick(), ruleMin * 60 * 1000) });
-      this.log(`调度器已启动：自动扫描每 ${scanMin} 分钟；夜间检查每 ${CHECK_INTERVAL_MS / 60000} 分钟；规则漂移检测每 ${ruleMin} 分钟`);
-    } else {
-      this.log(`调度器已启动：自动扫描每 ${scanMin} 分钟；夜间检查每 ${CHECK_INTERVAL_MS / 60000} 分钟；规则漂移检测已关闭`);
     }
+    // 记忆分发漂移定时检测（M12.4）：0 = 关闭。只读重算目标哈希，不改任何工具文件。
+    const memoryMin = toInt(cfg.memory && cfg.memory.scanIntervalMin, 60);
+    if (memoryMin > 0) {
+      this.timers.push({ kind: 'interval', handle: setInterval(() => this.memoryCheckTick(), memoryMin * 60 * 1000) });
+    }
+    this.log('调度器已启动：自动扫描每 ' + scanMin + ' 分钟；夜间检查每 ' + (CHECK_INTERVAL_MS / 60000) + ' 分钟；规则漂移检测' +
+      (ruleMin > 0 ? '每 ' + ruleMin + ' 分钟' : '已关闭') + '；记忆漂移检测' + (memoryMin > 0 ? '每 ' + memoryMin + ' 分钟' : '已关闭'));
+
     // 启动后 10 秒做一次扫描（若开启）。必须登记进 this.timers：从前它没登记，
     // stop() 清不到 —— 关停调度器之后的 10 秒内还会照样跑一轮扫描，
     // 对一个「已停止」的调度器来说，那是一次计划外的写盘。
@@ -135,6 +140,31 @@ class Scheduler {
       for (const a of alerts) this.log(a);
     } catch (e) {
       this.log('规则漂移检测出错：' + String((e && e.message) || e));
+    }
+  }
+
+  /** 记忆分发漂移定时检测（M12.4）：只读重算目标内容哈希，不回写工具文件 */
+  async memoryCheckTick() {
+    try {
+      if (typeof this.ctx.checkMemoryFn !== 'function') return;
+      const r = await this.ctx.checkMemoryFn();
+      const items = (r && r.items) || [];
+      if (!items.length) return;
+      const counts = { 'in-sync': 0, drift: 0, missing: 0, unmatched: 0, pending: 0, error: 0 };
+      const alerts = [];
+      for (const it of items) {
+        counts[it.status] = (counts[it.status] || 0) + 1;
+        if (it.status === 'drift' || it.status === 'missing' || it.status === 'error') {
+          const label = it.status === 'drift' ? '漂移' : it.status === 'missing' ? '缺失' : '检测失败';
+          alerts.push('  记忆分发' + label + ' · ' + it.itemTitle + ' [' + it.target + ']：目标内容与最近一次同步不一致，可在「记忆中心」重新分发');
+        }
+      }
+      this.log('记忆分发漂移检测完成（共 ' + items.length + ' 个目标）：一致 ' + (counts['in-sync'] || 0) +
+        '、漂移 ' + (counts.drift || 0) + '、缺失 ' + (counts.missing || 0) + '、未匹配 ' + (counts.unmatched || 0) +
+        '、未同步 ' + (counts.pending || 0) + '、出错 ' + (counts.error || 0));
+      for (const a of alerts) this.log(a);
+    } catch (e) {
+      this.log('记忆分发漂移检测出错：' + String((e && e.message) || e));
     }
   }
 

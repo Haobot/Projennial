@@ -129,6 +129,10 @@ function defaultRoute(url) {
   if (u.startsWith('/api/rules/backups')) return { data: { ok: true, data: { items: [{ target: 'claude-global', stamp: '20261016-120000', files: [{ name: 'CLAUDE.md', bytes: 123 }], path: 'rules-backups/claude-global/20261016-120000' }], backupRoot: '/tmp/data/rules-backups' } } };
   if (u.startsWith('/api/rules/discover')) return { data: { ok: true, data: { items: [{ slug: 'auto-commit-and-push', name: '提交与推送：测试成功即自动提交并推送', description: 'd', body: 'x', sources: ['claude-global', 'codebuddy-rule'], claude_coverage: '2/2', in_library: false, rule_id: '', section_count: 2 }], paths: {} } } };
   if (u.startsWith('/api/rules')) return { data: { ok: true, data: { items: [{ id: 'r1', slug: 'feature-branch-workflow', name: '新功能开发：先建分支', description: '核心法则', targets: 'claude-global,codebuddy-rule,zcode-memory', content_hash: 'a'.repeat(64), enabled: '1', last_sync_at: '', syncs: { 'claude-global': { status: 'in-sync', synced_at: '2026-10-16 12:00:00', checked_at: '', target_path: '~/.claude/CLAUDE.md', error: '', detail: null }, 'zcode-memory': { status: 'unmatched', synced_at: '', checked_at: '', target_path: '', error: '', detail: { matched: {}, unmatched: [{ id: 'p9', name: '歧义项目', reason: '匹配到 2 个 ZCode 记忆目录，无法唯一确定，已跳过（零写入）' }] } } } }], targets: ['claude-global', 'codebuddy-rule', 'zcode-memory'], labels: { 'claude-global': 'Claude 全局', 'codebuddy-rule': 'CodeBuddy 规则', 'zcode-memory': 'ZCode 项目记忆' }, paths: { 'claude-global': '~/.claude/CLAUDE.md', 'codebuddy-rule': '~/.codebuddy/rules', 'zcode-memory': '~/.zcode/cli/memories/projects' } } } };
+  if (u.startsWith('/api/memory/suggestions/')) {
+    if (u.indexOf('/accept') > 0) return { data: { ok: true, data: { created: 2, skipped: 0, failed: 0, targets: ['shared-agents'], note: '纳管 2 条，目标 shared-agents', items: [{ id: 'lib2' }] } } };
+    return { data: { ok: true, data: { status: 'ignored' } } };
+  }
   if (u.startsWith('/api/memory/sync/preview')) return { data: { ok: true, data: { items: [{ key: 'lib1|shared-agents', itemId: 'lib1', itemTitle: '提交前必须跑全量测试', target: 'shared-agents', targetLabel: '共享 agents 指令（~/.agents/AGENTS.md）', action: 'append', path: '~/.agents/AGENTS.md', before: '', after: '## 提交前必须跑全量测试\n\n- 正文', risk: ['将写入本机 AI 工具全局文件'], beforeHash: 'h-before', managedHash: 'h-m' }], summary: { create: 0, append: 1, update: 0, 'in-sync': 0, skipped: 0 } } } };
   if (u.startsWith('/api/memory/sync/check')) return { data: { ok: true, data: { items: [{ itemId: 'lib1', target: 'shared-agents', status: 'drift', path: '~/.agents/AGENTS.md' }] } } };
   if (u.startsWith('/api/memory/sync')) return { data: { ok: true, data: { written: 1, items: [{ key: 'lib1|shared-agents', action: 'append' }], summary: {} } } };
@@ -413,6 +417,12 @@ async function waitFor(fn, ms) {
     fire(env, 'click', { target: libRow, preventDefault() {} });
     await sleep(40);
     check('编辑弹窗打开并带出标题/正文', !!env.registry.get('memTitle') && env.registry.get('memTitle').value === '提交前必须跑全量测试' && !!env.registry.get('memBody'));
+    check('编辑弹窗提供「移除分发」按钮', !!env.registry.get('memRemoveDispatch'));
+    env.registry.get('memRemoveDispatch').onclick();
+    await sleep(20);
+    const cHost = env.registry.get('modalHost');
+    check('移除分发先弹确认框', !!cHost && cHost.innerHTML.includes('移除已分发内容') && cHost.innerHTML.includes('data/memory-backups/sync'));
+    if (env.registry.get('cCancel')) env.registry.get('cCancel').onclick();
 
     // 分发：预览弹窗 → 确认写入
     const pvBtn = { closest: (sel) => (sel === '[data-mem-preview-item]' ? { getAttribute: () => 'lib1' } : null) };
@@ -444,7 +454,20 @@ async function waitFor(fn, ms) {
     fire(env, 'click', { target: sugTab, preventDefault() {} });
     await sleep(30);
     const host7 = env.registry.get('view-memory');
-    check('建议卡片带「纳管 N 条到记忆库」按钮', host7 && host7.innerHTML.includes('data-mem-adopt-sug') && host7.innerHTML.includes('纳管 2 条到记忆库'));
+    check('建议卡片带「处理/忽略」按钮与共享目标动作', host7 &&
+      host7.innerHTML.includes('data-mem-sug-accept') && host7.innerHTML.includes('纳管并设为本机共享目标（2 条）') &&
+      host7.innerHTML.includes('data-mem-sug-ignore'));
+    check('建议页提供「显示已忽略」切换', !!(host7 && host7.innerHTML.includes('memToggleIgnored')));
+    const ignoreBtn = { closest: (sel) => (sel === '[data-mem-sug-ignore]' ? { getAttribute: () => 's1' } : null) };
+    fire(env, 'click', { target: ignoreBtn, preventDefault() {} });
+    await sleep(40);
+    check('忽略建议调用决策接口', env.fetchLog.some((u) => u.indexOf('/api/memory/suggestions/s1/decision') === 0),
+      JSON.stringify(env.fetchLog.slice(-4)));
+    const acceptBtn = { closest: (sel) => (sel === '[data-mem-sug-accept]' ? { getAttribute: () => 's1' } : null) };
+    fire(env, 'click', { target: acceptBtn, preventDefault() {} });
+    await sleep(40);
+    check('处理建议调用 accept 接口', env.fetchLog.some((u) => u.indexOf('/api/memory/suggestions/s1/accept') === 0),
+      JSON.stringify(env.fetchLog.slice(-4)));
     check('记忆交互无异常', globalErrors.length === 0, globalErrors[0]);
   }
 

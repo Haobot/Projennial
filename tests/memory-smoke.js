@@ -30,6 +30,7 @@ function check(name, cond, detail) {
 }
 function section(t) { console.log('\n── ' + t + ' ──'); }
 function sha1(s) { return crypto.createHash('sha1').update(String(s)).digest('hex'); }
+function findSectionIn(mod, text, title) { return mod.findSection(text, title); }
 function write(file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text, 'utf8');
@@ -350,8 +351,55 @@ function treeStamp(root) {
         itemsFull = await memorylib.listItemsFull(store, dataDir);
         const bad = memorysync.preview(itemsFull, ctx, { itemIds: [r3.item.id] });
         check('项目级目标未关联项目 -> skipped', bad.items.length === 1 && bad.items[0].action === 'skipped', JSON.stringify(bad.items.map((x) => x.action)));
+
+        // 移除已分发内容（M12.4）
+        itemsFull = await memorylib.listItemsFull(store, dataDir);
+        let rm = await memorysync.remove(store, dataDir, ctx, itemsFull, { itemIds: [item1.id], targets: ['dsh-global'] });
+        check('移除 dsh 小节后保留手工内容', rm.removed === 1 && !findSectionIn(memorysync, fs.readFileSync(dshFile, 'utf8'), item1.title) &&
+          fs.readFileSync(dshFile, 'utf8').indexOf('不要动我') >= 0 && fs.readFileSync(dshFile, 'utf8').indexOf('# 手工头部') >= 0);
+        check('移除后 targets 状态为 missing', (await store.read('memory_targets')).some((t) => t.item_id === item1.id && t.target === 'dsh-global' && t.status === 'missing'));
+        rm = await memorysync.remove(store, dataDir, ctx, itemsFull, { itemIds: [item1.id], targets: ['codebuddy-rule'] });
+        check('整文件目标移除后文件被删除', rm.removed === 1 && !fs.existsSync(path.join(home, '.codebuddy', 'rules', item1.slug + '.md')));
+        rm = await memorysync.remove(store, dataDir, ctx, itemsFull, { itemIds: [item2.id], targets: ['project-agents-skills'] });
+        check('技能目录目标移除后文件被删除', rm.removed === 1 && !fs.existsSync(path.join(projectDir, '.agents', 'skills', item2.slug, 'SKILL.md')));
+        const bk = memorysync.listBackups(dataDir, 10);
+        check('备份清单可列出同步备份', bk.items.length >= 1 && bk.items[0].files.length >= 1, JSON.stringify(bk.items.map((x) => x.dir)));
+
+        // 外部改动保护：先重新分发 codebuddy，再手改文件，remove 应拒绝
+        await memorysync.sync(store, dataDir, ctx, itemsFull, { itemIds: [item1.id], targets: ['codebuddy-rule'], confirm: true });
+        const cbFile = path.join(home, '.codebuddy', 'rules', item1.slug + '.md');
+        fs.writeFileSync(cbFile, fs.readFileSync(cbFile, 'utf8') + '\n- 外部追加。\n');
+        rm = await memorysync.remove(store, dataDir, ctx, itemsFull, { itemIds: [item1.id], targets: ['codebuddy-rule'] });
+        check('目标被外部改动时拒绝移除（无 force）', rm.items[0].result === 'error' && fs.existsSync(cbFile));
+        rm = await memorysync.remove(store, dataDir, ctx, itemsFull, { itemIds: [item1.id], targets: ['codebuddy-rule'], force: true });
+        check('force 可强制移除', rm.removed === 1 && !fs.existsSync(cbFile));
+
       } finally {
         fs.rmSync(root, { recursive: true, force: true });
+      }
+    }
+
+    section('13. 建议决策持久化（M12.4）');
+    {
+      const dcRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-mem-dec-'));
+      const dStore = new Store(path.join(dcRoot, 'data'), path.join(dcRoot, 'backups'));
+      try {
+        await memorylib.decideSuggestion(dStore, 's_test_1', 'ignored', '保持私有', { type: 'promote-project', title: '提升测试', payload: { itemIds: ['a', 'b'] } });
+        let dec = await memorylib.getSuggestionDecisions(dStore);
+        check('忽略决策已持久化', dec.s_test_1 && dec.s_test_1.status === 'ignored' && /保持私有/.test(dec.s_test_1.note));
+        await memorylib.decideSuggestion(dStore, 's_test_1', 'ignored', '再次忽略', {});
+        dec = await memorylib.getSuggestionDecisions(dStore);
+        check('重复忽略是 upsert 不新增行', Object.keys(dec).length === 1 && dec.s_test_1.note === '再次忽略');
+        await memorylib.decideSuggestion(dStore, 's_test_1', 'accepted', '纳管 2 条', { type: 'promote-project', title: '提升测试' });
+        dec = await memorylib.getSuggestionDecisions(dStore);
+        check('决策可转为 accepted 并记录执行摘要', dec.s_test_1.status === 'accepted' && dec.s_test_1.decided_at);
+        await memorylib.decideSuggestion(dStore, 's_test_1', 'new', '', {});
+        dec = await memorylib.getSuggestionDecisions(dStore);
+        check('恢复后状态回到 new（界面不再隐藏）', dec.s_test_1.status === 'new');
+        const rows = await dStore.read('memory_suggestions');
+        check('决策行含 type/title/payload 快照', rows.length === 1 && rows[0].payload.indexOf('itemIds') >= 0);
+      } finally {
+        fs.rmSync(dcRoot, { recursive: true, force: true });
       }
     }
 

@@ -88,6 +88,11 @@ const SCHEMA = {
     'id', 'tool', 'location_id', 'project_id', 'scope', 'path',
     'exists', 'item_count', 'file_hash', 'scanned_at'
   ],
+  // 建议决策（M12.4）：建议动态生成，这里只持久化 accepted/ignored 决策
+  memory_suggestions: [
+    'id', 'type', 'status', 'title', 'note', 'payload',
+    'decided_at', 'created_at', 'updated_at'
+  ],
   settings: ['key', 'value', 'updated_at']
 };
 
@@ -105,6 +110,7 @@ const TABLE_FILE = {
   memory_items: 'memory_items.csv',
   memory_targets: 'memory_targets.csv',
   memory_sources: 'memory_sources.csv',
+  memory_suggestions: 'memory_suggestions.csv',
   settings: 'settings.csv'
 };
 

@@ -396,10 +396,105 @@ async function check(store, items, ctx, opts) {
   return { items: results };
 }
 
+/** 移除已分发内容（M12.4）：先备份，再删小节/文件；目标被外部改动且未 force 时拒绝 */
+async function remove(store, dataDir, ctx, items, opts) {
+  const o = opts || {};
+  const sel = selectItems(items, o);
+  const rows = await store.read('memory_targets');
+  const stamp = stampOf(new Date());
+  const results = [];
+  let removed = 0;
+  for (const item of sel.list) {
+    const itemRows = rows.filter((t) => t.item_id === item.id && sel.targets.indexOf(t.target) >= 0);
+    for (const row of itemRows) {
+      const r = { itemId: item.id, itemTitle: item.title, target: row.target,
+        targetLabel: memorylib.TARGET_LABELS[row.target] || row.target, path: '', result: '', error: '' };
+      const tp = targetPath(row.target, item, ctx);
+      if (tp.error) { r.result = 'skipped'; r.error = tp.error; results.push(r); continue; }
+      r.path = displayPath(tp.file, homeOf(ctx));
+      if (isSymlink(tp.file)) { r.result = 'skipped'; r.error = '目标为符号链接，已跳过'; results.push(r); continue; }
+      let current = null;
+      try { current = safeReadText(tp.file, 2 * 1024 * 1024); } catch (e) { current = null; }
+      if (current === null) { await markRemoved(store, row); r.result = 'missing'; results.push(r); continue; }
+      const wt = wantedText(row.target, item);
+      try {
+        const before = (() => { try { return safeReadText(tp.file, 2 * 1024 * 1024); } catch (e) { return null; } })();
+        if (wt.kind === 'section') {
+          const found = findSection(current, item.title);
+          if (!found) { await markRemoved(store, row); r.result = 'missing'; results.push(r); continue; }
+          backupText(ctx, row.target, stamp, tp.file, before);
+          const lines = current.split('\n');
+          lines.splice(found.start, found.end - found.start);
+          const next = lines.join('\n').replace(/\s+$/, '');
+          if (!next.trim()) fs.unlinkSync(tp.file);
+          else atomicWrite(tp.file, next + '\n');
+          removed++;
+          r.result = 'removed';
+        } else {
+          const currentHash = sha256(memorylib.normalizeBody(current));
+          if (row.synced_hash && currentHash !== row.synced_hash && !o.force) {
+            r.result = 'error';
+            r.error = '目标内容与最近一次同步不一致（被外部改动），需 force 才能移除';
+            results.push(r);
+            continue;
+          }
+          backupText(ctx, row.target, stamp, tp.file, before);
+          fs.unlinkSync(tp.file);
+          if (wt.kind === 'skill') {
+            try { fs.rmdirSync(path.dirname(tp.file)); } catch (e2) { }
+          }
+          removed++;
+          r.result = 'removed';
+        }
+        await markRemoved(store, row);
+      } catch (e) {
+        r.result = 'error';
+        r.error = String((e && e.message) || e);
+      }
+      results.push(r);
+    }
+  }
+  return { items: results, removed: removed, stamp: stamp };
+}
+
+function backupText(ctx, target, stamp, file, content) {
+  if (content === null || content === undefined) return null;
+  const dir = path.join(ctx.dataDir, 'memory-backups', 'sync', stamp);
+  fs.mkdirSync(dir, { recursive: true });
+  const safe = String(target + '__' + path.basename(file)).replace(/[^A-Za-z0-9._-]+/g, '_');
+  fs.writeFileSync(path.join(dir, safe), content, 'utf8');
+  return path.join(dir, safe);
+}
+
+async function markRemoved(store, row) {
+  const now = nowStrSafe();
+  await store.update('memory_targets', (t) => t.id === row.id, {
+    status: 'missing', synced_hash: '', error: '',
+    detail: JSON.stringify({ removedAt: now }), updated_at: now
+  });
+}
+
+/** 最近的分发备份（按时间戳目录倒序） */
+function listBackups(dataDir, limit) {
+  const root = path.join(dataDir, 'memory-backups', 'sync');
+  const out = { root: root, items: [] };
+  let dirs = [];
+  try {
+    dirs = fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort().reverse();
+  } catch (e) { dirs = []; }
+  const max = Math.max(1, Number(limit) || 20);
+  for (const d of dirs.slice(0, max)) {
+    let files = [];
+    try { files = fs.readdirSync(path.join(root, d)); } catch (e) { files = []; }
+    out.items.push({ dir: d, files: files });
+  }
+  return out;
+}
+
 module.exports = {
   ALL_TARGETS, SECTION_TARGETS, WHOLE_FILE_TARGETS, SKILL_TARGETS,
   targetPath, buildSectionText, buildWholeFileText, buildSkillFileText,
-  findSection, mergeSection, preview, sync, check,
+  findSection, mergeSection, preview, sync, check, remove, listBackups,
   // 测试辅助
   sha256
 };

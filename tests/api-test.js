@@ -1695,6 +1695,81 @@ function section(t) { console.log(`\n── ${t} ──`); }
     }
   }
 
+  // 38. 建议决策与移除分发（M12.4）
+  section('38. 建议决策与移除分发（M12.4）');
+  {
+    const fsm = require('fs');
+    const pthm = require('path');
+    let r = await req('GET', '/api/bootstrap');
+    check('bootstrap settings 含 memory_scan_interval_min',
+      r.body.ok && r.body.data.settings && typeof r.body.data.settings.memory_scan_interval_min === 'string',
+      JSON.stringify(r.body.data.settings && r.body.data.settings.memory_scan_interval_min));
+    const sandbox = !!(r.body.data.cap && r.body.data.cap.memory && r.body.data.cap.memory.sandbox);
+    const sandboxHome = process.env.PM_MEMORY_HOME || '';
+    if (!sandbox || !sandboxHome) {
+      check('建议决策/移除分发（非沙箱实例，跳过写盘）', true);
+      check('移除分发 confirm 保护（跳过）', true);
+    } else {
+      // 造两个工具的重复全局规则 -> shared-home 建议（带 payload.itemIds）
+      fsm.mkdirSync(pthm.join(sandboxHome, '.dsh'), { recursive: true });
+      fsm.mkdirSync(pthm.join(sandboxHome, '.kimi-code'), { recursive: true });
+      const dup = '## 沙箱共同法则\n\n- 测试成功即提交并推送，且必须保持远端同步。\n';
+      fsm.writeFileSync(pthm.join(sandboxHome, '.dsh', 'AGENTS.md'), '# DSH\n\n' + dup);
+      fsm.writeFileSync(pthm.join(sandboxHome, '.kimi-code', 'AGENTS.md'), '# Kimi\n\n' + dup);
+      await req('POST', '/api/memory/scan', {});
+      r = await req('GET', '/api/memory/overview');
+      const sugs = (r.body.data.suggestions || []);
+      const sug = sugs.find((x) => x.type === 'shared-home' && x.payload && (x.payload.itemIds || []).length);
+      check('沙箱中生成带条目 id 的 shared-home 建议', !!sug, JSON.stringify(sugs.map((x) => x.type)));
+      if (!sug) {
+        check('建议决策（无建议跳过）', true);
+        check('移除分发（无建议跳过）', true);
+      } else {
+        const sid = sug.id;
+        r = await req('POST', '/api/memory/suggestions/' + encodeURIComponent(sid) + '/decision', { status: 'ignored', note: '测试忽略' });
+        check('忽略建议写入决策', r.body.ok && r.body.data.status === 'ignored');
+        r = await req('GET', '/api/memory/suggestions/decisions');
+        check('决策列表可读', r.body.ok && r.body.data.decisions && r.body.data.decisions[sid] &&
+          r.body.data.decisions[sid].status === 'ignored');
+        await req('POST', '/api/memory/suggestions/' + encodeURIComponent(sid) + '/decision', { status: 'new' });
+
+        r = await req('POST', '/api/memory/suggestions/' + encodeURIComponent(sid) + '/accept', {});
+        check('接受建议执行纳管并设目标', r.body.ok && r.body.data.created >= 1 &&
+          r.body.data.targets.indexOf('shared-agents') >= 0, JSON.stringify(r.body.data || {}).slice(0, 220));
+        r = await req('GET', '/api/memory/overview');
+        const afterSug = (r.body.data.suggestions || []).find((x) => x.id === sid);
+        check('概览标注建议决策为 accepted', afterSug && afterSug.decision && afterSug.decision.status === 'accepted');
+
+        r = await req('GET', '/api/memory/library');
+        const libItem = (r.body.data.items || []).find((x) =>
+          (x.targets || []).some((t) => t.target === 'shared-agents'));
+        check('纳管的条目带 shared-agents 目标', !!libItem);
+        if (libItem) {
+          r = await req('POST', '/api/memory/sync/preview', { itemIds: [libItem.id] });
+          const expect = {};
+          (r.body.data.items || []).forEach((x) => { expect[x.key] = x.beforeHash; });
+          check('分发预览可读', r.body.ok && (r.body.data.items || []).length >= 1);
+          r = await req('POST', '/api/memory/sync', { itemIds: [libItem.id], confirm: true, expect: expect });
+          check('分发写入沙箱共享位置', r.body.ok && r.body.data.written >= 1, JSON.stringify(r.body.data || {}).slice(0, 160));
+          check('共享文件写入成功', fsm.existsSync(pthm.join(sandboxHome, '.agents', 'AGENTS.md')));
+          r = await req('POST', '/api/memory/sync/remove', { itemIds: [libItem.id], confirm: false });
+          check('移除分发未确认被拒绝', r.status === 400);
+          r = await req('POST', '/api/memory/sync/remove', { itemIds: [libItem.id], confirm: true });
+          check('移除分发成功', r.body.ok && r.body.data.removed >= 1, JSON.stringify(r.body.data || {}).slice(0, 160));
+          r = await req('GET', '/api/memory/backups');
+          check('同步备份清单可读', r.body.ok && Array.isArray(r.body.data.items));
+        } else {
+          check('分发预览（跳过）', true);
+          check('写入（跳过）', true);
+          check('共享文件（跳过）', true);
+          check('移除拒绝（跳过）', true);
+          check('移除（跳过）', true);
+          check('备份（跳过）', true);
+        }
+      }
+    }
+  }
+
   // 汇总
   console.log(`通过 ${pass} 项，失败 ${fail} 项`);
   if (failures.length) {

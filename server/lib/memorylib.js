@@ -374,6 +374,33 @@ async function adoptItems(store, dataDir, scanItems) {
   return { created: created.length, skipped: skipped.length, failed: failed.length, items: created, skippedItems: skipped, failedItems: failed };
 }
 
+async function decideSuggestion(store, id, status, note, meta) {
+  const want = ['new', 'accepted', 'ignored'].indexOf(status) >= 0 ? status : 'new';
+  const now = nowStr();
+  const rows = await store.read('memory_suggestions');
+  const old = rows.find((r) => r.id === id) || {};
+  const row = {
+    id: id,
+    type: (meta && meta.type) || old.type || '',
+    status: want,
+    title: (meta && meta.title) || old.title || '',
+    note: oneLine(note, 500),
+    payload: (meta && meta.payload) ? JSON.stringify(meta.payload) : (old.payload || '{}'),
+    decided_at: want === 'new' ? '' : now,
+    created_at: old.created_at || now,
+    updated_at: now
+  };
+  await store.upsert('memory_suggestions', 'id', id, row);
+  return row;
+}
+
+async function getSuggestionDecisions(store) {
+  const rows = await store.read('memory_suggestions');
+  const out = {};
+  for (const r of rows) out[r.id] = { status: r.status, note: r.note, decided_at: r.decided_at };
+  return out;
+}
+
 function stats(store) {
   return (async () => {
     const rows = await store.read('memory_items');
@@ -394,5 +421,6 @@ module.exports = {
   SLUG_RE, MAX_BODY,
   sha256, normalizeBody, slugify, guessRisk,
   bodyFileAbs, backupDirOf, buildBodyFile, parseBodyFile, validateInput,
-  listItems, listItemsFull, getItem, createItem, updateItem, deleteItem, adoptItems, stats
+  listItems, listItemsFull, getItem, createItem, updateItem, deleteItem, adoptItems, stats,
+  decideSuggestion, getSuggestionDecisions
 };
