@@ -36,7 +36,7 @@ MCP 进程不是数据写者：所有消息落盘、同步、重试都在本机 
 
 ## 1. 前置条件
 
-- **两台电脑都装含跨机协作的本分支 PM**（桌面版或 CLI 均可，本分支版本号仍为 1.8.0，合并时统一 bump），且都能正常运行。
+- **两台电脑都装含跨机协作的 PM**（桌面版或 CLI 均可；该分支合入 `main` 后版本号为 **1.9.0**，`feat/mac-client` 的 macOS 桌面客户端同样包含跨机协作），且都能正常运行。
 - **只有「数据写者」形态才注册 `instance.json`**：桌面版、或 `node server/server.js` 启动的 CLI 实例。
   > ⚠️ `dsh-plugin-projectmonitor` 的**内嵌副本**（跑在 dsh 进程里的那个 PM）不注册 `instance.json`，
   > 也不支持跨机协作。MCP 工具提示「ProjectMonitor 未运行」而你确定 dsh 里能看到 PM 界面时，

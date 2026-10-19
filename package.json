@@ -15,7 +15,11 @@
     "test:web": "node tests/web-smoke.js",
     "dsh:sync": "node tools/sync-dsh-plugin.js",
     "desktop": "electron .",
-    "dist": "electron-builder --win nsis --x64"
+    "dist": "electron-builder --win nsis --x64",
+    "dist:win": "electron-builder --win nsis --x64",
+    "dist:mac": "CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac dmg zip --arm64",
+    "dist:mac:x64": "CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac dmg zip --x64",
+    "icons:mac": "python3 tools/make-mac-icons.py"
   },
   "comment_dependencies": "运行时零依赖：dependencies 必须永远为空。Electron/electron-builder 仅为构建期工具，由安装包自带 Node 运行时。",
   "dependencies": {},
@@ -59,6 +63,33 @@
       "icon": "desktop/build/icon.ico",
       "artifactName": "ProjectMonitor-Setup-${version}.${ext}"
     },
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "desktop/build/icon.icns",
+      "artifactName": "ProjectMonitor-${version}-${arch}.${ext}",
+      "darkModeSupport": true,
+      "entitlements": "desktop/build/entitlements.mac.plist",
+      "entitlementsInherit": "desktop/build/entitlements.mac.plist",
+      "extendInfo": {
+        "NSHumanReadableCopyright": "Copyright © 2026 Harry",
+        "LSMinimumSystemVersion": "11.0",
+        "NSHighResolutionCapable": true
+      }
+    },
     "extraResources": [
       {
         "from": "desktop/build/icon.ico",
@@ -67,6 +98,18 @@
       {
         "from": "desktop/build/tray.ico",
         "to": "tray.ico"
+      },
+      {
+        "from": "desktop/build/icon-256.png",
+        "to": "icon-256.png"
+      },
+      {
+        "from": "desktop/build/trayTemplate.png",
+        "to": "trayTemplate.png"
+      },
+      {
+        "from": "desktop/build/trayTemplate@2x.png",
+        "to": "trayTemplate@2x.png"
       }
     ],
     "nsis": {

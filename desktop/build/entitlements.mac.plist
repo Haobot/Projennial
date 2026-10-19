@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS 签名用 entitlements。
+  本仓库默认不签名（没有 Developer ID 证书时 electron-builder 会跳过签名），
+  本地构建的 .app/.dmg 不做公证也能直接运行（本地生成的包没有 quarantine 标记）。
+  以后若配置 CSC_LINK / CSC_KEY_PASSWORD 做正式签名 + 公证，hardened runtime 下
+  Electron 需要下面这些例外，否则 V8 JIT 与部分原生模块会被系统拒绝。
+-->
+<plist version="1.0">
+<dict>
+  <!-- V8 需要 JIT -->
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+  <!-- Electron 的部分二进制需要可执行的匿名内存 -->
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+  <true/>
+  <!-- 允许加载 app 内的 Electron Framework 等（不带相同 Team ID 的库） -->
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <true/>
+  <!-- 跨机协作要监听局域网端口（脱沙箱应用本不需要，保留给 future sandbox 模式） -->
+  <key>com.apple.security.network.server</key>
+  <true/>
+  <key>com.apple.security.network.client</key>
+  <true/>
+</dict>
+</plist>

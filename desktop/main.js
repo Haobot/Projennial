@@ -11,7 +11,7 @@
  *  5. 前端零改动：web/ 通过 http://127.0.0.1:<port> 加载，API 相对路径原样可用。
  */
 
-const { app, BrowserWindow, Tray, Menu, nativeImage, shell, dialog, ipcMain } = require('electron');
+const { app, BrowserWindow, Tray, Menu, nativeImage, shell, dialog, ipcMain, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsp = require('fs/promises');
@@ -22,10 +22,31 @@ const APP_ID = 'com.haobot.projectmonitor';
 const BUILD_DIR = path.join(__dirname, 'build');
 const HIDDEN_FLAG = '--hidden';
 
+const IS_MAC = process.platform === 'darwin';
+const IS_WIN = process.platform === 'win32';
+
+/**
+ * 平台图标：
+ *  - Windows：窗口/托盘都用 .ico
+ *  - macOS：应用包图标由 .icns 提供（electron-builder 打进去）；开发模式用 PNG 设 Dock 图标；
+ *           菜单栏图标必须是「模板图」——纯黑图形 + alpha，系统按亮/暗菜单栏自动反色。
+ */
+const APP_ICON = IS_MAC ? 'icon-256.png' : 'icon.ico';
+const TRAY_ICON = IS_MAC ? 'trayTemplate.png' : 'tray.ico';
+
+/**
+ * 验收/多开隔离：PM_USER_DATA_DIR 显式指定 userData 目录。
+ * 必须在任何 app.getPath('userData') 之前执行 —— 模块加载期就要算 .starting 标记路径。
+ * 用途：真实 GUI 冒烟测试不污染用户正在使用的数据；也便于同时跑两个独立数据目录。
+ */
+if (process.env.PM_USER_DATA_DIR && typeof app.setPath === 'function') {
+  try { app.setPath('userData', path.resolve(process.env.PM_USER_DATA_DIR)); } catch (e) { }
+}
+
 /**
  * 图标路径解析。
  * 打包后 asar 内的图片用 nativeImage.createFromPath 读不稳（原生层不走 asar 虚拟文件系统），
- * 因此用 extraResources 把 .ico 复制到 resources/ 外部，优先从这里读。
+ * 因此用 extraResources 把图标复制到 resources/ 外部，优先从这里读。
  */
 function resolveIcon(name) {
   const candidates = [
@@ -45,6 +66,10 @@ let quitting = false;
 let shuttingDown = false;
 let lanEnabled = false;
 let trayBalloonShown = false;
+/** 是否以「静默驻留」方式启动（--hidden / macOS 从登录项启动）：不抢焦点、不显示窗口 */
+let startHidden = process.argv.includes(HIDDEN_FLAG);
+/** bootstrap 是否收尾 —— macOS 的 activate 可能在启动期就触发，不能把静默启动的窗口顶出来 */
+let bootComplete = false;
 
 app.setAppUserModelId(APP_ID);
 
@@ -68,6 +93,121 @@ process.on('uncaughtException', (e) => {
 process.on('unhandledRejection', (e) => {
   logDesk('未处理拒绝: ' + String((e && e.stack) || e));
 });
+
+// ============================================================
+// 平台辅助
+// ============================================================
+
+/** 读取「开机自动启动」状态；出错一律当未开启（菜单勾选状态不能因此崩掉） */
+function getOpenAtLogin() {
+  try { return !!app.getLoginItemSettings().openAtLogin; } catch (e) { return false; }
+}
+
+/**
+ * 加载托盘图标。
+ * macOS 用模板图（纯黑 + alpha，系统自动适配亮/暗菜单栏），并显式补 @2x 表示 ——
+ * nativeImage 从文件加载不会自动跨 asar 找高分辨率图，Retina 下会糊。
+ * Windows 沿用 .ico 并缩到 16x16（与原实现一致）。
+ */
+function loadTrayIcon() {
+  let img = nativeImage.createFromPath(resolveIcon(TRAY_ICON));
+  if (!img || img.isEmpty()) return img;
+  if (IS_MAC) {
+    try { if (typeof img.setTemplateImage === 'function') img.setTemplateImage(true); } catch (e) { }
+    // nativeImage 从文件加载会自动带上同名 @2x 表示（实测 scaleFactors=[1,2]）；
+    // 只有当它没带时才手动补，避免重复添加同一个表示。
+    try {
+      const factors = typeof img.getScaleFactors === 'function' ? img.getScaleFactors() : [];
+      const hiPath = resolveIcon('trayTemplate@2x.png');
+      if (!factors.includes(2) && fs.existsSync(hiPath) && typeof img.addRepresentation === 'function') {
+        img.addRepresentation({ scaleFactor: 2, buffer: fs.readFileSync(hiPath) });
+      }
+    } catch (e) { }
+  } else if (IS_WIN) {
+    img = img.resize({ width: 16, height: 16 });
+  }
+  return img;
+}
+
+/** 关于面板（macOS 菜单栏「关于」） */
+function showAboutPanel() {
+  try {
+    app.setAboutPanelOptions({
+      applicationName: 'ProjectMonitor',
+      applicationVersion: app.getVersion(),
+      version: app.getVersion(),
+      copyright: 'Copyright © 2026 Harry',
+      credits: '多项目管理控制台 —— 本地优先，零第三方运行时依赖'
+    });
+    app.showAboutPanel();
+  } catch (e) { logDesk('showAboutPanel 失败: ' + String((e && e.message) || e)); }
+}
+
+/**
+ * macOS 应用菜单。
+ * 为什么必须有：macOS 没有「系统托盘菜单」这一说 —— 菜单栏是应用的一部分；
+ * 没有自定义菜单时只有 Electron 默认项，用户找不到「打开主界面 / 导入旧数据 / 重启服务」。
+ * Windows/Linux 不设置应用菜单（继续用托盘右键菜单 + autoHideMenuBar）。
+ *
+ * 每次调用都重建（服务端口、局域网开关、开机自启状态会变），Menu 重建成本极低。
+ */
+function refreshAppMenu() {
+  if (!IS_MAC) return;
+  const addr = serverInst ? serverInst.url : '';
+  const template = [
+    {
+      label: 'ProjectMonitor',
+      submenu: [
+        { label: '关于 ProjectMonitor', click: showAboutPanel },
+        { type: 'separator' },
+        { role: 'hide', label: '隐藏 ProjectMonitor' },
+        { role: 'hideOthers', label: '隐藏其他' },
+        { role: 'unhide', label: '全部显示' },
+        { type: 'separator' },
+        { role: 'quit', label: '退出 ProjectMonitor' }
+      ]
+    },
+    {
+      label: '文件',
+      submenu: [
+        { label: '打开主界面', accelerator: 'CmdOrCtrl+Shift+O', click: revealWindow },
+        { label: '在浏览器中打开', enabled: !!addr, click: () => addr && shell.openExternal(addr) },
+        { type: 'separator' },
+        { label: '导入旧数据…', click: importLegacyData },
+        { label: '打开数据目录', click: () => openPath(app.getPath('userData')) },
+        { label: '打开日志文件', click: () => openPath(path.join(app.getPath('userData'), 'logs')) },
+        { label: '打开导入备份目录', click: () => openPath(importBackupRoot()) },
+        { type: 'separator' },
+        { label: '重启服务', click: () => restartServer() }
+      ]
+    },
+    {
+      label: '服务',
+      submenu: [
+        {
+          label: '局域网访问（手机 / 平板）',
+          type: 'checkbox',
+          checked: lanEnabled,
+          click: (item) => toggleLan(item.checked)
+        },
+        {
+          label: '开机自动启动',
+          type: 'checkbox',
+          checked: getOpenAtLogin(),
+          click: (item) => setAutoStart(item.checked)
+        }
+      ]
+    },
+    { label: '编辑', role: 'editMenu' },
+    { label: '视图', role: 'viewMenu' },
+    { label: '窗口', role: 'windowMenu' }
+  ];
+  try {
+    Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  } catch (e) {
+    logDesk('构建应用菜单失败: ' + String((e && e.stack) || e));
+  }
+}
 
 // ============================================================
 // GPU 兼容性（必须在 app ready 之前执行）
@@ -151,6 +291,17 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(bootstrap).catch(onFatal);
 }
 
+// macOS：点 Dock 图标 / 从 Finder 再次打开时唤回窗口。
+// 必须等 bootstrap 收尾（bootComplete）后才允许显示 —— 否则「登录项静默启动」
+// 会被启动期的 activate 直接顶出窗口来。
+if (IS_MAC) {
+  app.on('activate', () => {
+    logDesk('activate：Dock / Finder 激活');
+    if (!bootComplete) return;
+    revealWindow();
+  });
+}
+
 // ============================================================
 // 窗口状态记忆
 // ============================================================
@@ -183,7 +334,20 @@ function saveWindowState() {
 // 启动流程
 // ============================================================
 async function bootstrap() {
-  logDesk('bootstrap 开始；渲染模式=' + modeLabel() + '；argv=' + JSON.stringify(process.argv.slice(1)));
+  // macOS 从「登录项」启动时系统不会带 --hidden，用系统标志补齐「静默驻留」语义
+  if (IS_MAC) {
+    try {
+      const li = typeof app.getLoginItemSettings === 'function' ? app.getLoginItemSettings() : null;
+      if (li && li.wasOpenedAtLogin) {
+        startHidden = true;
+        logDesk('检测到从登录项启动，按静默驻留处理');
+      }
+    } catch (e) { }
+  }
+
+  logDesk('bootstrap 开始；平台=' + process.platform + '/' + process.arch +
+    '；userData=' + app.getPath('userData') +
+    '；渲染模式=' + modeLabel() + '；argv=' + JSON.stringify(process.argv.slice(1)));
   const baseDir = app.getPath('userData');
   try { fs.mkdirSync(baseDir, { recursive: true }); } catch (e) { }
 
@@ -193,6 +357,11 @@ async function bootstrap() {
   registerIpc();
   logDesk('IPC 已注册：pm:pick-directory');
 
+  // 开发模式（electron .）没有应用包图标，手动补 Dock 图标；打包后由 .icns 提供
+  if (IS_MAC && !app.isPackaged && app.dock && typeof app.dock.setIcon === 'function') {
+    try { app.dock.setIcon(resolveIcon('icon-256.png')); } catch (e) { }
+  }
+
   createWindow();
   logDesk('主窗口已创建');
 
@@ -200,9 +369,14 @@ async function bootstrap() {
   createTray();
   logDesk('托盘：' + (tray ? '已创建' : '不可用（关窗将直接退出）'));
 
-  if (process.argv.includes(HIDDEN_FLAG)) {
+  // macOS 的菜单栏属于应用本身：创建托盘后把应用菜单一并装好（Windows/Linux 不设）
+  refreshAppMenu();
+  logDesk('应用菜单：' + (IS_MAC ? '已设置（macOS 菜单栏）' : '未使用（Windows/Linux 使用托盘菜单）'));
+
+  bootComplete = true;
+  if (startHidden) {
     // 开机自启：静默驻留，不抢焦点
-    logDesk('以 --hidden 启动，窗口保持隐藏');
+    logDesk('静默启动（' + (process.argv.includes(HIDDEN_FLAG) ? '--hidden' : 'macOS 登录项') + '），窗口保持隐藏');
   } else {
     revealWindow();
     logDesk('窗口已显示');
@@ -268,7 +442,7 @@ function registerIpc() {
 function createWindow() {
   const st = loadWindowState();
 
-  mainWindow = new BrowserWindow({
+  const windowOpts = {
     width: st.width,
     height: st.height,
     x: st.x,
@@ -278,8 +452,8 @@ function createWindow() {
     show: false,
     backgroundColor: '#000000',
     title: 'ProjectMonitor',
-    icon: nativeImage.createFromPath(resolveIcon('icon.ico')),
-    autoHideMenuBar: true,
+    icon: nativeImage.createFromPath(resolveIcon(APP_ICON)),
+    autoHideMenuBar: !IS_MAC,
     webPreferences: {
       // 前端是纯静态页面，不需要 Node 能力。
       // 唯一需要主进程代劳的是「弹系统文件夹选择框」，走 preload 白名单式暴露
@@ -289,7 +463,16 @@ function createWindow() {
       nodeIntegration: false,
       spellcheck: false
     }
-  });
+  };
+
+  if (IS_MAC) {
+    // 无边框标题栏：红绿灯（关闭/最小化/缩放）悬浮在左侧栏顶部，
+    // 页面由 preload 加 .pm-mac 类、theme.css 据此给侧栏让位并划出拖拽区。
+    windowOpts.titleBarStyle = 'hiddenInset';
+    windowOpts.trafficLightPosition = { x: 18, y: 22 };
+  }
+
+  mainWindow = new BrowserWindow(windowOpts);
 
   if (st.maximized) mainWindow.maximize();
 
@@ -299,7 +482,7 @@ function createWindow() {
     // 走到这里说明启动链路完整（服务起来了、页面渲染出来了）→ 清掉崩溃标记
     clearMarker();
     logDesk('ready-to-show：启动成功；渲染模式=' + modeLabel());
-    if (!process.argv.includes(HIDDEN_FLAG)) mainWindow.show();
+    if (!startHidden) mainWindow.show();
   });
 
   // 加载失败时给出可读的错误页，而不是白屏
@@ -327,28 +510,52 @@ function createWindow() {
     if (!quitting && tray) {
       e.preventDefault();
       mainWindow.hide();
+      logDesk('关闭窗口：收进' + (IS_MAC ? '菜单栏' : '托盘') + '（进程与夜间调度继续运行）');
       notifyToTrayOnce();
     }
   });
 
-  mainWindow.on('closed', () => { mainWindow = null; });
+  mainWindow.on('closed', () => {
+    logDesk('主窗口已销毁（可从 Dock / 菜单栏「打开主界面」重建）');
+    mainWindow = null;
+  });
 }
 
 function revealWindow() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
+  // 主窗口可能被异常销毁（渲染进程崩溃、页面脚本调用 window.close()、系统强制关窗）。
+  // 桌面壳的设计是「关窗 = 藏起来」，所以托盘 / Dock / 应用菜单的唤回必须能把窗口重建出来，
+  // 否则用户会遇到「窗口再也点不出来，只能退出重开」。
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    if (!serverInst) return;
+    logDesk('主窗口不存在（已销毁），重建窗口');
+    try { createWindow(); } catch (e) {
+      logDesk('重建主窗口失败: ' + String((e && e.stack) || e));
+      return;
+    }
+  }
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+  // macOS 上从 Dock/菜单唤回窗口时，仅 show+focus 不一定能把整个应用带到前台
+  if (IS_MAC) { try { app.focus({ steal: true }); } catch (e) { } }
 }
 
 function notifyToTrayOnce() {
   if (trayBalloonShown || !tray) return;
   trayBalloonShown = true;
+  const title = 'ProjectMonitor 仍在后台运行';
+  const content = IS_MAC
+    ? '窗口已收起，夜间调度不受影响。点菜单栏图标或 Dock 图标可重新打开。'
+    : '窗口已收起，夜间调度不受影响。双击托盘图标可重新打开。';
   try {
-    tray.displayBalloon({
-      title: 'ProjectMonitor 仍在后台运行',
-      content: '窗口已收起，夜间调度不受影响。双击托盘图标可重新打开。'
-    });
+    if (IS_MAC) {
+      // macOS 没有 displayBalloon；走系统通知中心（用户可在系统设置里关掉）
+      if (typeof Notification !== 'function') return;
+      if (typeof Notification.isSupported === 'function' && !Notification.isSupported()) return;
+      new Notification({ title, body: content, silent: true }).show();
+    } else {
+      tray.displayBalloon({ title, content });
+    }
   } catch (e) { }
 }
 
@@ -356,10 +563,8 @@ function notifyToTrayOnce() {
 // 托盘
 // ============================================================
 function createTray() {
-  const iconPath = resolveIcon('tray.ico');
-  let img = nativeImage.createFromPath(iconPath);
-  if (img.isEmpty()) return; // 图标缺失就放弃托盘，改由 close 直接退出
-  if (process.platform === 'win32') img = img.resize({ width: 16, height: 16 });
+  const img = loadTrayIcon();
+  if (!img || img.isEmpty()) return; // 图标缺失就放弃托盘，改由 close 直接退出
 
   try {
     tray = new Tray(img);
@@ -369,7 +574,9 @@ function createTray() {
   }
 
   tray.setToolTip('ProjectMonitor');
-  tray.on('double-click', revealWindow);
+  // macOS 的菜单栏图标没有「双击」语义：单击即弹菜单（setContextMenu 后由系统接管）。
+  // Windows 保留双击唤回窗口的习惯。
+  if (!IS_MAC) tray.on('double-click', revealWindow);
   refreshTrayMenu();
 }
 
@@ -403,7 +610,7 @@ function refreshTrayMenu() {
     {
       label: '开机自动启动',
       type: 'checkbox',
-      checked: app.getLoginItemSettings().openAtLogin,
+      checked: getOpenAtLogin(),
       click: (item) => setAutoStart(item.checked)
     },
     { type: 'separator' },
@@ -422,6 +629,8 @@ function refreshTrayMenu() {
   ]);
 
   tray.setContextMenu(menu);
+  // macOS 菜单栏是应用级菜单，服务状态/勾选状态同类变化时一起刷新
+  refreshAppMenu();
 }
 
 function firstLanIp() {
@@ -483,17 +692,27 @@ async function copyLanInfo() {
 
 function setAutoStart(on) {
   try {
-    // 打包后 execPath 就是本应用；开发模式下要显式把工程目录作为参数传给 electron.exe
-    const args = app.isPackaged
-      ? [HIDDEN_FLAG]
-      : [path.resolve(__dirname, '..'), HIDDEN_FLAG];
-    app.setLoginItemSettings({ openAtLogin: !!on, path: process.execPath, args });
+    if (IS_MAC) {
+      // macOS 13+ 走系统登录项（SMAppService）：不支持自定义 args，
+      // 因此开机后靠 getLoginItemSettings().wasOpenedAtLogin 判断并静默驻留。
+      // 注意：应用需要放在 /Applications（或用户应用目录）里，登录项才会稳定生效。
+      app.setLoginItemSettings({ openAtLogin: !!on });
+    } else {
+      // 打包后 execPath 就是本应用；开发模式下要显式把工程目录作为参数传给 electron.exe
+      const args = app.isPackaged
+        ? [HIDDEN_FLAG]
+        : [path.resolve(__dirname, '..'), HIDDEN_FLAG];
+      app.setLoginItemSettings({ openAtLogin: !!on, path: process.execPath, args });
+    }
+    refreshTrayMenu();
     if (on) {
       dialog.showMessageBox({
         type: 'info',
         title: '已设置开机自启',
         message: '下次开机会在后台静默启动',
-        detail: '将以托盘方式驻留，不弹窗口，夜间调度可正常触发。',
+        detail: IS_MAC
+          ? '将以菜单栏图标驻留，不弹窗口，夜间调度可正常触发。\n如未生效，请先把 ProjectMonitor 拖到「应用程序」目录再打开。'
+          : '将以托盘方式驻留，不弹窗口，夜间调度可正常触发。',
         buttons: ['知道了']
       });
     }

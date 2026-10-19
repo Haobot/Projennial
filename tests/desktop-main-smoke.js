@@ -53,9 +53,15 @@ async function waitFor(fn, timeoutMs, label) {
 // 同一进程里没法既当主实例又当次级实例。父进程用 PM_SMOKE_SECONDARY=1 拉起子进程，
 // 并通过 PM_SMOKE_TMP 指定沙箱目录（此时子进程不自行清理，交由父进程收尾）。
 const SECONDARY = process.env.PM_SMOKE_SECONDARY === '1';
+/** 登录项静默启动场景（仅 macOS）：模拟系统以「登录项」拉起本应用 */
+const LOGIN_ITEM = process.env.PM_SMOKE_LOGIN_ITEM === '1';
 const EXTERNAL_TMP = !!process.env.PM_SMOKE_TMP;
 
 const TMP = EXTERNAL_TMP ? process.env.PM_SMOKE_TMP : fs.mkdtempSync(path.join(os.tmpdir(), 'pm-main-smoke-'));
+
+// 测试隔离：实例发现文件与跨机身份文件一律落在沙箱，绝不碰真实 ~/.projectmonitor
+process.env.PM_HOME = path.join(TMP, 'pm-home');
+process.env.PM_INSTANCE_FILE = path.join(TMP, 'instance.json');
 const USER_DATA = path.join(TMP, 'userData');
 const DOCS = path.join(TMP, 'documents');
 const LOG_FILE = path.join(USER_DATA, 'logs', 'desktop.log');
@@ -66,7 +72,8 @@ const captured = {
   fatal: [],          // onFatal 触发的 dialog.showErrorBox
   windows: [],
   trays: [],
-  menus: [],
+  menus: [],          // 托盘菜单模板（Tray.setContextMenu 时记录）
+  appMenus: [],       // macOS 应用菜单模板（Menu.setApplicationMenu 时记录）
   switches: [],
   externalOpened: [],
   pathsOpened: [],
@@ -77,7 +84,16 @@ const captured = {
   openDialogs: [],      // showOpenDialog 收到的参数
   openDialogReply: null,// 下一条 showOpenDialog 的返回值（用来测「用户真的选了」）
   msgReply: null,       // showMessageBox 的 response：数字=按钮下标，'last'=最后一个，null=0
-  bridges: {}           // contextBridge.exposeInMainWorld 暴露出去的对象
+  bridges: {},          // contextBridge.exposeInMainWorld 暴露出去的对象
+  balloons: [],         // Windows 托盘气泡（tray.displayBalloon）
+  notifications: [],    // macOS 系统通知
+  notificationsShown: 0,
+  dockIcon: null,
+  aboutPanel: null,
+  aboutShown: 0,
+  focusCount: 0,
+  setPaths: [],
+  loginItemState: {}    // 覆盖 getLoginItemSettings 返回值（登录项场景用）
 };
 
 // ============================================================
@@ -126,25 +142,46 @@ class FakeTray {
   }
   setToolTip() { }
   on(ev, cb) { (this._h[ev] = this._h[ev] || []).push(cb); return this; }
-  setContextMenu(menu) { this.menu = menu; }
-  displayBalloon() { }
+  setContextMenu(menu) {
+    this.menu = menu;
+    // 在「真正挂上去」的时刻记录，避免 Menu.buildFromTemplate 的其他用途（应用菜单）混进来
+    captured.menus.push((menu && menu._template) || []);
+  }
+  displayBalloon(o) { captured.balloons.push(o); }
 }
 FakeTray.instances = [];
+
+/** 假 Notification：记录「有没有真的弹系统通知」 */
+class FakeNotification {
+  constructor(opts) {
+    this.opts = opts || {};
+    this.shown = false;
+    captured.notifications.push(this.opts);
+  }
+  static isSupported() { return true; }
+  show() { this.shown = true; captured.notificationsShown++; }
+}
 
 const fakeNativeImage = {
   createFromPath(p) {
     return {
       _path: p,
+      _template: false,
+      _reps: [],
       isEmpty: () => false,
-      resize: () => ({ isEmpty: () => false })
+      resize: () => ({ isEmpty: () => false }),
+      setTemplateImage(v) { this._template = !!v; },
+      addRepresentation(r) { this._reps.push(r); }
     };
   }
 };
 
 const fakeMenu = {
   buildFromTemplate(template) {
-    captured.menus.push(template);
     return { _template: template };
+  },
+  setApplicationMenu(menu) {
+    captured.appMenus.push((menu && menu._template) || []);
   }
 };
 
@@ -199,6 +236,8 @@ const fakeApp = {
     if (name === 'documents') return DOCS;
     return TMP;
   },
+  setPath(name, p) { captured.setPaths.push([name, p]); },
+  getVersion() { return '1.9.0'; },
   setAppUserModelId() { },
   requestSingleInstanceLock() { return !SECONDARY; },
   on(ev, cb) { (this._h[ev] = this._h[ev] || []).push(cb); return this; },
@@ -206,8 +245,14 @@ const fakeApp = {
   quit() { captured.quitCount++; },
   exit(code) { captured.exitCode = code; },
   disableHardwareAcceleration() { },
-  getLoginItemSettings() { return { openAtLogin: false }; },
+  focus() { captured.focusCount++; },
+  setAboutPanelOptions(o) { captured.aboutPanel = o; },
+  showAboutPanel() { captured.aboutShown++; },
+  getLoginItemSettings() {
+    return Object.assign({ openAtLogin: false, wasOpenedAtLogin: LOGIN_ITEM }, captured.loginItemState);
+  },
   setLoginItemSettings(s) { captured.loginItem = s; },
+  dock: { setIcon(p) { captured.dockIcon = p; } },
   emit(ev, ...a) { (this._h[ev] || []).forEach(cb => cb(...a)); }
 };
 
@@ -220,6 +265,7 @@ const mockElectron = {
   shell: fakeShell,
   dialog: fakeDialog,
   ipcMain: fakeIpcMain,
+  Notification: FakeNotification,
   clipboard: { writeText() { } }
 };
 
@@ -239,6 +285,7 @@ require.cache[MOCK_ID] = {
 // ============================================================
 (async () => {
   if (SECONDARY) return secondaryFlow();
+  if (LOGIN_ITEM) return loginItemFlow();
 
   console.log('\nProjectMonitor 桌面主进程冒烟测试（无 GUI）');
   console.log('沙箱目录：' + TMP);
@@ -283,16 +330,56 @@ require.cache[MOCK_ID] = {
     ok('窗口 icon 选项已解析出真实路径',
       typeof win.opts.icon !== 'undefined' && typeof win.opts.icon !== 'string' && !!win.opts.icon._path,
       'icon=' + JSON.stringify(win.opts.icon && win.opts.icon._path || win.opts.icon));
-    ok('icon 指向 resources 下的 icon.ico（非 asar 内路径）',
-      !!win.opts.icon && typeof win.opts.icon._path === 'string' && /icon\.ico$/.test(win.opts.icon._path),
+    // Windows 用 .ico；macOS 用 .png（.icns 由应用包提供，BrowserWindow 的 icon 选项在 mac 上不生效）
+    const expectIcon = process.platform === 'darwin' ? /icon-256\.png$/ : /icon\.ico$/;
+    ok('icon 指向构建目录/资源目录下的真实图标文件（非 asar 内路径）',
+      !!win.opts.icon && typeof win.opts.icon._path === 'string' && expectIcon.test(win.opts.icon._path)
+      && fs.existsSync(win.opts.icon._path),
       win.opts.icon && win.opts.icon._path);
     ok('loadURL 指向内嵌服务地址', /^http:\/\/127\.0\.0\.1:\d+/.test(win._url || ''), win._url);
+    if (process.platform === 'darwin') {
+      // macOS 无边框标题栏（红绿灯悬浮在侧栏顶部），页面由 preload 加 .pm-mac 让其位
+      ok('macOS 窗口使用 hiddenInset 标题栏', win.opts.titleBarStyle === 'hiddenInset', JSON.stringify(win.opts.titleBarStyle));
+      ok('macOS 红绿灯位置已指定', !!win.opts.trafficLightPosition && typeof win.opts.trafficLightPosition.x === 'number' && typeof win.opts.trafficLightPosition.y === 'number', JSON.stringify(win.opts.trafficLightPosition));
+      ok('macOS 不再需要 autoHideMenuBar', win.opts.autoHideMenuBar === false);
+    } else if (process.platform === 'win32') {
+      ok('Windows 仍是标准标题栏 + autoHideMenuBar', win.opts.titleBarStyle === undefined && win.opts.autoHideMenuBar === true);
+    }
   }
 
   section('4. 托盘与菜单');
   ok('Tray 已被创建', FakeTray.instances.length === 1, '实际 ' + FakeTray.instances.length);
   const tray = FakeTray.instances[0];
   ok('托盘已挂上右键菜单', !!(tray && tray.menu));
+  if (process.platform === 'darwin') {
+    ok('macOS 托盘用模板图 trayTemplate.png', /trayTemplate\.png$/.test(String((tray && tray.img && tray.img._path) || '')), tray && tray.img && tray.img._path);
+    ok('macOS 托盘图已 setTemplateImage(true)（亮/暗菜单栏自适应）', !!(tray && tray.img && tray.img._template === true));
+    ok('macOS 托盘带 @2x 高清表示', !!(tray && tray.img && Array.isArray(tray.img._reps) && tray.img._reps.some(r => r.scaleFactor === 2)));
+  } else if (process.platform === 'win32') {
+    ok('Windows 托盘用 tray.ico', /tray\.ico$/.test(String((tray && tray.img && tray.img._path) || '')), tray && tray.img && tray.img._path);
+  }
+
+  // 关窗 = 收进托盘（保住夜间调度），首次收进时要提示用户；macOS 用系统通知、Windows 用气泡
+  {
+    let prevented = false;
+    win.emit('close', { preventDefault() { prevented = true; } });
+    ok('有托盘时关闭窗口被拦下（进程不退出）', prevented === true);
+    ok('关闭后窗口已隐藏', win._visible === false);
+    if (process.platform === 'darwin') {
+      ok('macOS 首次收进托盘弹出系统通知', captured.notificationsShown === 1
+        && /仍在后台运行/.test(String((captured.notifications[0] && captured.notifications[0].title) || '')),
+        JSON.stringify(captured.notifications));
+    } else if (process.platform === 'win32') {
+      ok('Windows 首次收进托盘弹出气泡提示', captured.balloons.length === 1
+        && /仍在后台运行/.test(String((captured.balloons[0] && captured.balloons[0].title) || '')),
+        JSON.stringify(captured.balloons));
+    }
+    const trayNow = captured.menus[captured.menus.length - 1] || [];
+    const openItem = trayNow.find(i => String(i.label || '') === '打开主界面');
+    let openErr = null;
+    try { openItem && openItem.click(); } catch (e) { openErr = e; }
+    ok('从托盘菜单「打开主界面」能唤回窗口', !openErr && win._visible === true, openErr && String(openErr.message));
+  }
 
   const tpl = captured.menus[captured.menus.length - 1] || [];
   ok('菜单项数量 ≥ 10', tpl.length >= 10, '实际 ' + tpl.length);
@@ -301,6 +388,44 @@ require.cache[MOCK_ID] = {
     labelTexts.filter(t => /undefined|NaN/.test(t)).join(' ; '));
   ok('菜单含「退出」项', labelTexts.some(t => t.includes('退出')));
   ok('菜单含「局域网访问」项', labelTexts.some(t => t.includes('局域网访问')));
+
+  if (process.platform === 'darwin') {
+    section('4b. macOS 应用菜单（菜单栏）');
+    // macOS 没有「托盘右键菜单」这一说：菜单栏是应用的一部分。没有自定义应用菜单时
+    // 用户找不到「打开主界面 / 导入旧数据 / 重启服务」，只能看着 Electron 默认项。
+    ok('Menu.setApplicationMenu 已调用', captured.appMenus.length > 0, '次数 ' + captured.appMenus.length);
+    const appTpl = captured.appMenus[captured.appMenus.length - 1] || [];
+    const appLabels = appTpl.map(i => String(i.label || ''));
+    ok('应用菜单含 文件 / 服务 / 编辑 / 视图 / 窗口',
+      ['文件', '服务', '编辑', '视图', '窗口'].every(l => appLabels.includes(l)), appLabels.join(' | '));
+    ok('应用菜单标签中不含 undefined / NaN', !appLabels.some(t => /undefined|NaN/.test(t)), appLabels.join(' | '));
+    ok('应用菜单使用系统标准 role（编辑/视图/窗口）',
+      appTpl.some(i => i.role === 'editMenu') && appTpl.some(i => i.role === 'viewMenu') && appTpl.some(i => i.role === 'windowMenu'));
+
+    const appMenu = appTpl.find(i => String(i.label || '') === 'ProjectMonitor');
+    ok('应用菜单有「ProjectMonitor」子菜单（关于 / 隐藏 / 退出）', !!appMenu, appLabels.join(' | '));
+    const fileMenu = appTpl.find(i => String(i.label || '') === '文件');
+    ok('文件菜单含 打开主界面 / 导入旧数据 / 重启服务',
+      !!fileMenu && ['打开主界面', '导入旧数据', '重启服务'].every(k => fileMenu.submenu.some(i => String(i.label || '').includes(k))),
+      fileMenu && fileMenu.submenu.map(i => String(i.label || '')).join(' | '));
+    const svcMenu = appTpl.find(i => String(i.label || '') === '服务');
+    ok('服务菜单含局域网访问 + 开机自动启动（checkbox）',
+      !!svcMenu && ['局域网访问', '开机自动启动'].every(k => svcMenu.submenu.some(i => String(i.label || '').includes(k) && i.type === 'checkbox')));
+
+    // 点「关于」不应抛错：走 app.setAboutPanelOptions + showAboutPanel
+    const aboutItem = appMenu && appMenu.submenu.find(i => String(i.label || '').includes('关于'));
+    let aboutErr = null;
+    try { aboutItem && aboutItem.click(); } catch (e) { aboutErr = e; }
+    ok('「关于 ProjectMonitor」回调可执行', !aboutErr, aboutErr && String(aboutErr.message));
+    ok('关于面板收到应用名与版本', !!captured.aboutPanel && captured.aboutPanel.applicationName === 'ProjectMonitor'
+      && !!captured.aboutPanel.applicationVersion, JSON.stringify(captured.aboutPanel));
+
+    // 点「打开主界面」不应抛错（窗口此时可见/隐藏都行）
+    const openWinItem = fileMenu && fileMenu.submenu.find(i => String(i.label || '') === '打开主界面');
+    let openWinErr = null;
+    try { openWinItem && openWinItem.click(); } catch (e) { openWinErr = e; }
+    ok('「打开主界面」回调可执行', !openWinErr, openWinErr && String(openWinErr.message));
+  }
 
   section('5. preload / IPC 通道（文件夹选择框）');
   // 页面是 http://127.0.0.1:<端口> 的普通网页，拿不到 Electron 能力。
@@ -341,6 +466,16 @@ require.cache[MOCK_ID] = {
     ok('preload 未把 ipcRenderer 直接暴露给页面',
       !/exposeInMainWorld\(\s*['"](?:ipcRenderer|electron|require)['"]/.test(pp));
     ok('preload 暴露了 pickDirectory 方法', /pickDirectory/.test(pp));
+    // macOS 无边框标题栏：preload 只给 <html> 加 .pm-mac 类（不暴露任何能力）
+    ok('preload 在 macOS 上给页面加 .pm-mac 标记',
+      /pm-mac/.test(pp) && /process\.platform === 'darwin'/.test(pp));
+  }
+
+  // 前端据 .pm-mac 给红绿灯让位并划出拖拽区；类名/属性写错的话窗口会「红绿灯压住品牌区 / 拖不动」
+  {
+    const css = fs.readFileSync(path.join(__dirname, '..', 'web', 'theme.css'), 'utf8');
+    ok('theme.css 提供 .pm-mac 标题栏让位与拖拽区',
+      /\.pm-mac \.sidebar/.test(css) && /-webkit-app-region: drag/.test(css) && /padding-top: 46px/.test(css));
   }
 
   // 打包回归：files 白名单漏掉 preload.js 时，打包后 preload 不在 asar 内，
@@ -366,7 +501,14 @@ require.cache[MOCK_ID] = {
   // ⚠️ asar 的条目在 Windows 下是反斜杠（\desktop\preload.js），比较前必须归一化，
   //    否则会写出「恒为假」的断言 —— 看着红了，其实测的是路径分隔符。
   {
-    const ASAR = path.join(__dirname, '..', 'dist', 'win-unpacked', 'resources', 'app.asar');
+    // 产物路径随平台/架构不同：Windows = dist/win-unpacked；macOS = dist/mac-arm64 或 dist/mac
+    const ASAR_CANDIDATES = [
+      path.join(__dirname, '..', 'dist', 'win-unpacked', 'resources', 'app.asar'),
+      path.join(__dirname, '..', 'dist', 'mac-arm64', 'ProjectMonitor.app', 'Contents', 'Resources', 'app.asar'),
+      path.join(__dirname, '..', 'dist', 'mac', 'ProjectMonitor.app', 'Contents', 'Resources', 'app.asar'),
+      path.join(__dirname, '..', 'dist', 'mac-universal', 'ProjectMonitor.app', 'Contents', 'Resources', 'app.asar')
+    ];
+    const ASAR = ASAR_CANDIDATES.find(p => fs.existsSync(p)) || ASAR_CANDIDATES[0];
     let entries = null;
     if (fs.existsSync(ASAR)) {
       try {
@@ -377,7 +519,7 @@ require.cache[MOCK_ID] = {
       const has = (rel) => entries.some(p => p === '/' + rel || p === rel);
       const built = new Date(fs.statSync(ASAR).mtime).toLocaleString('zh-CN', { hour12: false });
       ok('打包产物 app.asar 内确实含 desktop/preload.js', has('desktop/preload.js'),
-        '条目 ' + entries.length + ' 个，构建于 ' + built);
+        '条目 ' + entries.length + ' 个，构建于 ' + built + '，' + ASAR);
       ok('（防恒真自检）该匹配对不存在的条目返回 false', !has('desktop/__absent__.js'));
       ok('打包产物未夹带 data / backups / logs / config.local / docs / tests',
         !entries.some(p => /\/(data|backups|logs)(\/|$)/.test(p) || /config\.local/.test(p)
@@ -386,6 +528,42 @@ require.cache[MOCK_ID] = {
     } else {
       console.log('  · 跳过 asar 产物检查（' + (fs.existsSync(ASAR) ? '读取失败' : '尚无构建产物') + '）');
     }
+  }
+
+  // ---------- 5b. macOS 打包配置与图标资产 ----------
+  // 这几项错了不会让开发模式发现：只有 electron-builder 真打 mac 包时才炸/出白图标。
+  {
+    const root = path.join(__dirname, '..');
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    const mac = pkg.build && pkg.build.mac;
+
+    ok('package.json 声明了 build.mac', !!mac);
+    ok('build.mac 目标含 dmg（可直接分发的安装镜像）',
+      !!mac && Array.isArray(mac.target) && mac.target.some(t => t.target === 'dmg'),
+      mac && JSON.stringify(mac.target));
+    ok('build.mac 图标为 desktop/build/icon.icns 且文件存在',
+      !!mac && !!mac.icon && fs.existsSync(path.join(root, mac.icon)), mac && mac.icon);
+    const icnsPath = mac && mac.icon ? path.join(root, mac.icon) : '';
+    if (icnsPath && fs.existsSync(icnsPath)) {
+      const head = fs.readFileSync(icnsPath).subarray(0, 4).toString('latin1');
+      ok('icon.icns 文件头为 icns（不是改后缀的 png）', head === 'icns', head);
+    }
+    ok('mac 产物名带版本与架构', !!mac && /ProjectMonitor-\$\{version\}-\$\{arch\}/.test(mac.artifactName || ''), mac && mac.artifactName);
+    ok('mac 提供 entitlements（将来正式签名/公证要用）',
+      !!mac && !!mac.entitlements && fs.existsSync(path.join(root, mac.entitlements)), mac && mac.entitlements);
+    ok('mac 声明了 Developer Tools 分类', !!mac && mac.category === 'public.app-category.developer-tools', mac && mac.category);
+
+    const res = (pkg.build && pkg.build.extraResources) || [];
+    ok('extraResources 含 mac 菜单栏模板图 trayTemplate.png / @2x.png',
+      res.some(r => /trayTemplate\.png$/.test(String(r.from || ''))) && res.some(r => /trayTemplate@2x\.png$/.test(String(r.from || ''))),
+      res.map(r => r.from).join(' | '));
+
+    const pngDims = (p) => { const b = fs.readFileSync(p); return b.readUInt32BE(16) + 'x' + b.readUInt32BE(20); };
+    const t16 = path.join(root, 'desktop', 'build', 'trayTemplate.png');
+    const t32 = path.join(root, 'desktop', 'build', 'trayTemplate@2x.png');
+    ok('trayTemplate.png 是 16x16', fs.existsSync(t16) && pngDims(t16) === '16x16', fs.existsSync(t16) ? pngDims(t16) : '文件缺失');
+    ok('trayTemplate@2x.png 是 32x32', fs.existsSync(t32) && pngDims(t32) === '32x32', fs.existsSync(t32) ? pngDims(t32) : '文件缺失');
+    ok('mac 构建脚本 dist:mac 存在', !!(pkg.scripts && /electron-builder --mac/.test(pkg.scripts['dist:mac'] || '')), pkg.scripts && pkg.scripts['dist:mac']);
   }
 
   section('6. 菜单交互全部走一遍（覆盖 GUI 回调）');
@@ -402,6 +580,12 @@ require.cache[MOCK_ID] = {
   // 开机自启
   try { await findItem('开机自动启动').click({ checked: true }); } catch (e) { ok('「开机自动启动」回调不抛错', false, String(e.message)); }
   ok('setLoginItemSettings 被调用', !!captured.loginItem, JSON.stringify(captured.loginItem));
+  if (process.platform === 'darwin') {
+    // macOS 通过系统登录项（SMAppService）实现，没有 Windows 的 path / args 参数
+    ok('macOS 开机自启走系统登录项（不带 Windows 的 args/path）',
+      !!captured.loginItem && captured.loginItem.openAtLogin === true && captured.loginItem.args === undefined,
+      JSON.stringify(captured.loginItem));
+  }
 
   // 在浏览器中打开
   try { findItem('在浏览器中打开').click(); } catch (e) { /* addr 为空时 enabled=false，允许不动作 */ }
@@ -530,6 +714,31 @@ require.cache[MOCK_ID] = {
   ok('启动开关包含 disable-gpu-sandbox', captured.switches.includes('disable-gpu-sandbox'),
     captured.switches.join(' ; '));
 
+  if (process.platform === 'darwin') {
+    section('7a. macOS Dock 激活（activate）');
+    // macOS 的「关窗」是隐藏窗口、应用留在 Dock：点 Dock 图标应由 activate 把窗口唤回。
+    // 少了这个 handler，用户会遇到「窗口藏起来后再也点不出来，只能退出重开」。
+    const activateH = (fakeApp._h['activate'] || []);
+    ok('注册了 app.on("activate")', activateH.length === 1, '数量 ' + activateH.length);
+    win.hide();
+    ok('（前置）窗口已隐藏', win._visible === false);
+    fakeApp.emit('activate');
+    await sleep(50);
+    ok('Dock 激活会把隐藏的窗口唤回', win._visible === true);
+    ok('激活路径未触发 onFatal', captured.fatal.length === 0);
+
+    // 窗口被异常销毁（渲染进程崩溃 / 页面脚本 window.close()）后，Dock 激活必须能把窗口重建出来，
+    // 否则用户会遇到「窗口再也点不出来，只能退出重开」。
+    win._destroyed = true;
+    fakeApp.emit('activate');
+    await sleep(80);
+    const win2 = FakeBrowserWindow.instances[1];
+    ok('窗口被销毁后 activate 会重建窗口', !!win2, '窗口数 ' + FakeBrowserWindow.instances.length);
+    ok('重建的窗口加载内嵌服务地址', !!win2 && /^http:\/\/127\.0\.0\.1:\d+/.test(win2._url || ''), win2 && win2._url);
+    ok('重建的窗口已显示', !!win2 && win2._visible === true);
+    ok('重建行为写进了日志', /重建窗口/.test(fs.readFileSync(LOG_FILE, 'utf8')));
+  }
+
   // 触发 before-quit，验证服务能被优雅关闭
   fakeApp.emit('before-quit', { preventDefault() { } });
   const closed = await waitFor(() => captured.quitCount > 0, 8000, 'before-quit 收尾');
@@ -562,8 +771,73 @@ require.cache[MOCK_ID] = {
     fs.existsSync(subMarker) ? '残留内容：' + fs.readFileSync(subMarker, 'utf8') : '');
   try { fs.rmSync(SUB_TMP, { recursive: true, force: true }); } catch (e) { }
 
+  section('7b. macOS 登录项静默启动（不弹窗、托盘/服务照常起）');
+  if (process.platform === 'darwin') {
+    // 登录项启动时系统不会带 --hidden：主进程只能靠 getLoginItemSettings().wasOpenedAtLogin
+    // 判断。这一段用子进程模拟「系统以登录项拉起」，验证窗口不显示且点 Dock 能唤回。
+    const LOGIN_TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-main-smoke-login-'));
+    const subLogin = require('child_process').spawnSync(
+      process.execPath,
+      [path.join(__dirname, 'desktop-main-smoke.js')],
+      {
+        env: Object.assign({}, process.env, { PM_SMOKE_LOGIN_ITEM: '1', PM_SMOKE_TMP: LOGIN_TMP }),
+        encoding: 'utf8',
+        timeout: 60000
+      }
+    );
+    const outLogin = String(subLogin.stdout || '') + String(subLogin.stderr || '');
+    ok('登录项子进程正常退出', subLogin.status === 0,
+      'status=' + subLogin.status + '｜' + outLogin.trim().split('\n').slice(-4).join(' | '));
+    ok('登录项子进程断言全绿（0 失败）', /通过 \d+ 项，失败 0 项/.test(outLogin),
+      outLogin.trim().split('\n').slice(-6).join(' | '));
+    try { fs.rmSync(LOGIN_TMP, { recursive: true, force: true }); } catch (e) { }
+  } else {
+    console.log('  · 跳过（该行为仅 macOS 有）');
+  }
+
   report();
 })();
+
+/**
+ * 登录项静默启动场景（-- PM_SMOKE_LOGIN_ITEM=1，仅 macOS）
+ * 假 electron 的 getLoginItemSettings().wasOpenedAtLogin 返回 true，
+ * 模拟「系统以登录项拉起应用」：应当照常起服务/托盘，但窗口保持隐藏、不抢焦点。
+ */
+async function loginItemFlow() {
+  console.log('\n[登录项静默启动场景] PM_SMOKE_LOGIN_ITEM=1，沙箱：' + TMP);
+  let loadError = null;
+  try {
+    require(path.join(__dirname, '..', 'desktop', 'main.js'));
+  } catch (e) {
+    loadError = e;
+  }
+  ok('main.js 可被加载（顶层无异常）', !loadError, loadError && String(loadError.message || loadError));
+
+  const bootFinished = await waitFor(
+    () => fs.existsSync(LOG_FILE) && /(窗口已显示|窗口保持隐藏)/.test(fs.readFileSync(LOG_FILE, 'utf8')),
+    15000,
+    'bootstrap 完成'
+  );
+  const logText = fs.existsSync(LOG_FILE) ? fs.readFileSync(LOG_FILE, 'utf8') : '';
+  ok('bootstrap 跑到收尾', bootFinished, logText.trim().split('\n').slice(-3).join(' | '));
+  ok('识别出「从登录项启动」', /从登录项启动/.test(logText));
+  ok('静默驻留：日志记录窗口保持隐藏', /静默启动.*窗口保持隐藏/.test(logText), logText.trim().split('\n').slice(-2).join(' | '));
+  ok('静默启动不会显示窗口（日志无「窗口已显示」）', !/窗口已显示/.test(logText));
+
+  const win = FakeBrowserWindow.instances[0];
+  ok('窗口仍已创建（只是不显示）', !!win);
+  ok('窗口 visible=false', !!win && win._visible === false);
+  ok('托盘照常创建（夜间调度/菜单栏驻留不受影响）', FakeTray.instances.length === 1);
+  ok('应用菜单照常设置', captured.appMenus.length > 0);
+  ok('全程无 onFatal', captured.fatal.length === 0, captured.fatal.map(f => f.content.split('\n')[0]).join(' ; '));
+
+  // 用户点 Dock 图标：bootstrap 已收尾，activate 应把窗口唤回
+  fakeApp.emit('activate');
+  await sleep(50);
+  ok('登录项启动后点 Dock 仍能唤回窗口', !!win && win._visible === true);
+
+  report();
+}
 
 /** 次级实例（单实例锁被挡下）场景：只验证「不污染状态」这一件事 */
 async function secondaryFlow() {
