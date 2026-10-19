@@ -1,7 +1,7 @@
 {
   "name": "project-monitor",
   "productName": "ProjectMonitor",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "本地多项目管理控制台 —— 集中追踪 AI 编码项目的进展",
   "author": "Harry",
   "license": "MIT",

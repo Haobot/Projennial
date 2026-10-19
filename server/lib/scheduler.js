@@ -30,7 +30,14 @@ class Scheduler {
     const scanMin = Math.max(1, toInt(cfg.scan && cfg.scan.intervalMin, 30));
     this.timers.push({ kind: 'interval', handle: setInterval(() => this.scanTick(), scanMin * 60 * 1000) });
     this.timers.push({ kind: 'interval', handle: setInterval(() => this.nightTick(), CHECK_INTERVAL_MS) });
-    this.log(`调度器已启动：自动扫描每 ${scanMin} 分钟；夜间检查每 ${CHECK_INTERVAL_MS / 60000} 分钟`);
+    // 规则漂移定时检测（v1.9）：0 = 关闭。只读重算，drift/missing 逐条打日志告警。
+    const ruleMin = toInt(cfg.rulesync && cfg.rulesync.checkIntervalMin, 30);
+    if (ruleMin > 0) {
+      this.timers.push({ kind: 'interval', handle: setInterval(() => this.ruleCheckTick(), ruleMin * 60 * 1000) });
+      this.log(`调度器已启动：自动扫描每 ${scanMin} 分钟；夜间检查每 ${CHECK_INTERVAL_MS / 60000} 分钟；规则漂移检测每 ${ruleMin} 分钟`);
+    } else {
+      this.log(`调度器已启动：自动扫描每 ${scanMin} 分钟；夜间检查每 ${CHECK_INTERVAL_MS / 60000} 分钟；规则漂移检测已关闭`);
+    }
     // 启动后 10 秒做一次扫描（若开启）。必须登记进 this.timers：从前它没登记，
     // stop() 清不到 —— 关停调度器之后的 10 秒内还会照样跑一轮扫描，
     // 对一个「已停止」的调度器来说，那是一次计划外的写盘。
@@ -103,6 +110,31 @@ class Scheduler {
       this.reportScanResults('自动扫描完成', projects, results);
     } catch (e) {
       this.log('自动扫描出错：' + String((e && e.message) || e));
+    }
+  }
+
+  /** 规则漂移定时检测：与 reportScanResults 同一条纪律——逐项结果必须汇总进日志 */
+  async ruleCheckTick() {
+    try {
+      if (typeof this.ctx.checkRulesFn !== 'function') return;
+      const r = await this.ctx.checkRulesFn();
+      const items = (r && r.items) || [];
+      if (!items.length) return;
+      const counts = { 'in-sync': 0, drift: 0, missing: 0, unmatched: 0, pending: 0, error: 0 };
+      const alerts = [];
+      for (const it of items) {
+        for (const res of it.results || []) {
+          counts[res.status] = (counts[res.status] || 0) + 1;
+          if (res.status === 'drift' || res.status === 'missing' || res.status === 'error') {
+            alerts.push(`  规则${res.status === 'drift' ? '漂移' : res.status === 'missing' ? '缺失' : '检测失败'} · ${it.name} [${res.target}]：${res.error || '目标内容与最近一次同步不一致，可在「规则同步」页重新覆盖'}`);
+          }
+        }
+      }
+      const total = items.reduce((n, it) => n + (it.results || []).length, 0);
+      this.log(`规则漂移检测完成（共 ${total} 个目标）：一致 ${counts['in-sync'] || 0}、漂移 ${counts.drift || 0}、缺失 ${counts.missing || 0}、未匹配 ${counts.unmatched || 0}、未同步 ${counts.pending || 0}、出错 ${counts.error || 0}`);
+      for (const a of alerts) this.log(a);
+    } catch (e) {
+      this.log('规则漂移检测出错：' + String((e && e.message) || e));
     }
   }
 

@@ -19,6 +19,7 @@ const dispatcher = require('../lib/dispatcher');
 const architect = require('../lib/architect');
 const queueEval = require('../lib/queueEval');
 const analyzer = require('../lib/analyzer');
+const rulesync = require('../lib/rulesync');
 const harness = require('../lib/harness');
 const peerApi = require('./peer-api');
 const { newId, nowStr, fmtDate, todayStr, toInt, toBool, safeJson, trunc, normPath, daysBetween, relTime, mapLimit } = require('../lib/util');
@@ -44,6 +45,7 @@ const DEFAULT_SETTINGS = {
   night_task_timeout_min: '20',
   night_channel: 'manual',
   night_analyze_enabled: '0',
+  rulesync_check_interval_min: '30',
   dispatch_channel: 'manual',
   cli_command: '',
   cli_timeout_min: '20',
@@ -187,6 +189,9 @@ async function syncConfig(app) {
     apiTimeoutMin: toInt(s.api_timeout_min, 10)
   };
   app.config.ui = { theme: s.theme, density: s.density };
+  app.config.rulesync = {
+    checkIntervalMin: toInt(s.rulesync_check_interval_min, 30)
+  };
   return app.config;
 }
 
@@ -361,6 +366,21 @@ async function analyzeAll(app, projects, channel) {
       return { id: project.id, name: project.name, ok: false, error: String((e && e.message) || e) };
     }
   });
+}
+
+/**
+ * rulesync 的执行上下文。homeDir 走 app.ruleSyncHome（默认真实用户目录；
+ * PM_RULESYNC_HOME 环境变量可整体重定向到沙箱，测试专用），getProjects
+ * 是 zcode-memory 目标的「受管项目清单」输入。
+ */
+function ruleSyncCtx(app) {
+  return {
+    store: app.store,
+    dataDir: app.dataDir,
+    homeDir: app.ruleSyncHome,
+    getProjects: () => app.store.read('projects'),
+    log: app.log
+  };
 }
 
 // ---------------- 路由 ----------------
@@ -1103,6 +1123,116 @@ async function handle(req, res, app, urlObj) {
       }
     }
 
+    // ============ 规则同步（Rule Sync，v1.9）============
+    // 定位：规则单一可信源（data/rules/<slug>.md）→ 三目标分发 → 状态监控 → 漂移告警。
+    // 写入器只碰全局工具目录（~/.claude ~/.codebuddy ~/.zcode），与 scanner 的只读扫描路径严格隔离。
+    // sync / check / backups 必须注册在 /api/rules/:id 通用分支之前，否则会被当成 id 查不到而 404。
+    if (pathname === '/api/rules' && method === 'GET') {
+      const rules = await app.store.read('rules');
+      const syncs = await app.store.read('rule_syncs');
+      const matrix = {};
+      for (const s of syncs) {
+        if (!matrix[s.rule_id]) matrix[s.rule_id] = {};
+        matrix[s.rule_id][s.target] = {
+          status: s.status, synced_at: s.synced_at, checked_at: s.checked_at,
+          target_path: s.target_path, error: s.error,
+          detail: safeJson(s.detail, null)
+        };
+      }
+      return ok(res, {
+        items: rules.map(r => Object.assign({}, r, { syncs: matrix[r.id] || {} })),
+        targets: rulesync.TARGET_TYPES,
+        labels: rulesync.TARGET_LABELS,
+        paths: rulesync.describeTargets(rulesync.resolvePaths(app.ruleSyncHome))
+      });
+    }
+
+    if (pathname === '/api/rules' && method === 'POST') {
+      const b = await readBody(req);
+      const input = rulesync.validateRuleInput(b);
+      if (input.error) return fail(res, input.error);
+      const rule = await rulesync.createRule(app.store, app.dataDir, input);
+      return ok(res, rule);
+    }
+
+    // 全量同步（= 所有启用规则重新覆盖；可传 target 只同步一类目标）。
+    // 与「打开数据目录」同一条安全边界：效果是改写机主的全局工具配置文件，只放行 loopback。
+    if (pathname === '/api/rules/sync' && method === 'POST') {
+      if (!folderPicker.isLoopback((req.socket && req.socket.remoteAddress) || '')) {
+        return fail(res, '只能在本机操作：规则同步会改写本机 AI 工具的全局配置文件。', 403);
+      }
+      const b = await readBody(req).catch(() => ({}));
+      const target = String(b.target || '').trim();
+      if (target && !rulesync.TARGET_TYPES.includes(target)) return fail(res, '未知同步目标：' + target);
+      const r = await rulesync.syncAll(ruleSyncCtx(app), target || null);
+      return ok(res, r);
+    }
+
+    // 漂移检测（只读重算，绝不写目标文件）
+    if (pathname === '/api/rules/check' && method === 'POST') {
+      const r = await rulesync.checkAll(ruleSyncCtx(app));
+      return ok(res, r);
+    }
+
+    // 最近备份清单（取最近一份可手工回滚）
+    if (pathname === '/api/rules/backups' && method === 'GET') {
+      const list = await rulesync.listBackups(app.dataDir);
+      return ok(res, { items: list.slice(0, 20), backupRoot: path.join(app.dataDir, 'rules-backups') });
+    }
+
+    // 全局规则发现（只读）：列出本机 AI 工具全局目录里已有、尚未纳入规则库的规则
+    if (pathname === '/api/rules/discover' && method === 'GET') {
+      const library = await app.store.read('rules');
+      const r = await rulesync.discoverSources({ homeDir: app.ruleSyncHome, library });
+      return ok(res, r);
+    }
+
+    // 批量导入候选规则（逐条建库，单条失败不影响其余；导入只进规则库，不分发）
+    if (pathname === '/api/rules/import' && method === 'POST') {
+      const b = await readBody(req);
+      const entries = Array.isArray(b.items) ? b.items : [];
+      if (!entries.length) return fail(res, '没有选中任何要导入的规则');
+      for (const e of entries) {
+        if (!Array.isArray(e.targets) || !e.targets.length) e.targets = rulesync.TARGET_TYPES.slice();
+      }
+      const r = await rulesync.importRules(app.store, app.dataDir, entries);
+      return ok(res, r);
+    }
+
+    if (seg[0] === 'api' && seg[1] === 'rules' && seg[2]) {
+      const id = seg[2];
+      const sub = seg[3] || '';
+      const rule = await rulesync.getRule(app.store, id);
+      if (!rule) return fail(res, '规则不存在', 404);
+
+      if (!sub && method === 'GET') {
+        const body = await fsp.readFile(path.join(app.dataDir, 'rules', rule.slug + '.md'), 'utf8').catch(() => '');
+        const syncs = (await app.store.read('rule_syncs')).filter(s => s.rule_id === id);
+        return ok(res, { rule, body, syncs });
+      }
+      if (!sub && method === 'PUT') {
+        const b = await readBody(req);
+        const updated = await rulesync.updateRule(app.store, app.dataDir, rule, b);
+        return ok(res, updated);
+      }
+      if (!sub && method === 'DELETE') {
+        const n = await rulesync.deleteRule(app.store, app.dataDir, rule);
+        return ok(res, { deleted: n });
+      }
+      // 单规则同步（「重新覆盖」同一条路径：先备份后幂等写），可传 target 只同步一类目标
+      if (sub === 'sync' && method === 'POST') {
+        if (!folderPicker.isLoopback((req.socket && req.socket.remoteAddress) || '')) {
+          return fail(res, '只能在本机操作：规则同步会改写本机 AI 工具的全局配置文件。', 403);
+        }
+        const b = await readBody(req).catch(() => ({}));
+        const target = String(b.target || '').trim();
+        if (target && !rulesync.TARGET_TYPES.includes(target)) return fail(res, '未知同步目标：' + target);
+        if (target && !rulesync.ruleTargets(rule).includes(target)) return fail(res, '该规则未启用目标：' + target);
+        const r = await rulesync.syncRule(rule, ruleSyncCtx(app), { target: target || null });
+        return ok(res, r);
+      }
+    }
+
     // ============ 总览 ============
     if (pathname === '/api/dashboard' && method === 'GET') {
       const projects = (await app.store.read('projects'));
@@ -1175,7 +1305,7 @@ async function handle(req, res, app, urlObj) {
     // ============ 数据管理 ============
     if (pathname === '/api/export' && method === 'GET') {
       const out = {};
-      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'architectures', 'analyses', 'feature_queue', 'settings']) {
+      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'architectures', 'analyses', 'feature_queue', 'rules', 'rule_syncs', 'settings']) {
         out[t] = await app.store.read(t);
       }
       const settings = await getSettings(app);

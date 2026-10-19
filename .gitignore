@@ -39,6 +39,13 @@ data/settings.csv
 data/architectures.csv
 data/feature_queue.csv
 data/analyses.csv
+data/rules.csv
+data/rule_syncs.csv
+# 规则同步（v1.9）：data/rules/ 是本机蓝本的副本、data/rules-backups/ 是全局工具文件的快照，均不入库
+data/rules/
+data/rules-backups/
+# 原子写中间文件（rulesync 对全局文件也用 *.ruletmp.* 后缀）
+*.ruletmp.*
 
 # ---- 4. 依赖与构建产物 ----
 node_modules/
