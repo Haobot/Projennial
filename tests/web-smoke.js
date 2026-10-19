@@ -72,7 +72,7 @@ function defaultRoute(url) {
   if (u.startsWith('/api/settings')) return { data: { ok: true, data: SETTINGS } };
   if (u.startsWith('/api/night/runs')) return { data: { ok: true, data: [] } };
   if (u.startsWith('/api/harness')) return { data: { ok: true, data: { items: [], installedCount: 0, current: { channel: 'manual' } } } };
-  if (u.startsWith('/api/health')) return { data: { ok: true, data: { version: '1.8.0', node: 'v26', uptime: 1, rootDir: PROJ, dataDir: '/tmp/data' } } };
+  if (u.startsWith('/api/health')) return { data: { ok: true, data: { version: '1.9.0', node: 'v26', uptime: 1, rootDir: PROJ, dataDir: '/tmp/data' } } };
   return { data: { ok: true, data: null } };
 }
 

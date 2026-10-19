@@ -14,7 +14,7 @@
 
 ```bash
 npm install                  # 只装构建期工具（electron / electron-builder）
-npm run dist                 # 产出 dist/ProjectMonitor-Setup-1.8.0.exe
+npm run dist                 # 产出 dist/ProjectMonitor-Setup-1.9.0.exe
 ```
 
 **安装包特性：**
@@ -289,7 +289,7 @@ Electron 主进程 (desktop/main.js)
 
 ```bash
 npm install          # 装 electron / electron-builder（构建期工具）
-npm run dist         # 产出 dist/ProjectMonitor-Setup-1.8.0.exe
+npm run dist         # 产出 dist/ProjectMonitor-Setup-1.9.0.exe
 ```
 
 `dependencies` 恒为空 —— 安装包里不含任何 `node_modules`，服务运行时零第三方依赖。
