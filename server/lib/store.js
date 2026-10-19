@@ -73,6 +73,16 @@ const SCHEMA = {
     'id', 'rule_id', 'target', 'status', 'target_path', 'synced_hash',
     'synced_at', 'checked_at', 'detail', 'error', 'created_at', 'updated_at'
   ],
+  // 统一记忆库（Memory Hub，M12.2）：正文在 data/memory/<slug>.md，本表只存元数据
+  memory_items: [
+    'id', 'kind', 'slug', 'title', 'description', 'scope', 'project_id', 'tags',
+    'source_kind', 'origin_tool', 'origin_path', 'origin_hash', 'body_path',
+    'content_hash', 'status', 'enabled', 'risk', 'created_at', 'updated_at'
+  ],
+  memory_targets: [
+    'id', 'item_id', 'target', 'status', 'synced_hash', 'target_path',
+    'last_sync_at', 'error', 'detail', 'created_at', 'updated_at'
+  ],
   settings: ['key', 'value', 'updated_at']
 };
 
@@ -87,6 +97,8 @@ const TABLE_FILE = {
   feature_queue: 'feature_queue.csv',
   rules: 'rules.csv',
   rule_syncs: 'rule_syncs.csv',
+  memory_items: 'memory_items.csv',
+  memory_targets: 'memory_targets.csv',
   settings: 'settings.csv'
 };
 

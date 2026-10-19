@@ -497,6 +497,38 @@ function kimiWorkspaceMap(home) {
   } catch (e) { return []; }
 }
 
+/** DSH 会话目录名编码：--Users-hwp-Dev-DVG-VibePI-- */
+function encodeDshSessionDir(absPath) {
+  const parts = path.resolve(String(absPath || '')).split(path.sep).filter(Boolean);
+  return '--' + parts.join('-') + '--';
+}
+
+/** 每个受管项目的 DSH / Kimi 会话数（只读计数；ZCode 会话无项目映射，不纳入） */
+function projectSessionCounts(home, projects) {
+  const out = {};
+  const dshRoot = path.join(home, '.dsh', 'sessions');
+  const kimiRoot = path.join(home, '.kimi-code', 'sessions');
+  const kimiWs = kimiWorkspaceMap(home);
+  const countDirs = (dir) => listDirSafe(dir).filter((e) => e.isDirectory()).length;
+  for (const p of projects || []) {
+    const rec = { dsh: 0, kimi: 0 };
+    try {
+      const dir = path.join(dshRoot, encodeDshSessionDir(p.folder_path));
+      if (isDirSafe(dir)) rec.dsh = countDirs(dir);
+    } catch (e) { }
+    try {
+      const h = crypto.createHash('sha256').update(path.resolve(String(p.folder_path || ''))).digest('hex').slice(0, 12);
+      const ws = kimiWs.find((w) => String(w.id || '').endsWith('_' + h));
+      if (ws) {
+        const dir = path.join(kimiRoot, ws.id);
+        if (isDirSafe(dir)) rec.kimi = countDirs(dir);
+      }
+    } catch (e) { }
+    out[p.id] = rec;
+  }
+  return out;
+}
+
 // ---------------- 快照 ----------------
 function countSessions(loc) {
   const dir = loc.dir;
@@ -802,7 +834,7 @@ function buildSnapshot(opts) {
     items: activeItems.map((x) => ({
       id: x.id, locationId: x.locationId, sourceId: x.sourceId || x.locationId, locationLabel: x.locationLabel,
       kind: x.kind, scope: x.scope, projectId: x.projectId, projectName: x.projectName,
-      title: x.title, description: x.description, preview: x.preview, body: x.body, bytes: x.bytes,
+      title: x.title, description: x.description, preview: x.preview, body: x.body, bodyHash: x.bodyHash, bytes: x.bytes,
       mtime: x.mtime, path: x.displayPath, readOnly: x.readOnly, builtin: x.builtin, managedByRule: !!x.managedByRule,
       memoryType: x.memoryType || '', toolIds: x.toolIds,
       coverageTools: (x.clusterCoverage || []), public: (x.clusterCoverage || []).length >= 2
@@ -838,7 +870,8 @@ function buildSuggestions(s) {
           write: '~/.agents/AGENTS.md',
           coverage: ['dsh', 'kimi'],
           risk: ['ZCode / TRAE / CodeBuddy 不读该文件，如需覆盖须另行分发']
-        }
+        },
+        payload: { itemIds: [].concat.apply([], cross.map((c) => c.itemIds)) }
       });
     }
   } else if (s.sharedAgentsLoc && s.sharedAgentsLoc.exists) {
@@ -850,7 +883,8 @@ function buildSuggestions(s) {
         title: '共享位置里还缺 ' + cross.length + ' 条 DSH/Kimi 共同法则',
         reason: '这些小节同时存在于两个工具私有文件中，但不在 ~/.agents/AGENTS.md。',
         evidence: cross.slice(0, 5).map((c) => ({ title: c.title, paths: c.items.map((x) => x.path) })),
-        impact: { write: '~/.agents/AGENTS.md', coverage: ['dsh', 'kimi'], risk: [] }
+        impact: { write: '~/.agents/AGENTS.md', coverage: ['dsh', 'kimi'], risk: [] },
+        payload: { itemIds: [].concat.apply([], cross.map((c) => c.itemIds)) }
       });
     }
   }
@@ -882,7 +916,8 @@ function buildSuggestions(s) {
       title: (pv ? pv.name : pid) + ' 有 ' + list.length + ' 组内容在多份项目指令文件中重复',
       reason: '项目 AGENTS.md / CLAUDE.md / CODEBUDDY.md 存在同源副本；改一处不会自动同步其余，容易漂移。',
       evidence: list.slice(0, 4).map((c) => ({ title: c.title, paths: c.items.map((x) => x.path) })),
-      impact: { write: '（M12.2 合并为单一权威正文 + 分发副本）', coverage: list[0].coverageTools, risk: ['手工维护多份副本会产生漂移'] }
+      impact: { write: '（M12.2 合并为单一权威正文 + 分发副本）', coverage: list[0].coverageTools, risk: ['手工维护多份副本会产生漂移'] },
+      payload: { itemIds: [].concat.apply([], list.map((c) => c.itemIds)) }
     });
   }
   if (zcodeClusters.length) {
@@ -891,7 +926,8 @@ function buildSuggestions(s) {
       title: 'ZCode 记忆里有 ' + zcodeClusters.length + ' 组相同内容分散在不同项目',
       reason: '同一段经验被复制到多个 ZCode 项目记忆里；其中一部分可能是历史手工复制。',
       evidence: zcodeClusters.slice(0, 4).map((c) => ({ title: c.title, paths: c.items.map((x) => x.path) })),
-      impact: { write: '（M12.2 合并 / 归档）', coverage: ['zcode'], risk: [] }
+      impact: { write: '（M12.2 合并 / 归档）', coverage: ['zcode'], risk: [] },
+      payload: { itemIds: [].concat.apply([], zcodeClusters.map((c) => c.itemIds)) }
     });
   }
   for (const c of skillClusters.slice(0, 3)) {
@@ -900,7 +936,8 @@ function buildSuggestions(s) {
       title: '技能存在多份副本：' + c.title,
       reason: '同一技能同时存在于 ' + c.locationIds.length + ' 个技能目录中，升级时容易漏改。',
       evidence: c.items.map((x) => ({ title: x.title, path: x.path, location: locLabel[x.locationId] || x.locationId })),
-      impact: { write: '（保留一处权威技能目录）', coverage: c.coverageTools, risk: [] }
+      impact: { write: '（保留一处权威技能目录）', coverage: c.coverageTools, risk: [] },
+      payload: { itemIds: c.itemIds.slice() }
     });
   }
   for (const c of globalClusters.slice(0, 4)) {
@@ -909,7 +946,8 @@ function buildSuggestions(s) {
       title: '同一法则同时存在于 ' + c.locationIds.length + ' 个全局文件：' + c.title,
       reason: '这些工具各写一份副本；内容归一化后一致，但任一处单独修改都会让其余副本漂移。',
       evidence: c.items.map((x) => ({ title: x.title, path: x.path, location: locLabel[x.locationId] || x.locationId })),
-      impact: { write: '（收敛到共享位置或单一权威源）', coverage: c.coverageTools, risk: ['手工分别修改副本会产生漂移'] }
+      impact: { write: '（收敛到共享位置或单一权威源）', coverage: c.coverageTools, risk: ['手工分别修改副本会产生漂移'] },
+      payload: { itemIds: c.itemIds.slice() }
     });
   }
   if (globalClusters.length > 4) {
@@ -944,7 +982,8 @@ function buildSuggestions(s) {
       impact: {
         write: '项目 AGENTS.md（' + pv.displayPath + '）', coverage: ['dsh', 'kimi', 'zcode'],
         risk: ['写项目 AGENTS.md 会进 git，需要确认', '如含本机路径/账号信息，不建议进仓库']
-      }
+      },
+      payload: { itemIds: missing.map((m) => m.id) }
     });
   }
 
@@ -955,7 +994,8 @@ function buildSuggestions(s) {
       title: '有 ' + s.orphans.length + ' 个 ZCode 记忆目录找不到对应项目',
       reason: '这些目录名里的哈希对不上任何受管项目的绝对路径（仓库搬家或删除、项目未纳管）；其中的经验目前只有 ZCode 自己知道。',
       evidence: s.orphans.slice(0, 6).map((o) => ({ title: o.dirName, path: o.path, description: o.memoryCount + ' 条记忆' })),
-      impact: { write: '（M12.2 重新关联到正确项目或归档）', coverage: [], risk: [] }
+      impact: { write: '（M12.2 重新关联到正确项目或归档）', coverage: [], risk: [] },
+      payload: { itemIds: s.items.filter((x) => x.kind === 'memory' && !x.projectId).map((x) => x.id) }
     });
   }
 
@@ -990,7 +1030,8 @@ function buildSuggestions(s) {
         title: '发现 ' + unmanaged.length + ' 个全局规则小节可能未纳入规则库',
         reason: '规则库当前管理 ' + s.rules.length + ' 条规则；未纳管的小节无法用「同步/漂移检测」管理（M12.2 支持一键纳管）。',
         evidence: unmanaged.slice(0, 6).map((x) => ({ title: x.title, path: x.path })),
-        impact: { write: '规则库（data/rules/）', coverage: [], risk: [] }
+        impact: { write: '记忆库 / 规则库', coverage: [], risk: [] },
+        payload: { itemIds: unmanaged.map((x) => x.id) }
       });
     }
   }
@@ -1028,5 +1069,7 @@ module.exports = {
   normalizeTitle,
   zcodeProjectDirName,
   kimiWorkspaceMap,
-  codebuddyMemoryDir
+  codebuddyMemoryDir,
+  encodeDshSessionDir,
+  projectSessionCounts
 };

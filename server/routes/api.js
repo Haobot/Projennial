@@ -8,6 +8,7 @@
 const fs = require('fs');
 const fsp = require('fs/promises');
 const path = require('path');
+const os = require('os');
 const { Store } = require('../lib/store');
 const git = require('../lib/git');
 const scanner = require('../lib/scanner');
@@ -21,6 +22,7 @@ const queueEval = require('../lib/queueEval');
 const analyzer = require('../lib/analyzer');
 const rulesync = require('../lib/rulesync');
 const memory = require('../lib/memory');
+const memorylib = require('../lib/memorylib');
 const harness = require('../lib/harness');
 const { newId, nowStr, fmtDate, todayStr, toInt, toBool, safeJson, trunc, normPath, daysBetween, relTime, mapLimit } = require('../lib/util');
 
@@ -413,7 +415,7 @@ async function handle(req, res, app, urlObj) {
         cap: {
           pickFolder: Object.assign({ platform: process.platform }, folderPicker.isSupported()),
           // 统一记忆盘点（M12.1）：只读、仅本机可看、结果缓存 60s
-          memory: { ok: true, readOnly: true, scanCacheSec: 60, loopbackOnly: true }
+          memory: { ok: true, readOnly: true, library: true, scanCacheSec: 60, loopbackOnly: true }
         }
       });
     }
@@ -701,6 +703,12 @@ async function handle(req, res, app, urlObj) {
         await app.store.remove('architectures', r => r.project_id === id);
         await app.store.remove('analyses', r => r.project_id === id);
         await app.store.remove('feature_queue', r => r.project_id === id);
+        const memRows = (await app.store.read('memory_items')).filter(r => r.project_id === id);
+        if (memRows.length) {
+          const memIds = memRows.map(r => r.id);
+          await app.store.remove('memory_targets', r => memIds.indexOf(r.item_id) >= 0);
+          await app.store.remove('memory_items', r => r.project_id === id);
+        }
         return ok(res, { deleted: n });
       }
       if (sub === 'scan' && method === 'POST') {
@@ -1222,35 +1230,126 @@ async function handle(req, res, app, urlObj) {
       }
     }
 
-    // ============ 统一记忆盘点（Memory Hub，M12.1，只读）============
-    // 只读扫描本机 AI 工具的记忆载体（全局指令/项目指令/技能/自动记忆），不写任何文件。
-    // 记忆内容属于个人隐私（含本机路径、项目笔记），所有入口只放行 loopback。
+    // ============ 统一记忆盘点与记忆库（Memory Hub，M12.1 只读盘点 + M12.2 记忆库）============
+    // 记忆含个人规则与项目笔记：所有记忆接口只放行 loopback。
+    // M12.2 只写本软件自己的 dataDir（data/memory/*.md + memory_items/ memory_targets.csv），
+    // 绝不写任何 AI 工具目录；向工具分发属于 M12.3。
     if (pathname.indexOf('/api/memory/') === 0) {
       if (!folderPicker.isLoopback((req.socket && req.socket.remoteAddress) || '')) {
         return fail(res, '记忆只在运行本服务的这台机器上可查看（涉及个人规则与项目笔记）。', 403);
       }
-      const projects = await app.store.read('projects');
-      const rules = await app.store.read('rules');
-      const rulesWithBody = [];
-      for (const r of rules) {
+      const memProjects = await app.store.read('projects');
+      const memRules = await app.store.read('rules');
+      const memRulesWithBody = [];
+      for (const r of memRules) {
         let body = '';
         try { body = await fsp.readFile(path.join(app.dataDir, 'rules', r.slug + '.md'), 'utf8'); } catch (e) { body = ''; }
-        rulesWithBody.push(Object.assign({}, r, { body: body }));
+        memRulesWithBody.push(Object.assign({}, r, { body: body }));
       }
-      const memCtx = { homeDir: app.memoryHome || undefined, projects: projects, rules: rulesWithBody };
-      const force = pathname === '/api/memory/scan' && method === 'POST';
-      if ((pathname === '/api/memory/overview' && method === 'GET') || force) {
-        const snap = memory.getSnapshotCached(memCtx, force);
+      const memCtx = { homeDir: app.memoryHome || undefined, projects: memProjects, rules: memRulesWithBody };
+      const buildSnapshot = (force) => memory.getSnapshotCached(memCtx, force);
+      const publicSnapshot = (snap) => {
         const data = Object.assign({}, snap);
         data.items = snap.items.map((x) => { const y = Object.assign({}, x); delete y.body; return y; });
+        return data;
+      };
+      const forceScan = pathname === '/api/memory/scan' && method === 'POST';
+
+      // ---- 盘点概览 / 强制扫描 ----
+      if ((pathname === '/api/memory/overview' && method === 'GET') || forceScan) {
+        const snap = buildSnapshot(forceScan);
+        const lib = await memorylib.listItems(app.store);
+        const byOrigin = {};
+        for (const it of lib) {
+          if (it.origin_path && it.origin_hash) byOrigin[it.origin_path + '|' + it.origin_hash] = it.id;
+        }
+        for (const x of snap.items) {
+          const key = String(x.path || '') + '|' + String(x.bodyHash || '');
+          if (byOrigin[key]) { x.inLibrary = true; x.libraryId = byOrigin[key]; }
+        }
+        const data = publicSnapshot(snap);
+        data.libraryStats = await memorylib.stats(app.store);
+        data.targets = { types: memorylib.TARGET_TYPES, labels: memorylib.TARGET_LABELS };
         return ok(res, data);
       }
+
+      // ---- 扫描条目详情（M12.1）----
       const mm = /^\/api\/memory\/items\/([^/]+)$/.exec(pathname);
       if (mm && method === 'GET') {
-        const snap = memory.getSnapshotCached(memCtx, false);
+        const snap = buildSnapshot(false);
         const item = snap.items.find((x) => x.id === mm[1]);
         if (!item) return fail(res, '记忆条目不存在或已变化，请重新扫描', 404);
         return ok(res, item);
+      }
+
+      // ---- 记忆库 CRUD（M12.2）----
+      if (pathname === '/api/memory/library' && method === 'GET') {
+        return ok(res, {
+          items: await memorylib.listItems(app.store),
+          stats: await memorylib.stats(app.store),
+          targets: { types: memorylib.TARGET_TYPES, labels: memorylib.TARGET_LABELS },
+          kinds: memorylib.KIND_LABELS,
+          scopes: memorylib.SCOPE_LABELS,
+          statuses: memorylib.STATUS_LABELS
+        });
+      }
+      if (pathname === '/api/memory/library' && method === 'POST') {
+        const b = await readBody(req);
+        const r = await memorylib.createItem(app.store, app.dataDir, b);
+        if (r.error) return fail(res, r.error);
+        return ok(res, r.item);
+      }
+      if (pathname === '/api/memory/library/adopt' && method === 'POST') {
+        const b = await readBody(req);
+        const ids = Array.isArray(b.itemIds) ? b.itemIds : [];
+        if (!ids.length) return fail(res, '没有选中要纳管的条目');
+        const snap = buildSnapshot(false);
+        const picked = snap.items.filter((x) => ids.indexOf(x.id) >= 0);
+        if (!picked.length) return fail(res, '扫描快照里找不到这些条目，请重新扫描');
+        const r = await memorylib.adoptItems(app.store, app.dataDir, picked);
+        return ok(res, r);
+      }
+      const lm = /^\/api\/memory\/library\/([^/]+)$/.exec(pathname);
+      if (lm) {
+        const id = lm[1];
+        if (method === 'GET') {
+          const item = await memorylib.getItem(app.store, app.dataDir, id);
+          if (!item) return fail(res, '记忆条目不存在', 404);
+          return ok(res, item);
+        }
+        if (method === 'PUT') {
+          const b = await readBody(req);
+          const r = await memorylib.updateItem(app.store, app.dataDir, id, b);
+          if (r.error) return fail(res, r.error);
+          return ok(res, r.item);
+        }
+        if (method === 'DELETE') {
+          const r = await memorylib.deleteItem(app.store, app.dataDir, id);
+          return ok(res, r);
+        }
+      }
+
+      // ---- 项目视角（M12.2）：记忆覆盖 + 记忆库条目 + 会话数 ----
+      if (pathname === '/api/memory/projects' && method === 'GET') {
+        const snap = buildSnapshot(false);
+        const lib = await memorylib.listItems(app.store);
+        const home = app.memoryHome || process.env.PM_MEMORY_HOME || os.homedir();
+        const sessions = memory.projectSessionCounts(home, memProjects);
+        const byProject = {};
+        for (const it of lib) {
+          if (!it.project_id) continue;
+          if (!byProject[it.project_id]) byProject[it.project_id] = [];
+          byProject[it.project_id].push({ id: it.id, title: it.title, kind: it.kind, status: it.status, enabled: it.enabled });
+        }
+        return ok(res, {
+          items: (snap.projects || []).map((p) => Object.assign({}, p, {
+            libraryItems: byProject[p.id] || [],
+            libraryCount: (byProject[p.id] || []).length,
+            sessionCounts: sessions[p.id] || { dsh: 0, kimi: 0 }
+          })),
+          tools: snap.tools.map((t) => ({ id: t.id, name: t.name, installed: t.installed, sessionCount: t.sessionCount })),
+          targets: { types: memorylib.TARGET_TYPES, labels: memorylib.TARGET_LABELS }
+        });
       }
       return fail(res, '未知记忆接口', 404);
     }
@@ -1327,7 +1426,7 @@ async function handle(req, res, app, urlObj) {
     // ============ 数据管理 ============
     if (pathname === '/api/export' && method === 'GET') {
       const out = {};
-      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'architectures', 'analyses', 'feature_queue', 'rules', 'rule_syncs', 'settings']) {
+      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'architectures', 'analyses', 'feature_queue', 'rules', 'rule_syncs', 'memory_items', 'memory_targets', 'settings']) {
         out[t] = await app.store.read(t);
       }
       const settings = await getSettings(app);
@@ -1339,7 +1438,7 @@ async function handle(req, res, app, urlObj) {
     if (pathname === '/api/import' && method === 'POST') {
       const b = await readBody(req, 20 * 1024 * 1024);
       let n = 0;
-      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'feature_queue']) {
+      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'feature_queue', 'memory_items', 'memory_targets']) {
         if (Array.isArray(b[t]) && b[t].length) { await app.store.append(t, b[t]); n += b[t].length; }
       }
       return ok(res, { imported: n });

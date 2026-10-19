@@ -1567,6 +1567,64 @@ function section(t) { console.log(`\n── ${t} ──`); }
       JSON.stringify(r.body.data.settings && Object.keys(r.body.data.settings).slice(-4)));
   }
 
+  // 36. 记忆库（Memory Hub，M12.2）
+  section('36. 记忆库（M12.2）');
+  {
+    let r = await req('POST', '/api/memory/library', {
+      title: 'API 冒烟记忆', slug: 'api-smoke-memory', kind: 'rule', scope: 'user',
+      body: '- 这是一条 API 冒烟测试写入的记忆。', description: '测试', targets: ['shared-agents']
+    });
+    check('新建记忆条目', r.status === 200 && r.body.ok && r.body.data.id && r.body.data.slug === 'api-smoke-memory',
+      JSON.stringify(r.body).slice(0, 200));
+    const libId = r.body.data && r.body.data.id;
+
+    r = await req('GET', '/api/memory/library');
+    check('记忆库列表包含新建条目与统计', r.body.ok && Array.isArray(r.body.data.items) &&
+      r.body.data.items.some((x) => x.id === libId) && r.body.data.stats && r.body.data.stats.total >= 1);
+    check('记忆库下发目标枚举', r.body.ok && Array.isArray(r.body.data.targets.types) && r.body.data.targets.types.indexOf('shared-agents') >= 0);
+
+    r = await req('GET', '/api/memory/library/' + libId);
+    check('记忆详情返回正文与 targets', r.body.ok && typeof r.body.data.body === 'string' &&
+      r.body.data.body.indexOf('API 冒烟测试') >= 0 && Array.isArray(r.body.data.targets) &&
+      r.body.data.targets.some((t) => t.target === 'shared-agents'));
+
+    r = await req('POST', '/api/memory/library', { title: '重复 slug', slug: 'api-smoke-memory', body: 'x' });
+    check('重复 slug 被拒绝', r.status >= 400 && r.body.ok === false, JSON.stringify(r.body).slice(0, 160));
+
+    r = await req('PUT', '/api/memory/library/' + libId, { title: 'API 冒烟记忆（改）', body: '- 改后的正文。' });
+    check('更新记忆标题与正文', r.body.ok && r.body.data.title === 'API 冒烟记忆（改）' &&
+      r.body.data.content_hash, JSON.stringify(r.body).slice(0, 160));
+
+    // 纳管：依赖本机扫描快照（没有条目时跳过，保持跨机器可用）
+    const ov = await req('GET', '/api/memory/overview');
+    const scanItem = ((ov.body.data || {}).items || [])[0];
+    if (scanItem) {
+      r = await req('POST', '/api/memory/library/adopt', { itemIds: [scanItem.id] });
+      check('纳管扫描条目', r.body.ok && typeof r.body.data.created === 'number' &&
+        (r.body.data.created + r.body.data.skipped) >= 1, JSON.stringify(r.body).slice(0, 200));
+      const again = await req('POST', '/api/memory/library/adopt', { itemIds: [scanItem.id] });
+      check('重复纳管自动跳过', again.body.ok && again.body.data.created === 0 && again.body.data.skipped >= 1,
+        JSON.stringify(again.body.data).slice(0, 160));
+    } else {
+      check('纳管扫描条目（当前无扫描条目，跳过）', true);
+      check('重复纳管自动跳过（跳过）', true);
+    }
+
+    r = await req('GET', '/api/memory/projects');
+    check('项目视角返回项目的记忆/会话摘要', r.body.ok && Array.isArray(r.body.data.items) &&
+      r.body.data.items.every((p) => p.sessionCounts && typeof p.libraryCount === 'number'),
+      JSON.stringify(r.body).slice(0, 200));
+
+    r = await req('GET', '/api/export');
+    check('导出包含 memory_items / memory_targets 表', r.body.ok && Array.isArray(r.body.data.memory_items) &&
+      Array.isArray(r.body.data.memory_targets) && r.body.data.memory_items.some((x) => x.id === libId));
+
+    r = await req('DELETE', '/api/memory/library/' + libId);
+    check('删除记忆条目', r.body.ok && r.body.data.deleted === 1);
+    r = await req('GET', '/api/memory/library/' + libId);
+    check('删除后详情 404', r.status === 404 && r.body.ok === false);
+  }
+
   // 汇总
   console.log(`通过 ${pass} 项，失败 ${fail} 项`);
   if (failures.length) {

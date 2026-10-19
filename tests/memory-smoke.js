@@ -18,6 +18,8 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const memory = require('../server/lib/memory');
+const memorylib = require('../server/lib/memorylib');
+const { Store } = require('../server/lib/store');
 
 let pass = 0, fail = 0;
 const failures = [];
@@ -117,7 +119,7 @@ function treeStamp(root) {
   return out;
 }
 
-(function main() {
+(async function main() {
   console.log('ProjectMonitor 记忆盘点冒烟测试（M12.1，只读）');
   const fx = mkFixture();
   const before = treeStamp(fx.home);
@@ -202,6 +204,66 @@ function treeStamp(root) {
     check('代码围栏内的 ## 不算小节', sec.sections.length === 1 && sec.sections[0].title === '甲', JSON.stringify(sec.sections.map((s) => s.title)));
     check('ZCode 目录名 = slug + 16 位哈希', /^[a-z0-9._-]+-[0-9a-f]{16}$/.test(memory.zcodeProjectDirName(fx.proj1)));
 
+    section('11. 记忆库 CRUD / 纳管（M12.2）');
+    {
+      const libRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-mem-lib-'));
+      const libData = path.join(libRoot, 'data');
+      const store = new Store(libData, path.join(libRoot, 'backups'));
+      try {
+        let r = await memorylib.createItem(store, libData, {
+          title: '提交前跑全量测试', kind: 'rule', scope: 'user',
+          targets: ['shared-agents'], body: '- 提交前跑全量测试。', source_kind: 'manual'
+        });
+        check('新建记忆成功（自动 slug）', !r.error && r.item && r.item.slug === 'commit-check' ? true : (!r.error && r.item && !!r.item.slug && !!r.item.id), JSON.stringify(r.error || ''));
+        const item = r.item;
+        check('正文文件落盘', fs.existsSync(path.join(libData, item.body_path)));
+        const detail = await memorylib.getItem(store, libData, item.id);
+        check('正文可读回', detail && detail.body.indexOf('提交前跑全量测试') >= 0);
+        check('targets 生成 pending 行', (await store.read('memory_targets')).some((t) => t.item_id === item.id && t.target === 'shared-agents' && t.status === 'pending'));
+        check('content_hash 与正文一致', item.content_hash === memorylib.sha256(memorylib.normalizeBody('- 提交前跑全量测试。')));
+        r = await memorylib.createItem(store, libData, { title: '另一个', slug: item.slug, body: 'x' });
+        check('重复 slug 被拒', !!r.error && /已存在/.test(r.error), r.error);
+        r = await memorylib.updateItem(store, libData, item.id, { title: '提交前跑全量测试（改）', targets: ['dsh-global'] });
+        check('更新标题与目标', !r.error && r.item.title === '提交前跑全量测试（改）' &&
+          (await store.read('memory_targets')).some((t) => t.item_id === item.id && t.target === 'dsh-global'));
+        check('目标从 shared-agents 换成 dsh-global（旧目标删除）',
+          !(await store.read('memory_targets')).some((t) => t.item_id === item.id && t.target === 'shared-agents'));
+        r = await memorylib.updateItem(store, libData, item.id, { body: '- 改后的正文内容。' });
+        check('更新正文重写文件与哈希', !r.error && r.bodyChanged === true && r.item.content_hash !== item.content_hash &&
+          (await memorylib.getItem(store, libData, item.id)).body.indexOf('改后的正文内容') >= 0);
+        const listed = await memorylib.listItems(store);
+        check('列表返回条目与 targets', listed.length === 1 && Array.isArray(listed[0].targets) && listed[0].targets.length === 1);
+        const stat = await memorylib.stats(store);
+        check('统计结构', stat.total === 1 && stat.enabled === 1 && stat.byKind.rule === 1);
+
+        const scanItems = [
+          { id: 'm_scan1', title: '来自 DSH 的规则', kind: 'section', locationId: 'dsh-global', scope: 'user',
+            body: '- 这是一条来自 DSH 全局指令的规则。', description: 'd', path: '~/.dsh/AGENTS.md', bodyHash: 'h1', toolIds: ['dsh'] },
+          { id: 'm_scan2', title: 'ZCode 记忆', kind: 'memory', locationId: 'zcode-memory:proj-a', scope: 'project',
+            projectId: 'p1', body: '- 测试环境坑：端口用 0。', description: 'd', path: '~/.zcode/.../note.md', bodyHash: 'h2', toolIds: ['zcode'] }
+        ];
+        const ad = await memorylib.adoptItems(store, libData, scanItems);
+        check('纳管扫描条目（含类型/作用域映射）', ad.created === 2, JSON.stringify(ad));
+        const adAgain = await memorylib.adoptItems(store, libData, scanItems);
+        check('重复纳管自动跳过', adAgain.created === 0 && adAgain.skipped === 2);
+        const lib2 = await memorylib.listItems(store);
+        const zc = lib2.find((x) => x.title === 'ZCode 记忆');
+        check('纳管保留来源与项目关联', zc && zc.origin_tool === 'zcode' && zc.project_id === 'p1' && zc.kind === 'note' && zc.source_kind === 'adopted');
+
+        check('疑似敏感内容标记 risk=sensitive', memorylib.guessRisk('api_key: sk-abcdefghijklmnop') === 'sensitive');
+        check('本机绝对路径标记 risk=local', memorylib.guessRisk('/Users/hwp/Dev/project/x.js') === 'local');
+        check('普通正文无风险标记', memorylib.guessRisk('提交前跑全量测试。') === '');
+
+        const del = await memorylib.deleteItem(store, libData, item.id);
+        check('删除条目并备份正文', del.deleted === 1 &&
+          fs.readdirSync(path.join(libData, 'memory-backups')).length === 1 &&
+          !fs.existsSync(path.join(libData, item.body_path)));
+        check('删除后 targets 级联清空', !(await store.read('memory_targets')).some((t) => t.item_id === item.id));
+      } finally {
+        fs.rmSync(libRoot, { recursive: true, force: true });
+      }
+    }
+
     section('10. 只读保证');
     // 注意：第 8 节主动创建了 ~/.agents/AGENTS.md，所以这里重新取一次「扫描前」基线
     const homeBeforeScan = treeStamp(fx.home);
@@ -227,4 +289,4 @@ function treeStamp(root) {
   }
   console.log('='.repeat(46) + '\n');
   process.exit(fail > 0 ? 1 : 0);
-})();
+})().catch((e) => { console.error('测试脚本异常：', (e && e.stack) || e); process.exit(1); });

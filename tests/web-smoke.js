@@ -46,6 +46,7 @@ const Q1 = { id: 'q1', project_id: 'p1', title: '功能一号', status: 'draft',
 const SETTINGS = { theme: 'oled', density: 'normal', scan_enabled: '1', dispatch_channel: 'manual',
   night_enabled: '0', api_key: 'sk-1234567890abcdef', prompt_continue: '模板A' };
 
+const MEMORY_LIB_ITEM = { id: 'lib1', kind: 'instruction', slug: 'commit-check', title: '提交前必须跑全量测试', description: '来自 DSH 全局', scope: 'user', project_id: '', tags: '', source_kind: 'adopted', origin_tool: 'dsh', origin_path: '~/.dsh/AGENTS.md', origin_hash: 'h1', body_path: 'memory/commit-check.md', content_hash: 'c1', status: 'active', enabled: '1', risk: '', targets: [{ target: 'shared-agents', status: 'pending', target_path: '', error: '' }], created_at: '2026-10-19 12:00:00', updated_at: '2026-10-19 12:00:00' };
 const MEMORY = {
   scannedAt: '2026-10-19 12:00:00', durationMs: 42, homeDir: '/tmp/home', sandbox: true,
   tools: [
@@ -96,7 +97,8 @@ const MEMORY = {
   suggestions: [{ id: 's1', type: 'shared-home', severity: 'warn',
     title: '建议把 1 条 DSH/Kimi 共同法则收敛到本机共享位置', reason: '~/.agents/AGENTS.md 不存在。',
     evidence: [{ title: '提交与推送', path: '~/.dsh/AGENTS.md' }],
-    impact: { write: '~/.agents/AGENTS.md', coverage: ['dsh', 'kimi'], risk: ['ZCode / TRAE / CodeBuddy 不读该文件'] } }],
+    impact: { write: '~/.agents/AGENTS.md', coverage: ['dsh', 'kimi'], risk: ['ZCode / TRAE / CodeBuddy 不读该文件'] },
+    payload: { itemIds: ['m1', 'm2'] } }],
   stats: { toolsTotal: 5, toolsInstalled: 5, locationsTotal: 4, locationsExisting: 3, itemCount: 2, itemCountAll: 2,
     publicItemCount: 1, privateItemCount: 1, duplicateClusterCount: 0, duplicateItemCount: 0, managedItemCount: 1,
     orphanCount: 0, scannedFiles: 7, truncated: false, warnings: 0 },
@@ -127,6 +129,10 @@ function defaultRoute(url) {
   if (u.startsWith('/api/rules/backups')) return { data: { ok: true, data: { items: [{ target: 'claude-global', stamp: '20261016-120000', files: [{ name: 'CLAUDE.md', bytes: 123 }], path: 'rules-backups/claude-global/20261016-120000' }], backupRoot: '/tmp/data/rules-backups' } } };
   if (u.startsWith('/api/rules/discover')) return { data: { ok: true, data: { items: [{ slug: 'auto-commit-and-push', name: '提交与推送：测试成功即自动提交并推送', description: 'd', body: 'x', sources: ['claude-global', 'codebuddy-rule'], claude_coverage: '2/2', in_library: false, rule_id: '', section_count: 2 }], paths: {} } } };
   if (u.startsWith('/api/rules')) return { data: { ok: true, data: { items: [{ id: 'r1', slug: 'feature-branch-workflow', name: '新功能开发：先建分支', description: '核心法则', targets: 'claude-global,codebuddy-rule,zcode-memory', content_hash: 'a'.repeat(64), enabled: '1', last_sync_at: '', syncs: { 'claude-global': { status: 'in-sync', synced_at: '2026-10-16 12:00:00', checked_at: '', target_path: '~/.claude/CLAUDE.md', error: '', detail: null }, 'zcode-memory': { status: 'unmatched', synced_at: '', checked_at: '', target_path: '', error: '', detail: { matched: {}, unmatched: [{ id: 'p9', name: '歧义项目', reason: '匹配到 2 个 ZCode 记忆目录，无法唯一确定，已跳过（零写入）' }] } } } }], targets: ['claude-global', 'codebuddy-rule', 'zcode-memory'], labels: { 'claude-global': 'Claude 全局', 'codebuddy-rule': 'CodeBuddy 规则', 'zcode-memory': 'ZCode 项目记忆' }, paths: { 'claude-global': '~/.claude/CLAUDE.md', 'codebuddy-rule': '~/.codebuddy/rules', 'zcode-memory': '~/.zcode/cli/memories/projects' } } } };
+  if (u.startsWith('/api/memory/library/adopt')) return { data: { ok: true, data: { created: 1, skipped: 0, failed: 0, items: [{ id: 'lib1' }] } } };
+  if (u.startsWith('/api/memory/library/')) return { data: { ok: true, data: MEMORY_LIB_ITEM } };
+  if (u.startsWith('/api/memory/library')) return { data: { ok: true, data: { items: [MEMORY_LIB_ITEM], stats: { total: 1, enabled: 1, byKind: { instruction: 1 }, byScope: { user: 1 }, byStatus: { active: 1 } }, targets: { types: ['shared-agents', 'dsh-global'], labels: { 'shared-agents': '共享 agents 指令（~/.agents/AGENTS.md）', 'dsh-global': 'DSH 全局' } }, kinds: { rule: '规则', instruction: '指令', skill: '技能', note: '笔记', project: '项目事实' }, scopes: { user: '用户级', shared: '共享', project: '项目级' }, statuses: { draft: '草稿', active: '生效中', archived: '已归档' } } } };
+  if (u.startsWith('/api/memory/projects')) return { data: { ok: true, data: { items: [{ id: 'p1', name: '示例项目', displayPath: '~/p1', libraryCount: 1, zcodeMemoryCount: 2, sessionCounts: { dsh: 3, kimi: 1 }, locations: [{ id: 'project-agents', label: '项目 AGENTS.md', path: '~/p1/AGENTS.md', exists: true, itemCount: 2 }, { id: 'project-trae-rules', label: 'TRAE 工作区规则', path: '~/p1/.trae/rules', exists: false, itemCount: 0 }], libraryItems: [{ id: 'lib1', title: '提交前必须跑全量测试', kind: 'instruction', status: 'active', enabled: '1' }] }], tools: [] } } };
   if (u.startsWith('/api/memory/overview') || u.startsWith('/api/memory/scan')) return { data: { ok: true, data: MEMORY } };
   if (u.startsWith('/api/memory/items/')) return { data: { ok: true, data: Object.assign({}, MEMORY.items[0], { body: '# 提交与推送\n\n正文内容' }) } };
   if (u.startsWith('/api/settings')) return { data: { ok: true, data: SETTINGS } };
@@ -364,6 +370,15 @@ async function waitFor(fn, ms) {
     }, 3000);
     const dh = env.registry.get('drawerHost');
     check('条目详情抽屉打开并展示正文与来源', dh && dh.innerHTML.includes('正文') && dh.innerHTML.includes('~/.dsh/AGENTS.md'));
+    check('未纳管条目抽屉提供「纳管到记忆库」按钮', !!env.registry.get('btnAdoptScanItem'));
+    // 纳管：模拟点击抽屉里的纳管按钮 → POST /api/memory/library/adopt
+    const adoptTarget = { closest: (sel) => (sel === '#btnAdoptScanItem' ? { getAttribute: () => 'm1' } : null) };
+    fire(env, 'click', { target: adoptTarget, preventDefault() {} });
+    await sleep(40);
+    check('点击纳管调用 /api/memory/library/adopt',
+      env.fetchLog.some((u) => u.indexOf('/api/memory/library/adopt') === 0),
+      JSON.stringify(env.fetchLog.slice(-4)));
+    check('纳管后抽屉关闭', !env.registry.get('drawerHost') || env.registry.get('drawerHost').innerHTML === '');
 
     // 切到「工具」页签：互斥标签，只展示当前工具
     const toolsTab = { closest: (sel) => (sel === '[data-mem-tab]' ? { getAttribute: () => 'tools' } : null) };
@@ -383,6 +398,32 @@ async function waitFor(fn, ms) {
     check('切换工具后同步写入服务端设置（跨端口/重启恢复）',
       env.fetchLog.some((u) => u.indexOf('/api/settings') === 0),
       JSON.stringify(env.fetchLog.slice(-4)));
+
+    // 记忆库页签：列出纳管条目 + 新建按钮
+    const libTab = { closest: (sel) => (sel === '[data-mem-tab]' ? { getAttribute: () => 'library' } : null) };
+    fire(env, 'click', { target: libTab, preventDefault() {} });
+    await sleep(30);
+    const host5 = env.registry.get('view-memory');
+    check('记忆库页签渲染纳管条目与新建按钮', host5 && host5.innerHTML.includes('提交前必须跑全量测试') && host5.innerHTML.includes('btnMemNew'));
+    // 点条目打开编辑弹窗
+    const libRow = { closest: (sel) => (sel === '[data-mem-lib-item]' ? { getAttribute: () => 'lib1' } : null) };
+    fire(env, 'click', { target: libRow, preventDefault() {} });
+    await sleep(40);
+    check('编辑弹窗打开并带出标题/正文', !!env.registry.get('memTitle') && env.registry.get('memTitle').value === '提交前必须跑全量测试' && !!env.registry.get('memBody'));
+
+    // 项目页签：项目级载体 + 会话数
+    const projTab = { closest: (sel) => (sel === '[data-mem-tab]' ? { getAttribute: () => 'projects' } : null) };
+    fire(env, 'click', { target: projTab, preventDefault() {} });
+    await sleep(30);
+    const host6 = env.registry.get('view-memory');
+    check('项目页签渲染项目载体与会话数', host6 && host6.innerHTML.includes('示例项目') && host6.innerHTML.includes('会话 DSH 3 / Kimi 1') && host6.innerHTML.includes('TRAE 工作区规则'));
+
+    // 建议页签：带纳管按钮
+    const sugTab = { closest: (sel) => (sel === '[data-mem-tab]' ? { getAttribute: () => 'suggestions' } : null) };
+    fire(env, 'click', { target: sugTab, preventDefault() {} });
+    await sleep(30);
+    const host7 = env.registry.get('view-memory');
+    check('建议卡片带「纳管 N 条到记忆库」按钮', host7 && host7.innerHTML.includes('data-mem-adopt-sug') && host7.innerHTML.includes('纳管 2 条到记忆库'));
     check('记忆交互无异常', globalErrors.length === 0, globalErrors[0]);
   }
 
