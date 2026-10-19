@@ -247,7 +247,7 @@ function makeEnv(opts = {}) {
     roots.add(m[1]);
   }
 
-  const lsData = {};
+  const lsData = Object.assign({}, opts.ls || {});   // opts.ls：预置 localStorage（验证「记住上次工具」）
   const localStorage = {
     getItem: (k) => (Object.prototype.hasOwnProperty.call(lsData, k) ? lsData[k] : null),
     setItem: (k, v) => { lsData[k] = String(v); },
@@ -377,7 +377,25 @@ async function waitFor(fn, ms) {
     await sleep(30);
     const host4 = env.registry.get('view-memory');
     check('切换标签后只展示 Kimi 位置', host4 && host4.innerHTML.includes('Kimi 全局指令') && !host4.innerHTML.includes('DSH 全局指令'));
+    check('切换工具后写入 pm_mem_tool（记住上次选择）',
+      env.sandbox.localStorage.getItem('pm_mem_tool') === 'kimi',
+      'pm_mem_tool=' + env.sandbox.localStorage.getItem('pm_mem_tool'));
     check('记忆交互无异常', globalErrors.length === 0, globalErrors[0]);
+  }
+
+  // ---------- 1c. 记忆-工具页：刷新后恢复上次选中的工具 ----------
+  console.log('\n── 1c. 记忆工具页记住上次选择 ──');
+  {
+    globalErrors.length = 0;
+    const env = makeEnv({ search: '?view=memory', ls: { pm_mem_tool: 'kimi' } });
+    run(env);
+    await waitFor(() => env.registry.get('view-memory') && env.registry.get('view-memory').innerHTML.includes('记忆体检'), 4000);
+    const toolsTab = { closest: (sel) => (sel === '[data-mem-tab]' ? { getAttribute: () => 'tools' } : null) };
+    fire(env, 'click', { target: toolsTab, preventDefault() {} });
+    await sleep(30);
+    const host = env.registry.get('view-memory');
+    check('localStorage 有记录时默认恢复该工具', host && host.innerHTML.includes('Kimi 全局指令') && !host.innerHTML.includes('DSH 全局指令'));
+    check('恢复场景无异常', globalErrors.length === 0, globalErrors[0]);
   }
 
   // ---------- 2. P1 焦点/光标保持 ----------

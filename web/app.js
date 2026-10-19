@@ -39,7 +39,7 @@
     rules: { items: [], targets: [], labels: {}, paths: {} },   // 规则同步（v1.9）
     ruleBackups: { items: [], backupRoot: '' },
     ruleDiscover: { items: null },   // 全局规则发现（null = 还没扫描过）
-    memory: { data: null, tab: 'overview', toolTab: 'dsh', q: '', filterTool: 'all', filterKind: 'all', filterScope: 'all' }, // 记忆中心（M12.1）
+    memory: { data: null, tab: 'overview', toolTab: '', q: '', filterTool: 'all', filterKind: 'all', filterScope: 'all' }, // 记忆中心（M12.1）；toolTab 为空时从 localStorage 恢复
     loading: false,
     online: true
   };
@@ -1694,7 +1694,12 @@
   function memRenderTools(m) {
     const tools = m.tools || [];
     let cur = state.memory.toolTab;
-    if (!tools.some((x) => x.id === cur)) cur = tools.length ? tools[0].id : '';
+    if (!cur || !tools.some((x) => x.id === cur)) {
+      // 记住上次选中的工具（localStorage，与主题记忆同一套机制）；失效则回退到第一个工具
+      let saved = '';
+      try { saved = localStorage.getItem('pm_mem_tool') || ''; } catch (e) { saved = ''; }
+      cur = tools.some((x) => x.id === saved) ? saved : (tools.length ? tools[0].id : '');
+    }
     state.memory.toolTab = cur;
     const t = tools.find((x) => x.id === cur) || null;
 
@@ -2703,7 +2708,13 @@
       const memTab = el('[data-mem-tab]');
       if (memTab) { state.memory.tab = memTab.getAttribute('data-mem-tab'); renderMemory(); return; }
       const memToolTab = el('[data-mem-tool-tab]');
-      if (memToolTab) { state.memory.toolTab = memToolTab.getAttribute('data-mem-tool-tab'); renderMemory(); return; }
+      if (memToolTab) {
+        const toolId = memToolTab.getAttribute('data-mem-tool-tab');
+        state.memory.toolTab = toolId;
+        try { localStorage.setItem('pm_mem_tool', toolId); } catch (e) { }
+        renderMemory();
+        return;
+      }
       const memItem = el('[data-mem-item]');
       if (memItem) { openMemoryDrawer(memItem.getAttribute('data-mem-item')); return; }
 
