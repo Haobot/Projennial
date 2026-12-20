@@ -1,5 +1,5 @@
 /* ============================================================
-   app.js —— Projennial（年轮）前端
+   app.js —— Projennial · 年轮前端
    品牌：brand/projennial/BRAND-BOOK.md —— 一瞬间写出来，一年年养下去。
    架构：数据层(api) → 计算层(selectors) → 渲染层(renderX)
    铁律：渲染函数之间严禁互调，统一由 refreshAll() 单向调度
@@ -282,13 +282,13 @@
   function dshBridgeRequest(type, payload, replyType, timeoutMs) {
     return new Promise((resolve, reject) => {
       if (!dshBridgeNested() || !window.top || typeof window.top.postMessage !== 'function') {
-        reject(new Error('请从 DSH 窗口右侧的 Projennial 年轮抽屉中点击「执行」（当前页面不是从 DSH 内嵌打开的）'));
+        reject(new Error('请从 DSH 窗口右侧的 Projennial · 年轮抽屉中点击「执行」（当前页面不是从 DSH 内嵌打开的）'));
         return;
       }
       const requestId = 'pm-' + Date.now().toString(36) + '-' + (++dshSeq);
       const timer = setTimeout(() => {
         dshPending.delete(requestId);
-        reject(new Error('等待 DSH 窗口响应超时：请确认 DSH 插件已加载，并从侧栏 Projennial 年轮抽屉中操作'));
+        reject(new Error('等待 DSH 窗口响应超时：请确认 DSH 插件已加载，并从侧栏 Projennial · 年轮抽屉中操作'));
       }, timeoutMs || 30000);
       dshPending.set(requestId, { resolve, timer, replyType: replyType || (type + '-result') });
       try {
@@ -473,7 +473,7 @@
   }
 
   /**
-   * Projennial（年轮）品牌标记：一枚由年轮长成的字母 p。
+   * Projennial · 年轮品牌标记：一枚由年轮长成的字母 p。
    * 几何取自 brand/projennial/BRAND-BOOK.md 的标识规范，与 web/icon.svg、桌面图标同源。
    * 小尺寸下由 favicon.ico 的加粗简化版承担；界面内用原比例矢量。
    */
@@ -952,12 +952,12 @@
 
     let html = '';
     // 品牌主视觉：主 Slogan 两行排版，第一行深/浅主题正文色、第二行赭金（BRAND-BOOK §05）
-    html += '<section class="brand-hero" aria-label="Projennial 年轮 — 品牌标语">' +
+    html += '<section class="brand-hero" aria-label="Projennial · 年轮 — 品牌标语">' +
       '<div class="brand-hero-art">' + brandMarkSvg(108) + '</div>' +
       '<div class="brand-hero-copy">' +
       '<div class="brand-eyebrow"><span class="brand-eyebrow-dot"></span>Projennial · 年轮 <span class="brand-eyebrow-sep">/</span> 项目的长期照料者</div>' +
       '<h1 class="brand-slogan">一瞬间写出来，<br><em>一年年养下去。</em></h1>' +
-      '<p class="brand-lead"><strong>Projennial（年轮）是给 AI 时代写出来的项目，做长期照料的平台。</strong>把「记住 — 看清 — 照料 — 接力」变成可以持续发生的日常，让每次小改进都长成看得见的年轮。</p>' +
+      '<p class="brand-lead"><strong>Projennial · 年轮是给 AI 时代写出来的项目，做长期照料的平台。</strong>把「记住 — 看清 — 照料 — 接力」变成可以持续发生的日常，让每次小改进都长成看得见的年轮。</p>' +
       '<div class="brand-pillars">' +
       '<span class="brand-pillar"><i></i>记住</span>' +
       '<span class="brand-pillar"><i></i>看清</span>' +
@@ -3121,7 +3121,7 @@
     html += '<div class="glass set-group brand-about">' +
       '<div class="brand-about-head"><div class="brand-about-mark">' + brandMarkSvg(44) + '</div><div>' +
       '<div class="brand-about-cn">年轮</div><div class="brand-about-en">PROJENNIAL · PROJECT + PERENNIAL</div></div></div>' +
-      '<div class="brand-about-lead"><b>Projennial（年轮）是给 AI 时代写出来的项目，做长期照料的平台。</b>Projennial = Project + Perennial（多年生）—— 让一个项目，穿过很多年。</div>' +
+      '<div class="brand-about-lead"><b>Projennial · 年轮是给 AI 时代写出来的项目，做长期照料的平台。</b>Projennial = Project + Perennial（多年生）—— 让一个项目，穿过很多年。</div>' +
       '<div class="brand-about-rings">' +
       '<div class="brand-ring"><div class="brand-ring-name">根<small>Root</small></div><div class="brand-ring-desc">项目是一段被记住的关系。记住目标、决策与上下文，换模型、换工具、隔一段时间回来，仍能接上。</div></div>' +
       '<div class="brand-ring"><div class="brand-ring-name">轮<small>Ring</small></div><div class="brand-ring-desc">真正的优化会长成年轮。每次扫描、分析、修复与重构，都是一层积累，而不是一次大爆发。</div></div>' +
@@ -3876,7 +3876,7 @@
         const target = await api('/api/tasks/' + t.id + '/dsh-target', {
           method: 'POST', body: { style: state.promptState.style }
         });
-        if (!target.available) throw new Error(target.error || '当前不在 DSH 插件里运行，无法唤醒 DSH 任务窗口；请从 DSH 侧栏的 Projennial 年轮抽屉中执行');
+        if (!target.available) throw new Error(target.error || '当前不在 DSH 插件里运行，无法唤醒 DSH 任务窗口；请从 DSH 侧栏的 Projennial · 年轮抽屉中执行');
         if (target.error) throw new Error(target.error);
         state.promptState.prompt = target.prompt || state.promptState.prompt;
         if (promptBox) promptBox.value = state.promptState.prompt || '';
@@ -4390,7 +4390,7 @@
   function peerMcpYaml(m, err) {
     if (!m) {
       return '# 无法获取 MCP 配置' + (err ? '：' + err : '') + '\n' +
-        '# 请确认本机 Projennial（年轮）服务已启动，且 peer 模块已装配。\n' +
+        '# 请确认本机 Projennial · 年轮服务已启动，且 peer 模块已装配。\n' +
         '# 也可运行 node server/peer-cli.js config 查看本机路径。\n';
     }
     const q = (v) => "'" + String(v === undefined || v === null ? '' : v).replace(/'/g, "''") + "'";

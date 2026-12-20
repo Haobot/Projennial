@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-make-brand-icons.py —— 生成 Projennial（年轮）的品牌图标与 PWA 图标。
+make-brand-icons.py —— 生成 Projennial · 年轮的品牌图标与 PWA 图标。
 
 品牌依据：brand/projennial/BRAND-BOOK.md ·「一枚会生长的 p」
   - 深松绿底（Evergreen）
@@ -50,7 +50,7 @@ CORNER_R = 116.0
 
 def svg_text():
     """矢量源：与 PIL 输出保持同一组几何参数。"""
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Projennial 年轮">
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Projennial · 年轮">
   <defs>
     <radialGradient id="bg" cx="26%" cy="18%" r="105%">
       <stop offset="0" stop-color="#184A3C"/>

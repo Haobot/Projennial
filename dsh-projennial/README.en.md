@@ -1,11 +1,11 @@
-# dsh-projennial · Projennial (年轮) DSH plugin
+# dsh-projennial · Projennial · 年轮 DSH plugin
 
 **English** | [简体中文](README.md)
 
 Embed **Projennial · 年轮** as a plugin in the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (dsh) Web UI.
 
 > Built in a flash. Kept for years.
-> Projennial (年轮) is a platform for the long-term care of projects written in the AI era. The interface, entry points, and shell pages in the plugin all use the [Brand Book](../brand/projennial/BRAND-BOOK.md)'s 年轮 p icon, deep pine green / oat paper / ochre gold palette, and restrained tone.
+> Projennial · 年轮 is a platform for the long-term care of projects written in the AI era. The interface, entry points, and shell pages in the plugin all use the [Brand Book](../brand/projennial/BRAND-BOOK.md)'s 年轮 p icon, deep pine green / oat paper / ochre gold palette, and restrained tone.
 
 > **Interface language**: the embedded interface offers Chinese / English (Settings → Interface language; follows the system language by default; saved as `ui_lang` in `settings.csv`).
 
@@ -13,8 +13,8 @@ Embed **Projennial · 年轮** as a plugin in the [DeepSeek Harness](https://git
 
 **Browser side (one-click entry + slide-out drawer)** — no need to remember a URL or type in the address bar:
 
-- Adds a **Projennial 年轮** entry at the **bottom of the sidebar, above the settings button** (年轮 p icon; when the sidebar is collapsed to a 56px rail only the icon is shown;
-  in the wide sidebar it shows the icon + “Projennial 年轮” + an embedded-service health dot)
+- Adds a **Projennial · 年轮** entry at the **bottom of the sidebar, above the settings button** (年轮 p icon; when the sidebar is collapsed to a 56px rail only the icon is shown;
+  in the wide sidebar it shows the icon + “Projennial · 年轮” + an embedded-service health dot)
 - Clicking it slides a **drawer out from the right edge**, containing the full interface; the drawer is an overlay and does not squeeze the conversation area
 - The drawer's top bar has **four icon buttons** (taking up no text width): refresh (rebuild the iframe) / open in a new tab / fullscreen (click again to restore) / close.
   Hover shows a Chinese tooltip; the `aria-label` is kept, so screen readers can recognize them

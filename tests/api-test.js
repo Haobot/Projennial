@@ -150,7 +150,7 @@ function section(t) { console.log(`\n── ${t} ──`); }
     (scanned && scanned.auto_summary || '').slice(0, 120));
   check('记录了最近修改文件', scanned && Array.isArray(scanned.recent_files) && scanned.recent_files.length > 0);
 
-  const gitProj = r.body.data.find(p => p.name === 'Projennial 年轮控制台本体');
+  const gitProj = r.body.data.find(p => p.name === 'Projennial · 年轮控制台本体');
   check('git 项目识别分支', gitProj && !!gitProj.branch, 'branch=' + (gitProj && gitProj.branch));
   check('git 项目识别最近提交', gitProj && !!gitProj.last_commit_msg, (gitProj && gitProj.last_commit_msg || '').slice(0, 50));
 

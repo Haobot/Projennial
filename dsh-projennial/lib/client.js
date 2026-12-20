@@ -340,12 +340,12 @@ window.__ModuleLoader__.load({
         className: cls,
         type: 'button',
         title: s.mode === 'dock' ? L('Projennial · 年轮（已锁定在页面顶部）', 'Projennial · 年轮 (docked at the top of the page)') : L('Projennial · 年轮 — 项目的长期照料者', 'Projennial · 年轮 — long-term caretaker for projects'),
-        'aria-label': 'Projennial 年轮',
+        'aria-label': 'Projennial · 年轮',
         'aria-expanded': active ? 'true' : 'false',
         onClick: () => { if (state.mode !== 'dock') setState({ open: !state.open }); }
       },
         h(BrandGlyph, { size: wide ? 19 : 21 }),
-        wide ? h('span', { className: 'pm-label' }, 'Projennial 年轮') : null,
+        wide ? h('span', { className: 'pm-label' }, 'Projennial · 年轮') : null,
         wide ? h('span', { className: 'pm-dot ' + (s.health === 'ok' ? 'ok' : s.health === 'bad' ? 'bad' : s.health === 'wait' ? 'wait' : '') }) : null
       );
     }
@@ -627,13 +627,13 @@ window.__ModuleLoader__.load({
 
       // 侧栏底部的一键入口：宽栏显示图标+名字+健康点，56px 轨道只显示图标
       ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register(
-        { name: 'sidebar.footer.action', id: 'projennial', order: 100, label: 'Projennial 年轮' },
+        { name: 'sidebar.footer.action', id: 'projennial', order: 100, label: 'Projennial · 年轮' },
         EntryButton
       ));
 
       // 横跨整个框架的浮动层：抽屉本体。该层默认点击穿透，抽屉自己声明 pointer-events:auto
       ctx.slots.inject('shell.overlay', () => ctx.slots.register(
-        { name: 'shell.overlay', id: 'projennial-drawer', order: 100, label: L('Projennial 年轮抽屉', 'Projennial drawer') },
+        { name: 'shell.overlay', id: 'projennial-drawer', order: 100, label: L('Projennial · 年轮抽屉', 'Projennial drawer') },
         Drawer
       ));
     }

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-make-icons.py —— 从 Projennial（年轮）品牌图标生成 Electron 打包所需的多尺寸图标。
+make-icons.py —— 从 Projennial · 年轮品牌图标生成 Electron 打包所需的多尺寸图标。
 
 源图：
   web/icon-512.png   圆角、透明外沿的深松绿底年轮 p 图标（由 tools/make-brand-icons.py 生成）

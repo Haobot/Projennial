@@ -2,7 +2,7 @@
   "name": "projennial",
   "productName": "Projennial",
   "version": "2.0.0",
-  "description": "Projennial（年轮）—— 给 AI 时代写出来的项目做长期照料的平台：一瞬间写出来，一年年养下去。",
+  "description": "Projennial · 年轮—— 给 AI 时代写出来的项目做长期照料的平台：一瞬间写出来，一年年养下去。",
   "author": "Harry",
   "license": "MIT",
   "private": true,
@@ -123,7 +123,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Projennial 年轮",
+      "shortcutName": "Projennial · 年轮",
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false,
       "allowElevation": true

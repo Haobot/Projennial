@@ -219,7 +219,7 @@ async function seedDemo(app) {
 
   const demoProjects = [
     {
-      name: 'Projennial 年轮控制台本体',
+      name: 'Projennial · 年轮控制台本体',
       folder_path: root,
       repo_url: '', repo_type: 'git', category: '工具开发', tags: '控制台,Node',
       priority: 'P0', status: 'active',

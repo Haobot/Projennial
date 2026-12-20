@@ -122,7 +122,7 @@ function treeStamp(root) {
 }
 
 (async function main() {
-console.log('Projennial（年轮）记忆盘点冒烟测试（M12.1，只读）');
+console.log('Projennial · 年轮记忆盘点冒烟测试（M12.1，只读）');
   const fx = mkFixture();
   const before = treeStamp(fx.home);
   const proj1Before = treeStamp(fx.proj1);

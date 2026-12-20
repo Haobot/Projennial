@@ -4,7 +4,7 @@
 
 > **Built in a flash. Kept for years.**
 
-**Projennial (年轮) is a platform for the long-term care of projects written in the AI era.**
+**Projennial · 年轮 is a platform for the long-term care of projects written in the AI era.**
 
 AI makes “writing it” faster and faster. Projennial cares about the many years after that: whether the project is still understood, whether people still dare to change it, whether anyone is willing to keep caring for it, whether it gets better year after year. It turns “remember — see clearly — care — hand on” into an everyday practice that can keep happening, so each small improvement grows into another ring of the project.
 
@@ -19,7 +19,7 @@ AI makes “writing it” faster and faster. Projennial cares about the many yea
 
 **The current boundary should be clear**: Projennial is a local-first, single-operator console for long-term project maintenance. Dispatch is manual by default; it does not advertise itself as an “automatic programmer,” nor does it guarantee that AI suggestions are correct — writing back and dispatching are still yours to confirm. **“Community relay / open-source maintenance relay layer” is a future vision, not yet available**; better maintenance still requires human care and real verification.
 
-> **Rename note (2026-12)**: This project was originally named ProjectMonitor and is now officially renamed **Projennial (年轮)**. Interface copy, icons and themes, installers, the DeepSeek Harness plugin, and documentation have all been updated to match the brand. Some stable internal technical identifiers (the `/pm` route, `pm_*` local cache keys, `pm:*` IPC / postMessage channels, and `PM_*` test environment variables) are retained for compatibility with old bookmarks, old configurations, and existing tests; they are not shown to users.
+> **Rename note (2026-12)**: This project was originally named ProjectMonitor and is now officially renamed **Projennial · 年轮**. Interface copy, icons and themes, installers, the DeepSeek Harness plugin, and documentation have all been updated to match the brand. Some stable internal technical identifiers (the `/pm` route, `pm_*` local cache keys, `pm:*` IPC / postMessage channels, and `PM_*` test environment variables) are retained for compatibility with old bookmarks, old configurations, and existing tests; they are not shown to users.
 
 ---
 
@@ -27,7 +27,7 @@ AI makes “writing it” faster and faster. Projennial cares about the many yea
 
 ### 🖥️ Desktop app (recommended · zero dependencies for team members)
 
-Double-click the **Projennial 年轮** icon on the desktop / Start menu to get started. **The target computer does not need Node installed** (the runtime is bundled in the installer).
+Double-click the **Projennial · 年轮** icon on the desktop / Start menu to get started. **The target computer does not need Node installed** (the runtime is bundled in the installer).
 
 **Build the installer yourself:**
 
@@ -144,7 +144,7 @@ dsh web               # 重启 dsh；重启后**侧栏底部**会出现 Projenni
 > the DeepSeek Harness desktop app uses its own `desktop` profile. In the desktop app, go to **Settings → Plugins → Add plugin → Install third-party plugin**
 > and choose “Local directory” pointing to this directory (or let an Agent install it with the plugin manager). Verified on desktop DSH 0.3.0-rc.4.
 
-**How to use it**: no need to remember a URL — at the bottom of the dsh sidebar (above the settings button) there is a **Projennial 年轮** entry (the 年轮 p icon);
+**How to use it**: no need to remember a URL — at the bottom of the dsh sidebar (above the settings button) there is a **Projennial · 年轮** entry (the 年轮 p icon);
 click it to slide out a drawer from the right edge with the full interface inside; the drawer can go **fullscreen**, be resized by dragging, and is closed with ESC.
 It is an overlay that does not squeeze the conversation area, so you can keep talking with the AI while looking at 年轮.
 The `/pm/` address still works (for bookmarking or sharing with others).

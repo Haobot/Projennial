@@ -1,11 +1,11 @@
-# dsh-projennial · Projennial（年轮）DSH 插件
+# dsh-projennial · Projennial · 年轮DSH 插件
 
 **简体中文** | [English](README.en.md)
 
 把 **Projennial · 年轮** 作为插件嵌入 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（dsh）的 Web UI。
 
 > 一瞬间写出来，一年年养下去。Built in a flash. Kept for years.
-> Projennial（年轮）是给 AI 时代写出来的项目，做长期照料的平台。插件里的界面、入口与外壳页都沿用 [品牌手册](../brand/projennial/BRAND-BOOK.md) 的年轮 p 图标、深松绿 / 燕麦纸 / 赭金配色与克制的语气。
+> Projennial · 年轮是给 AI 时代写出来的项目，做长期照料的平台。插件里的界面、入口与外壳页都沿用 [品牌手册](../brand/projennial/BRAND-BOOK.md) 的年轮 p 图标、深松绿 / 燕麦纸 / 赭金配色与克制的语气。
 
 **DSH 插件页**：中文界面显示 **Projennial · 年轮**，英文界面显示 **Projennial**；卡片、详情和插件行使用与 `/pm/` 相同的年轮 p 图标（`pm/web/icon.svg`）。标题和说明来自 `locale/en.json`、`locale/zh.json` 的 `meta`，`package.json` 的 `icon` 指向该图标；这些展示元信息不启用插件也会被 DSH 读取。
 
@@ -15,8 +15,8 @@
 
 **浏览器侧（一键入口 + 滑出抽屉）** —— 不用记 URL、不用敲地址栏：
 
-- 在**侧栏底部、设置按钮上方**加一个 **Projennial 年轮** 入口（年轮 p 图标；侧栏收起成 56px 轨道时只显示图标，
-  宽栏时显示图标 + 「Projennial 年轮」+ 内嵌服务健康点）
+- 在**侧栏底部、设置按钮上方**加一个 **Projennial · 年轮** 入口（年轮 p 图标；侧栏收起成 56px 轨道时只显示图标，
+  宽栏时显示图标 + 「Projennial · 年轮」+ 内嵌服务健康点）
 - 点开后从**右缘滑出抽屉**，里面就是完整界面；抽屉是浮层，不挤压会话区
 - 抽屉顶栏是**四个图标按钮**（不占文字宽度）：刷新（重建 iframe）/ 在新标签打开 / 全屏（再点还原）/ 关闭。
   悬停有中文说明，`aria-label` 保留，读屏认得出

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * server.js —— Projennial（年轮）本地服务
+ * server.js —— Projennial · 年轮本地服务
  *
  * 零第三方依赖：仅使用 Node 内置模块。
  *

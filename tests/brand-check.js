@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * tests/brand-check.js —— Projennial（年轮）品牌口径静态检查（零依赖、无需启动服务）
+ * tests/brand-check.js —— Projennial · 年轮品牌口径静态检查（零依赖、无需启动服务）
  *
  * 守住的不是「某一句像素」，而是品牌手册里最容易在后续迭代里漂移的几件事：
  *   - 主 Slogan 中英文必须与 brand/projennial/BRAND-BOOK.md 逐字一致（Built in a flash. 不能漏 a）
@@ -31,7 +31,7 @@ function pngSize(file) {
   return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
 }
 
-console.log('\nProjennial（年轮）品牌口径检查');
+console.log('\nProjennial · 年轮品牌口径检查');
 
 const ZH = '一瞬间写出来，一年年养下去。';
 const EN = 'Built in a flash. Kept for years.';
@@ -108,6 +108,10 @@ ok('manifest short_name 含 Projennial / 年轮', !!manifest && manifest.short_n
 ok('manifest description 使用品牌定位', !!manifest && manifest.description.includes('长期照料') && manifest.description.includes(ZH));
 ok('manifest theme_color / background_color 为 Evergreen', !!manifest && manifest.theme_color === '#102E27' && manifest.background_color === '#102E27');
 ok('manifest 含 any 与 maskable 图标', !!manifest && manifest.icons.some(i => i.purpose === 'any') && manifest.icons.some(i => i.purpose === 'maskable'));
+const zhPluginMeta = JSON.parse(READ('dsh-projennial/locale/zh.json')).meta;
+ok('中文 DSH 插件描述使用统一品牌名 Projennial · 年轮', zhPluginMeta.title === 'Projennial · 年轮' && zhPluginMeta.description.includes('Projennial · 年轮'));
+const zhNameFiles = ['README.md', 'README.en.md', 'package.json', 'web/app.js', 'web/index.html', 'web/manifest.webmanifest', 'dsh-projennial/README.md', 'dsh-projennial/README.en.md', 'dsh-projennial/locale/zh.json', 'dsh-projennial/package.json', 'docs/00-需求与总体方案.md', 'docs/01-界面设计方案.md'];
+ok('中文品牌名统一为 Projennial · 年轮（无括号/纯空格旧写法）', zhNameFiles.every(f => !/Projennial（年轮）|Projennial \(年轮\)|Projennial 年轮/.test(READ(f))));
 
 section('4. 品牌图标资产（矢量 + PWA + Electron）');
 const svg = EXISTS('web/icon.svg') ? READ('web/icon.svg') : '';
@@ -134,13 +138,13 @@ ok('server THEMES 首项为 perennial「年轮」', /const THEMES = \[\s*\{ id: 
 ok('API 默认设置主题为 perennial', /const DEFAULT_SETTINGS = \{[\s\S]*?theme: 'perennial'/.test(apiSrc));
 ok('config.default.json ui.theme 为 perennial', cfg.ui && cfg.ui.theme === 'perennial');
 ok('服务启动日志使用 Projennial · 年轮', serverSrc.includes('Projennial · 年轮 v${VERSION} 已启动'));
-ok('示例项目不再使用旧品牌名', apiSrc.includes('Projennial 年轮控制台本体') && !apiSrc.includes('ProjectMonitor 控制台本体'));
-ok('灵感归类提示词使用 Projennial（年轮）', READ('server/lib/inspiration.js').includes('Projennial（年轮）'));
+ok('示例项目不再使用旧品牌名', apiSrc.includes('Projennial · 年轮控制台本体') && !apiSrc.includes('ProjectMonitor 控制台本体'));
+ok('灵感归类提示词使用 Projennial · 年轮', READ('server/lib/inspiration.js').includes('Projennial · 年轮'));
 ok('package.json name/productName 为 projennial / Projennial', pkg.name === 'projennial' && pkg.productName === 'Projennial');
-ok('package.json description 使用品牌定位', String(pkg.description).includes('Projennial（年轮）') && String(pkg.description).includes('长期照料') && String(pkg.description).includes(ZH));
+ok('package.json description 使用品牌定位', String(pkg.description).includes('Projennial · 年轮') && String(pkg.description).includes('长期照料') && String(pkg.description).includes(ZH));
 ok('打包 appId 为 com.haobot.projennial', pkg.build && pkg.build.appId === 'com.haobot.projennial');
 ok('安装包 artifactName 改为 Projennial-Setup-${version}.${ext}', pkg.build.win.artifactName === 'Projennial-Setup-${version}.${ext}');
-ok('快捷方式名为 Projennial 年轮', pkg.build.nsis.shortcutName === 'Projennial 年轮');
+ok('快捷方式名为 Projennial · 年轮', pkg.build.nsis.shortcutName === 'Projennial · 年轮');
 ok('桌面窗口标题 / 托盘提示含 Projennial · 年轮', mono.includes("title: 'Projennial · 年轮'") && mono.includes("tray.setToolTip('Projennial · 年轮')"));
 ok('桌面壳包含旧版 ProjectMonitor 数据目录迁移逻辑', mono.includes("LEGACY_USERDATA_NAME = 'ProjectMonitor'") && mono.includes('migrateLegacyUserData') && mono.includes("path.join(appData, LEGACY_USERDATA_NAME)"));
 ok('桌面壳同时接受 PROJENNIAL_DISABLE_GPU 与旧 PM_DISABLE_GPU', mono.includes('PROJENNIAL_DISABLE_GPU') && mono.includes('PM_DISABLE_GPU'));
@@ -151,7 +155,7 @@ const pluginClient = READ(pluginDir + '/lib/client.js');
 ok('旧包目录 dsh-plugin-projennial 已移除', !EXISTS('dsh-plugin-projennial'));
 ok('DSH 插件目录已更名为 dsh-projennial', EXISTS(pluginDir) && !EXISTS('dsh-plugin-projectmonitor'));
 ok('插件 package name 为 dsh-projennial', pluginPkg.name === 'dsh-projennial');
-ok('插件 description 使用 Projennial（年轮）定位', String(pluginPkg.description).includes('Projennial（年轮）') && String(pluginPkg.description).includes('项目的长期照料者'));
+ok('插件 description 使用 Projennial · 年轮定位', String(pluginPkg.description).includes('Projennial · 年轮') && String(pluginPkg.description).includes('项目的长期照料者'));
 ok('cordis.patch.yml loader id 为 projennial', READ(pluginDir + '/cordis.patch.yml').includes('- id: projennial'));
 ok('index.js 导出 name / vendor 为 dsh-projennial', pluginIndex.includes("export const name = 'dsh-projennial'") && pluginIndex.includes("vendor: 'dsh-projennial'"));
 ok('插件默认数据目录为 .dsh/projennial-data 并支持旧目录迁移', pluginIndex.includes("'projennial-data'") && pluginIndex.includes("'projectmonitor-data'") && pluginIndex.includes('migrateLegacyDataDir'));
@@ -159,7 +163,7 @@ ok('插件支持新环境变量并保留旧变量兼容', pluginIndex.includes('
 ok('插件外壳 / 兜底页标题与品牌字标更新', pluginIndex.includes('Projennial<span class="cn">年轮</span>') && pluginIndex.includes('<title>Projennial · 年轮') && pluginIndex.includes('Projennial · 年轮 正在启动…'));
 ok('插件外壳配色为深松绿 / 燕麦纸 / 赭金', pluginIndex.includes('background:#0c241e') && pluginIndex.includes('#d9a953') && pluginIndex.includes('#f4ecd8'));
 ok('客户端 bundle id 与包名一致', pluginClient.includes("id: 'dsh-projennial'"));
-ok('侧栏入口使用年轮 p 图标与「Projennial 年轮」标签', pluginClient.includes('BrandGlyph') && pluginClient.includes("'Projennial 年轮'"));
+ok('侧栏入口使用年轮 p 图标与「Projennial · 年轮」标签', pluginClient.includes('BrandGlyph') && pluginClient.includes("'Projennial · 年轮'"));
 ok('抽屉标题与 aria-label 使用 Projennial · 年轮', pluginClient.includes("'Projennial · 年轮'") && pluginClient.includes("'Projennial · 年轮 完整界面'"));
 ok('客户端不再出现旧名 ProjectMonitor', !pluginClient.includes('ProjectMonitor') && !pluginIndex.includes('ProjectMonitor'));
 ok('抽屉配色为 brand 深松绿 / 赭金（不再用旧紫 #7C5CFF）', pluginClient.includes('background:#0c241e') && pluginClient.includes('#d9a953') && !pluginClient.includes('rgba(124,92,255'));
@@ -176,7 +180,7 @@ const d01 = READ('docs/01-界面设计方案.md');
 const d02 = READ('docs/02-数据字典.md');
 ok('docs/00 含定位、中英文主 Slogan 与 根 · 轮 · 回', d00.includes(ZH) && d00.includes(EN) && /根\s*[·•、,]\s*轮\s*[·•、,]\s*回/.test(d00));
 ok('docs/00 写明英文主 Slogan 必须保留冠词 a', /不得写成 \*?Built in flash/.test(d00) || d00.includes('保留冠词'));
-ok('docs/01 含品牌视觉规范、默认主题 perennial 与主视觉规格', d01.includes('Projennial（年轮）品牌视觉规范') && d01.includes('`perennial`') && d01.includes('brand-hero') && d01.includes(ZH));
+ok('docs/01 含品牌视觉规范、默认主题 perennial 与主视觉规格', d01.includes('Projennial · 年轮品牌视觉规范') && d01.includes('`perennial`') && d01.includes('brand-hero') && d01.includes(ZH));
 ok('docs/01 主题表第一行为年轮、共 7 套', /\| `perennial` \| \*\*年轮\*\*/.test(d01) && d01.includes('7 个色卡'));
 ok('docs/02 settings.theme 默认值为 perennial', /\| theme \| `perennial` \|/.test(d02));
 ok('docs/04 记录品牌升级验证章节', READ('docs/04-测试报告.md').includes('品牌升级'));

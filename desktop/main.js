@@ -1,5 +1,5 @@
 /**
- * desktop/main.js —— Projennial（年轮）桌面壳（Electron 主进程）
+ * desktop/main.js —— Projennial · 年轮桌面壳（Electron 主进程）
  *
  * 设计要点：
  *  1. 进程内直起服务：本项目的 Node 服务零第三方依赖，因此可以 require 成模块，
@@ -171,7 +171,7 @@ function showAboutPanel() {
       applicationVersion: app.getVersion(),
       version: app.getVersion(),
       copyright: 'Copyright © 2026 Harry',
-      credits: 'Projennial（年轮） —— 给 AI 时代写出来的项目做长期照料的平台'
+      credits: 'Projennial · 年轮 —— 给 AI 时代写出来的项目做长期照料的平台'
     });
     app.showAboutPanel();
   } catch (e) { logDesk('showAboutPanel 失败: ' + String((e && e.message) || e)); }
