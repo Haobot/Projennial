@@ -83,12 +83,19 @@ const files = [
   'dsh-projennial-' + V + '.tgz',
   'Projennial-' + V + '-source.zip'
 ];
+// COS 对同名对象签了 max-age=31536000；v2.0.1 同版本重打包后必须靠 ?rev= 让浏览器拿新包，
+// 否则已知会有用户从缓存打开旧 DMG（旧紫色安装界面图标）。
+const DL_REV = '?rev=20261221';
 for (const f of files) {
-  ok('COS 链接 ' + f, html.includes('href="v' + V + '/' + f + '"'));
-  ok('GitHub 链接 ' + f, html.includes('https://github.com/Haobot/Projennial/releases/download/v' + V + '/' + f + '"'));
-  ok('SHA-256 链接 ' + f, html.includes('href="v' + V + '/' + f + '.sha256"'));
+  ok('COS 链接 ' + f, html.includes('href="v' + V + '/' + f + DL_REV + '"'));
+  ok('GitHub 链接 ' + f, html.includes('https://github.com/Haobot/Projennial/releases/download/v' + V + '/' + f + DL_REV + '"'));
+  ok('SHA-256 链接 ' + f, html.includes('href="v' + V + '/' + f + '.sha256' + DL_REV + '"'));
 }
-ok('SHA256SUMS.txt 两源都在', html.includes('href="v' + V + '/SHA256SUMS.txt"') && html.includes('releases/download/v' + V + '/SHA256SUMS.txt'));
+ok('SHA256SUMS.txt 两源都在', html.includes('href="v' + V + '/SHA256SUMS.txt' + DL_REV + '"') && html.includes('releases/download/v' + V + '/SHA256SUMS.txt' + DL_REV));
+const cosDlLinks = [...html.matchAll(/href="(v2\.0\.1\/[^"]+)"/g)].map(m => m[1]);
+const ghDlLinks = [...html.matchAll(/href="(https:\/\/github\.com\/Haobot\/Projennial\/releases\/download\/v2\.0\.1\/[^"]+)"/g)].map(m => m[1]);
+ok('全部 ' + cosDlLinks.length + ' 个 COS 文件链接都带缓存版本参数', cosDlLinks.length === 24 && cosDlLinks.every(u => u.endsWith(DL_REV)));
+ok('全部 ' + ghDlLinks.length + ' 个 GitHub 下载链接都带缓存版本参数', ghDlLinks.length === 12 && ghDlLinks.every(u => u.endsWith(DL_REV)));
 ok('插件安装命令带版本号', html.includes('dsh plugin --profile web add dsh-projennial@' + V));
 const sums = [...html.matchAll(/<pre><code>((?:[0-9a-f]{64}  [^\n]+\n?){2,})<\/code><\/pre>/g)].map(m => m[1]).filter(s => s.includes('Projennial-'));
 ok('页面内 SHA-256 表有 7 行', sums.length === 1 && sums[0].trim().split('\n').length === 7);
