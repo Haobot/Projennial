@@ -17,6 +17,8 @@
   const state = {
     view: 'dashboard',
     theme: 'perennial',
+    lang: 'zh',            // 当前生效的界面语言：'zh' | 'en'（由 settings.ui_lang 解析）
+    uiLang: 'auto',        // 界面语言设置：'auto'（跟随系统，默认）| 'zh' | 'en'
     navOrder: DEFAULT_NAV_ORDER.slice(),
     navOrderEditing: false,
     navOrderSaving: false,
@@ -97,7 +99,80 @@
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
   function num(v) { const n = parseInt(v, 10); return Number.isFinite(n) ? n : 0; }
-  function nfmt(n) { return (n || 0).toLocaleString('zh-CN'); }
+  // ---------------- 界面语言（中文 / English；默认跟随系统） ----------------
+  // settings.ui_lang: 'auto'（默认，跟随系统）| 'zh' | 'en'。
+  // 英文词典与语言解析在 i18n-en.js（window.PM_I18N_EN / window.PM_I18N）。
+  // 采用「渲染后按文本节点翻译」：不侵入既有渲染函数，也覆盖 innerHTML、toast、弹窗等动态路径。
+  const I18N = (typeof window !== 'undefined' && window.PM_I18N) || null;
+  const I18N_ATTRS = ['placeholder', 'title', 'aria-label', 'alt'];
+  let i18nObserver = null;
+
+  function uiLangSetting(v) { return (v === 'zh' || v === 'en') ? v : 'auto'; }
+  function resolveUiLang(v) {
+    return I18N ? I18N.resolveLang(uiLangSetting(v)) : 'zh';
+  }
+  function tr(text) {
+    return (state.lang === 'en' && I18N) ? I18N.translate(text) : text;
+  }
+  function localizeElAttrs(el) {
+    if (state.lang !== 'en' || !el || el.nodeType !== 1) return;
+    for (let i = 0; i < I18N_ATTRS.length; i++) {
+      const a = I18N_ATTRS[i];
+      const v = el.getAttribute(a);
+      if (v && /[\u4e00-\u9fff]/.test(v)) {
+        const nv = tr(v);
+        if (nv !== v) el.setAttribute(a, nv);
+      }
+    }
+  }
+  function localizeNode(node) {
+    if (state.lang !== 'en' || !node) return;
+    if (node.nodeType === 3) {
+      if (/[\u4e00-\u9fff]/.test(node.nodeValue || '')) {
+        const nv = tr(node.nodeValue);
+        if (nv !== node.nodeValue) node.nodeValue = nv;
+      }
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    localizeElAttrs(node);
+    const kids = node.childNodes || [];
+    for (let i = 0; i < kids.length; i++) localizeNode(kids[i]);
+  }
+  function installI18nObserver() {
+    if (i18nObserver || typeof MutationObserver === 'undefined' || typeof document === 'undefined' || !document.body) return;
+    i18nObserver = new MutationObserver(function (recs) {
+      if (state.lang !== 'en') return;
+      for (let i = 0; i < recs.length; i++) {
+        const r = recs[i];
+        if (r.type === 'attributes') localizeElAttrs(r.target);
+        else if (r.type === 'characterData') localizeNode(r.target);
+        else if (r.type === 'childList') {
+          const nodes = r.addedNodes || [];
+          for (let j = 0; j < nodes.length; j++) localizeNode(nodes[j]);
+        }
+      }
+    });
+    i18nObserver.observe(document.body, {
+      childList: true, subtree: true, characterData: true,
+      attributes: true, attributeFilter: I18N_ATTRS
+    });
+  }
+  /** 把当前 DOM 的界面文案翻成英文（切换语言后重载页面时也会走到这里） */
+  function applyUiLang() {
+    const en = state.lang === 'en';
+    try { document.documentElement.setAttribute('lang', en ? 'en' : 'zh-CN'); } catch (e) { }
+    // 嵌在 DSH 抽屉里时，把生效语言告诉外层插件：抽屉顶栏按钮提示 / 文案随之切换。
+    try {
+      if (window.top !== window) window.top.postMessage({ source: DSH_BRIDGE_SOURCE, type: 'pm:ui-lang', lang: state.lang }, '*');
+    } catch (e) { }
+    if (!en) return;
+    if (document.title && /[\u4e00-\u9fff]/.test(document.title)) document.title = tr(document.title);
+    localizeNode(document.body);
+    installI18nObserver();
+  }
+
+  function nfmt(n) { return (n || 0).toLocaleString(state.lang === 'en' ? 'en-US' : 'zh-CN'); }
   function fmtDate(d) { if (!d) return ''; const x = new Date(String(d).replace(/-/g, '/')); if (isNaN(x)) return String(d); const p = n => String(n).padStart(2, '0'); return `${x.getFullYear()}-${p(x.getMonth() + 1)}-${p(x.getDate())}`; }
   function todayStr() { return fmtDate(new Date()); }
   function relTime(s) {
@@ -357,6 +432,7 @@
       down: '<path d="M12 5v14M19 12l-7 7-7-7"/>',
       flag: '<path d="M6 21V4"/><path d="M6 4h12.5l-2.6 3.5L18.5 11H6"/>',
       gauge: '<path d="M4 15a8 8 0 0 1 16 0"/><path d="M12 15l3.5-3.5"/><circle cx="12" cy="15" r="1.5"/>',
+      globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.8 3.8 5.8 3.8 9S14.5 18.2 12 21c-2.5-2.8-3.8-5.8-3.8-9S9.5 5.8 12 3z"/>',
       cube: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>',
       brain: '<path d="M9 4.5a3 3 0 0 0-3 3V9a3 3 0 0 0-1 5.4V16a3 3 0 0 0 3 3h1V4.5H9z"/><path d="M15 4.5a3 3 0 0 1 3 3V9a3 3 0 0 1 1 5.4V16a3 3 0 0 1-3 3h-1V4.5h0z"/><path d="M12 4.5v15"/>',
       bulb: '<path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.4 1 1.1 1 1.8V17h6v-.5c0-.7.4-1.4 1-1.8A7 7 0 0 0 12 2z"/>'
@@ -2877,6 +2953,13 @@
       '<div class="page-title">设置</div>' +
       '<div class="page-sub">主题 · 扫描 · 夜间调度 · AI 派发 · 数据</div></div></div>';
 
+    // 界面语言（中文 / English；默认跟随系统）
+    html += '<div class="glass set-group"><div class="set-title">' + icon('globe', 17) + '界面语言</div>' +
+      '<div class="set-desc">选择界面显示语言。默认「跟随系统」：系统语言是中文就显示中文，其余系统语言显示 English。</div>' +
+      '<div class="field"><label class="field-label" for="set_ui_lang">语言</label>' +
+      '<select class="select" id="set_ui_lang">' + uiLangOpts(s.ui_lang) + '</select>' +
+      '<div class="hint">切换后页面会自动刷新并立即生效。可选中文或 English。</div></div></div>';
+
     // 外观
     html += '<div class="glass set-group"><div class="set-title">' + icon('wand', 17) + '外观</div>' +
       '<div class="set-desc">共 ' + ths.length + ' 套主题，切换即时生效并自动保存。默认「年轮」—— 深松绿、燕麦纸与赭金；其余主题保留给不同场景。</div>' +
@@ -3075,6 +3158,11 @@
   function chanOpts(cur) {
     const m = [['manual', '仅生成提示词（默认，零风险）'], ['cli', '本机 AI 命令行工具'], ['api', '模型 API 直连']];
     return m.map(x => '<option value="' + x[0] + '"' + (cur === x[0] ? ' selected' : '') + '>' + x[1] + '</option>').join('');
+  }
+  function uiLangOpts(cur) {
+    const v = uiLangSetting(cur);
+    const label = { auto: '跟随系统（自动）', zh: '中文', en: 'English' };
+    return ['auto', 'zh', 'en'].map(k => '<option value="' + k + '"' + (v === k ? ' selected' : '') + '>' + label[k] + '</option>').join('');
   }
   function swRow(key, label, sub, checked) {
     return '<div class="set-row"><div class="set-label">' + esc(label) + '<small>' + esc(sub) + '</small></div>' +
@@ -5327,6 +5415,14 @@
     });
     document.addEventListener('change', (e) => {
       const id = e.target.id;
+      if (id === 'set_ui_lang') {
+        const v = uiLangSetting(e.target.value);
+        api('/api/settings', { method: 'POST', body: { ui_lang: v } }).then(() => {
+          try { localStorage.setItem('pm_ui_lang', v); } catch (err) { }
+          location.reload();
+        }).catch((err) => { toast('保存失败：' + err.message, 'err'); });
+        return;
+      }
       if (id === 'memTool') { state.memory.filterTool = e.target.value; renderMemory(); return; }
       if (id === 'memKind') { state.memory.filterKind = e.target.value; renderMemory(); return; }
       if (id === 'memScope') { state.memory.filterScope = e.target.value; renderMemory(); return; }
@@ -5416,6 +5512,10 @@
     let cachedNav = null;
     try { cachedNav = localStorage.getItem('pm_nav_order'); } catch (e) { }
     if (cachedNav) applyNavOrder(cachedNav);
+    // 界面语言设置同样先用本地缓存（服务端 bootstrap 回来后以服务端值为准）
+    let cachedUiLang = null;
+    try { cachedUiLang = localStorage.getItem('pm_ui_lang'); } catch (e) { }
+    if (cachedUiLang) { state.uiLang = uiLangSetting(cachedUiLang); state.lang = resolveUiLang(state.uiLang); }
 
     // URL 参数：便于无交互场景定位视图与主题（不污染主流程）
     const qp = new URLSearchParams(location.search);
@@ -5441,6 +5541,11 @@
       state.themes = b.themes || [];
       state.settings = b.settings || {};
       state.cap = b.cap || {};
+      // 界面语言：settings.ui_lang（默认 auto = 跟随系统）；解析后翻译 DOM
+      state.uiLang = uiLangSetting(state.settings.ui_lang);
+      state.lang = resolveUiLang(state.uiLang);
+      try { localStorage.setItem('pm_ui_lang', state.uiLang); } catch (e) { }
+      applyUiLang();
       if (!cached && !urlTheme && state.settings.theme) applyTheme(state.settings.theme, false);
       // 服务端值为准：有顺序用顺序；空 = 未设置（默认顺序，落地总览），同时清掉陈旧缓存
       if (state.settings.nav_order) {
@@ -5455,6 +5560,7 @@
     } catch (e) {
       setOnline(false);
       toast('无法连接本地服务，请确认已启动 node server/server.js', 'err');
+      applyUiLang();
     }
     // 加载期间用户已经点过导航：那次点击已切换视图并拉取数据，不再重复切换
     if (userPickedView) return;

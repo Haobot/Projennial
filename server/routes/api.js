@@ -34,6 +34,7 @@ const { newId, nowStr, fmtDate, todayStr, toInt, toBool, safeJson, trunc, normPa
 const DEFAULT_SETTINGS = {
   theme: 'perennial',
   density: 'normal',
+  ui_lang: 'auto',
   nav_order: '',
   scan_enabled: '1',
   scan_interval_min: '30',

@@ -34,6 +34,23 @@ window.__ModuleLoader__.load({
     const MIN_W = 360;
     const DEFAULT_W = 520;
 
+    /* ---------------- 界面语言（中文 / English，默认跟随系统） ----------------
+     * 浏览器/系统语言决定初值；内嵌的 Projennial 应用把用户在设置里选定的
+     * 生效语言经 postMessage（pm:ui-lang）发来后随之切换，两边保持一致。 */
+    function systemWantsEn() {
+      let langs = [];
+      try {
+        langs = (navigator.languages && navigator.languages.length) ? Array.from(navigator.languages) : [navigator.language || ''];
+      } catch (e) { }
+      for (let i = 0; i < langs.length; i++) {
+        const t = String(langs[i] || '').toLowerCase();
+        if (t.indexOf('zh') === 0) return false;
+        if (t.indexOf('en') === 0) return true;
+      }
+      return langs.some(Boolean);
+    }
+    function L(zh, en) { return state.lang === 'en' ? en : zh; }
+
     /* ---------------- 共享状态（两个插槽是两棵组件树，用外部 store 串起来） ---------------- */
     const clampW = (n) => {
       const max = Math.max(MIN_W, window.innerWidth - 40);
@@ -52,7 +69,7 @@ window.__ModuleLoader__.load({
     let bridgeInnerWin = null;
 
     function errText(e) {
-      return String((e && e.message) || e || '未知错误');
+      return String((e && e.message) || e || L('未知错误', 'Unknown error'));
     }
     /** 比较用路径键：斜杠统一、去尾分隔符、Windows 风格忽略大小写。不用于展示。 */
     function normFolder(p) {
@@ -122,14 +139,14 @@ window.__ModuleLoader__.load({
       const sessions = ctx && typeof ctx.get === 'function' ? ctx.get('sessions') : null;
       const uiWorkspace = ctx && typeof ctx.get === 'function' ? ctx.get('uiWorkspace') : null;
       if (!workspaces || !sessions || !uiWorkspace) {
-        return { ok: false, error: 'DSH 窗口的客户端服务尚未就绪，请稍后重试' };
+        return { ok: false, error: L('DSH 窗口的客户端服务尚未就绪，请稍后重试', 'The DSH window client service is not ready yet. Please try again shortly.') };
       }
 
       const prompt = String(req.prompt == null ? '' : req.prompt);
       const title = String(req.title == null ? '' : req.title).trim();
       const folderPath = String(req.folderPath == null ? '' : req.folderPath).trim();
-      if (!prompt.trim()) return { ok: false, error: '提示词为空，任务未启动' };
-      if (!folderPath) return { ok: false, error: '项目未配置文件夹路径，无法定位 DSH 工作区' };
+      if (!prompt.trim()) return { ok: false, error: L('提示词为空，任务未启动', 'The prompt is empty; the task was not started') };
+      if (!folderPath) return { ok: false, error: L('项目未配置文件夹路径，无法定位 DSH 工作区', 'This project has no folder path configured, so the DSH workspace cannot be located') };
 
       // 1) 工作区
       let ws = req.workspace && req.workspace.workspaceId ? req.workspace : null;
@@ -141,9 +158,9 @@ window.__ModuleLoader__.load({
       }
       if (!ws) {
         try { ws = await workspaces.create({ path: folderPath }); createdWorkspace = true; }
-        catch (e) { return { ok: false, error: '无法定位或创建 DSH 工作区：' + errText(e) }; }
+        catch (e) { return { ok: false, error: L('无法定位或创建 DSH 工作区：', 'Unable to locate or create the DSH workspace: ') + errText(e) }; }
       }
-      if (!ws || !ws.workspaceId) return { ok: false, error: 'DSH 工作区信息无效' };
+      if (!ws || !ws.workspaceId) return { ok: false, error: L('DSH 工作区信息无效', 'The DSH workspace information is invalid') };
 
       // 2) 创建 / 唤醒该 todo 对应的任务会话
       let listState = null;
@@ -167,7 +184,7 @@ window.__ModuleLoader__.load({
       }
       if (!sessionId) {
         try { sessionId = await sessions.create({ workspaceId: ws.workspaceId }); }
-        catch (e) { return { ok: false, error: '在 DSH 工作区创建新任务失败：' + errText(e) }; }
+        catch (e) { return { ok: false, error: L('在 DSH 工作区创建新任务失败：', 'Failed to create a new task in the DSH workspace: ') + errText(e) }; }
       }
       const before = summarizeSession(sessions, sessionId);
       const base = {
@@ -177,7 +194,7 @@ window.__ModuleLoader__.load({
 
       // 3) 在原 DSH 窗口中切到这个任务窗口
       try { uiWorkspace.openSession(sessionId); }
-      catch (e) { return Object.assign({ ok: false, error: '任务窗口已就绪，但切换失败：' + errText(e) }, base); }
+      catch (e) { return Object.assign({ ok: false, error: L('任务窗口已就绪，但切换失败：', 'The task window is ready, but switching to it failed: ') + errText(e) }, base); }
 
       // 已在运行的旧会话只切回来查看，不重复排队同一条提示词
       if (reusedSession && before.exists && before.running) return Object.assign({ ok: true, alreadyRunning: true }, base);
@@ -191,11 +208,11 @@ window.__ModuleLoader__.load({
           return reference.binding.session.prompt([{ type: 'text', text: prompt }], 'queue');
         });
         if (!result || !result.ok) {
-          const why = result && result.error ? String(result.error.message || result.error.code || '提交被拒绝') : '未知错误';
-          return Object.assign({ ok: false, error: '任务窗口已打开，但提交提示词失败：' + why }, base);
+          const why = result && result.error ? String(result.error.message || result.error.code || L('提交被拒绝', 'Submission rejected')) : L('未知错误', 'Unknown error');
+          return Object.assign({ ok: false, error: L('任务窗口已打开，但提交提示词失败：', 'The task window is open, but submitting the prompt failed: ') + why }, base);
         }
       } catch (e) {
-        return Object.assign({ ok: false, error: '任务窗口已打开，但提交提示词失败：' + errText(e) }, base);
+        return Object.assign({ ok: false, error: L('任务窗口已打开，但提交提示词失败：', 'The task window is open, but submitting the prompt failed: ') + errText(e) }, base);
       }
       return Object.assign({ ok: true }, base);
     }
@@ -207,7 +224,8 @@ window.__ModuleLoader__.load({
       full: false,
       width: clampW(parseInt(lsGet(LS_WIDTH), 10)),
       health: 'unknown',
-      nonce: 0
+      nonce: 0,
+      lang: systemWantsEn() ? 'en' : 'zh'
     };
     const subs = new Set();
     const getState = () => state;
@@ -321,7 +339,7 @@ window.__ModuleLoader__.load({
       return h('button', {
         className: cls,
         type: 'button',
-        title: s.mode === 'dock' ? 'Projennial · 年轮（已锁定在页面顶部）' : 'Projennial · 年轮 — 项目的长期照料者',
+        title: s.mode === 'dock' ? L('Projennial · 年轮（已锁定在页面顶部）', 'Projennial · 年轮 (docked at the top of the page)') : L('Projennial · 年轮 — 项目的长期照料者', 'Projennial · 年轮 — long-term caretaker for projects'),
         'aria-label': 'Projennial 年轮',
         'aria-expanded': active ? 'true' : 'false',
         onClick: () => { if (state.mode !== 'dock') setState({ open: !state.open }); }
@@ -466,8 +484,8 @@ window.__ModuleLoader__.load({
         return h('button', {
           className: 'pm-handle',
           type: 'button',
-          title: '打开 Projennial · 年轮',
-          'aria-label': '打开 Projennial · 年轮',
+          title: L('打开 Projennial · 年轮', 'Open Projennial · 年轮'),
+          'aria-label': L('打开 Projennial · 年轮', 'Open Projennial · 年轮'),
           onClick: () => setState({ open: true })
         },
           h('svg', { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
@@ -509,38 +527,38 @@ window.__ModuleLoader__.load({
         'data-pm-mode': s.mode,
         style: docked ? undefined : (s.full ? { width: '100vw', left: 0, borderLeft: 0 } : { width: s.width + 'px' })
       },
-        !docked && !s.full ? h('div', { className: 'pm-grip', title: '拖动调整宽度',
+        !docked && !s.full ? h('div', { className: 'pm-grip', title: L('拖动调整宽度', 'Drag to resize'),
           onPointerDown: onGripDown, onPointerMove: onGripMove, onPointerUp: onGripUp,
           onPointerCancel: onGripUp, onLostPointerCapture: onGripUp }) : null,
         h('div', { className: 'pm-head' },
           h('span', { className: 'pm-title' }, h(BrandGlyph, { size: 18 }), h('span', { className: 'pm-dot ' + dot }), 'Projennial · 年轮'),
-          h('span', { className: 'pm-modehint', title: docked ? '已锁定：嵌入页面顶部，始终可见' : '悬浮窗：无操作约 ' + Math.round(AUTO_HIDE_MS / 1000) + ' 秒后自动隐藏' },
-            docked ? '已锁定 · 顶部常驻' : '悬浮 · 无操作自动隐藏'),
+          h('span', { className: 'pm-modehint', title: docked ? L('已锁定：嵌入页面顶部，始终可见', 'Locked: pinned to the top of the page, always visible') : L('悬浮窗：无操作约 ', 'Floating window: hides after about ') + Math.round(AUTO_HIDE_MS / 1000) + L(' 秒后自动隐藏', ' seconds of inactivity') },
+            docked ? L('已锁定 · 顶部常驻', 'Locked · Always on top') : L('悬浮 · 无操作自动隐藏', 'Floating · Auto-hide when idle')),
           h('span', { className: 'pm-sp' }),
           h('button', {
             className: 'pm-pill' + (docked ? ' on' : ''),
             type: 'button',
-            title: docked ? '解锁：恢复悬浮窗，无操作一段时间后自动隐藏' : '锁定：嵌入页面顶部并持续显示',
-            'aria-label': docked ? '解锁悬浮' : '锁定嵌顶',
+            title: docked ? L('解锁：恢复悬浮窗，无操作一段时间后自动隐藏', 'Unlock: return to a floating window that auto-hides after inactivity') : L('锁定：嵌入页面顶部并持续显示', 'Lock: pin to the top of the page and keep visible'),
+            'aria-label': docked ? L('解锁悬浮', 'Unlock floating window') : L('锁定嵌顶', 'Lock to top'),
             'aria-pressed': docked ? 'true' : 'false',
             onClick: toggleMode
           },
             h('svg', { width: 13, height: 13, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
               strokeWidth: 1.9, strokeLinecap: 'round', strokeLinejoin: 'round' },
               h('path', { d: ICONS[docked ? 'unlock' : 'lock'] })),
-            h('span', null, docked ? '解锁' : '锁定')
+            h('span', null, docked ? L('解锁', 'Unlock') : L('锁定', 'Lock'))
           ),
-          h(IconBtn, { icon: 'refresh', title: '重新加载内嵌界面',
+          h(IconBtn, { icon: 'refresh', title: L('重新加载内嵌界面', 'Reload the embedded interface'),
             onClick: () => setState({ nonce: state.nonce + 1 }) }),
-          h(IconBtn, { icon: 'external', title: '在新标签页打开完整界面', href: PM_URL }),
-          docked ? null : h(IconBtn, { icon: s.full ? 'shrink' : 'expand', title: s.full ? '退出全屏' : '铺满整个窗口',
+          h(IconBtn, { icon: 'external', title: L('在新标签页打开完整界面', 'Open the full interface in a new tab'), href: PM_URL }),
+          docked ? null : h(IconBtn, { icon: s.full ? 'shrink' : 'expand', title: s.full ? L('退出全屏', 'Exit full screen') : L('铺满整个窗口', 'Fill the whole window'),
             onClick: () => setState({ full: !state.full }) }),
-          docked ? null : h(IconBtn, { icon: 'close', title: '关闭（ESC）',
+          docked ? null : h(IconBtn, { icon: 'close', title: L('关闭（ESC）', 'Close (ESC)'),
             onClick: () => setState({ open: false }) })
         ),
         h('div', { className: 'pm-body' },
           h('iframe', { key: s.nonce, ref: frameRef, onLoad: syncBridgeWindow,
-            className: 'pm-frame', src: frameUrl, title: 'Projennial · 年轮 完整界面', allow: 'clipboard-write' }))
+            className: 'pm-frame', src: frameUrl, title: L('Projennial · 年轮 完整界面', 'Projennial · 年轮 full interface'), allow: 'clipboard-write' }))
       );
     }
 
@@ -561,6 +579,11 @@ window.__ModuleLoader__.load({
           const data = event && event.data;
           if (!data || data.source !== BRIDGE_SOURCE) return;
           if (!bridgeInnerWin || event.source !== bridgeInnerWin) return;
+          if (data.type === 'pm:ui-lang') {
+            const lg = data.lang === 'en' ? 'en' : 'zh';
+            if (state.lang !== lg) setState({ lang: lg });
+            return;
+          }
           const requestId = data.requestId;
           if (data.type === 'pm:wake-task') {
             wakeDshTask(ctx, data).then((result) => {
@@ -573,9 +596,9 @@ window.__ModuleLoader__.load({
           if (data.type === 'pm:open-session') {
             try {
               const ui = ctx.get('uiWorkspace');
-              if (!ui) throw new Error('DSH 窗口的客户端服务尚未就绪');
+              if (!ui) throw new Error(L('DSH 窗口的客户端服务尚未就绪', 'The DSH window client service is not ready'));
               const sid = String(data.sessionId || '').trim();
-              if (!sid) throw new Error('缺少会话 ID');
+              if (!sid) throw new Error(L('缺少会话 ID', 'Missing session ID'));
               ui.openSession(sid);
               reply(event.source, event.origin, { type: 'pm:open-session-result', requestId, ok: true });
             } catch (e) {
@@ -610,7 +633,7 @@ window.__ModuleLoader__.load({
 
       // 横跨整个框架的浮动层：抽屉本体。该层默认点击穿透，抽屉自己声明 pointer-events:auto
       ctx.slots.inject('shell.overlay', () => ctx.slots.register(
-        { name: 'shell.overlay', id: 'projennial-drawer', order: 100, label: 'Projennial 年轮抽屉' },
+        { name: 'shell.overlay', id: 'projennial-drawer', order: 100, label: L('Projennial 年轮抽屉', 'Projennial drawer') },
         Drawer
       ));
     }
