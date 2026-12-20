@@ -2,7 +2,7 @@
 
 > 版本：v0.1 · 日期：2026-10-19 · 状态：MVP（M12）实施
 > 前置阅读：`docs/08-跨机协作方案.md`（总体方案）、`README.md`「跨机协作（MVP）」一节。
-> 适用对象：要把 ProjectMonitor（下称 PM）的跨机「邮件 + 交接」能力接进 DeepSeek Harness（下称 DSH）Agent 的人。
+> 适用对象：要把 Projennial（下称 PM）的跨机「邮件 + 交接」能力接进 DeepSeek Harness（下称 DSH）Agent 的人。
 > 验证范围：MCP 协议层（initialize / tools/list / tools/call）、真实 PM 实例联调、CLI 全命令、生成的
 > YAML 片段均已实测；DSH 进程内加载需要按 §2.4 重启你的 DSH 后确认（本文档不会替你改 DSH 配置）。
 >
@@ -36,10 +36,10 @@ MCP 进程不是数据写者：所有消息落盘、同步、重试都在本机 
 
 ## 1. 前置条件
 
-- **两台电脑都装含跨机协作的本分支 PM**（桌面版或 CLI 均可，本分支版本号仍为 1.8.0，合并时统一 bump），且都能正常运行。
+- **两台电脑都装含跨机协作的 PM**（桌面版或 CLI 均可；该分支合入 `main` 后版本号为 **1.9.0**，`feat/mac-client` 的 macOS 桌面客户端同样包含跨机协作），且都能正常运行。
 - **只有「数据写者」形态才注册 `instance.json`**：桌面版、或 `node server/server.js` 启动的 CLI 实例。
   > ⚠️ `dsh-plugin-projectmonitor` 的**内嵌副本**（跑在 dsh 进程里的那个 PM）不注册 `instance.json`，
-  > 也不支持跨机协作。MCP 工具提示「ProjectMonitor 未运行」而你确定 dsh 里能看到 PM 界面时，
+  > 也不支持跨机协作。MCP 工具提示「Projennial 未运行」而你确定 dsh 里能看到 PM 界面时，
   > 十有八九就是这种情况 —— 请改用桌面版或 CLI 实例。
 - **Node ≥ 22**（跑 `server/mcp/peer-mcp.js` 与 `server/peer-cli.js` 用）。
   MCP 配置里建议写 node 的**绝对路径**，这样 DSH 从 Finder/桌面图标启动、PATH 不完整时也能拉起 MCP 进程。
@@ -56,7 +56,7 @@ MCP 进程不是数据写者：所有消息落盘、同步、重试都在本机 
 先启动一台 PM（桌面版双击即可，或终端）：
 
 ```bash
-# 在 ProjectMonitor 仓库根目录；--no-browser 只是不自动开浏览器
+# 在 Projennial 仓库根目录；--no-browser 只是不自动开浏览器
 node server/server.js --no-browser
 ```
 
@@ -247,7 +247,7 @@ A 机 Agent：pm_handoff_create { peer, title:"构建 Windows 安装包",
 B 机 Agent：pm_peer_inbox → pm_message_get  // 必须先读全文（含 instructions/acceptance/环境）
 B 机 Agent：执行任务（本地用户/Agent 决定）
 B 机 Agent：pm_handoff_reply { eventId, status:"done",
-             summary:"构建通过，产物 dist/ProjectMonitor-Setup.exe",
+             summary:"构建通过，产物 dist/Projennial-Setup.exe",
              commits:["abc1234"], evidence:{ tests:"api-test 285/285", build:"NSIS ok" } }
                 ↓ 自动同步
 A 机 Agent：pm_peer_inbox → 看到 [done] 回执；核对 evidence
@@ -282,7 +282,7 @@ node server/peer-cli.js sync     # 强制同步一次，看每台对端的结果
 | 现象 | 先看 |
 |---|---|
 | DSH 工具列表里没有 `pm_*` 工具 | ① patch 是否写进**当前使用的 profile**；② 是否**完全重启** DSH；③ `dsh --profile web --dump-config \| grep mcp-projectmonitor-peer` 是否有条目；④ DSH 启动日志里 MCP 连接错误 |
-| 工具报「ProjectMonitor 未运行」 | 桌面版/CLI 实例没启动，或 `instance.json` 没注册（**dsh 内嵌副本不注册**），或 `PM_INSTANCE_FILE` 指向了别的路径。用 `node server/peer-cli.js status` 交叉验证 |
+| 工具报「Projennial 未运行」 | 桌面版/CLI 实例没启动，或 `instance.json` 没注册（**dsh 内嵌副本不注册**），或 `PM_INSTANCE_FILE` 指向了别的路径。用 `node server/peer-cli.js status` 交叉验证 |
 | 工具报 `/api/peer/*` 不存在 / 404 | PM 版本太老，或还没开 peer：`node server/peer-cli.js enable` |
 | `pm_peer_inbox` 一直空 | `pm_peer_status` 看对端是否 `online:false` / `queued` 是否 >0 / `lastError`；确认双方都已 enable 且配对成功 |
 | 发送成功但对端没收到 | 对端离线（排队会自动补发）、Peer 端口不通（防火墙/AP 隔离/不同网段）、`lastError` 有签名/时钟错误 |

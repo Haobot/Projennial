@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * peer-mcp.js —— ProjectMonitor 跨机协作 MCP server（手写 stdio，零第三方依赖）
+ * peer-mcp.js —— Projennial 跨机协作 MCP server（手写 stdio，零第三方依赖）
  *
- * 形态：瘦客户端。不内嵌、不复制 ProjectMonitor 服务，只做两件事：
+ * 形态：瘦客户端。不内嵌、不复制 Projennial 服务，只做两件事：
  *   1. 读全局实例发现文件（~/.projectmonitor/instance.json，可用 PM_INSTANCE_FILE 覆盖）
  *      找到本机常驻的 PM 实例（桌面版 / CLI）；
  *   2. 把 MCP 工具调用代理成对实例 REST API（/api/peer/*）的本机回环 HTTP 请求。
@@ -142,14 +142,14 @@ async function ensureRunning() {
 /** 未运行时的统一指引文案（phase 用于说明具体原因） */
 function notRunningText(run) {
   const why = {
-    'no-record': '本机没有正在运行的 ProjectMonitor 实例（也没有实例记录）',
-    'dead': '上一次运行的 ProjectMonitor 已经退出了',
+    'no-record': '本机没有正在运行的 Projennial 实例（也没有实例记录）',
+    'dead': '上一次运行的 Projennial 已经退出了',
     'unhealthy': '实例进程在，但服务无响应：' + (run.detail || '')
   }[run.phase] || run.detail || '原因未知';
-  return 'ProjectMonitor 未运行 —— ' + why + '。\n'
+  return 'Projennial 未运行 —— ' + why + '。\n'
     + '启动方式（任选其一）：\n'
-    + '  1. 打开桌面版 ProjectMonitor（托盘常驻，推荐）；\n'
-    + '  2. 在 ProjectMonitor 仓库执行：node server/server.js --no-browser\n'
+    + '  1. 打开桌面版 Projennial（托盘常驻，推荐）；\n'
+    + '  2. 在 Projennial 仓库执行：node server/server.js --no-browser\n'
     + '启动后重试本工具即可；实例发现文件：' + instanceFile() + '\n'
     + '若 PM 已在运行但工具提示 /api/peer/* 不存在：请在 PM 主机执行 '
     + 'node server/peer-cli.js enable 开启跨机协作，并确认 PM 版本支持 LAN Peer。';
@@ -160,7 +160,7 @@ async function callApi(opts) {
   const run = await ensureRunning();
   if (!run.ok) return { isError: true, text: notRunningText(run) };
   const r = await httpRequest({ method: opts.method || 'GET', port: run.port, path: opts.path, body: opts.body });
-  if (r.error) return { isError: true, text: '调用本机 ProjectMonitor 失败：' + r.error };
+  if (r.error) return { isError: true, text: '调用本机 Projennial 失败：' + r.error };
   if (r.json && r.json.ok === true) {
     // 返回本机 REST 的完整响应信封（{ok:true,data}），与 CLI --json / 其他 PM 接口保持一致
     const data = r.json.data === undefined ? null : r.json.data;
@@ -171,7 +171,7 @@ async function callApi(opts) {
   if (r.status === 404) {
     hint = '（本机 PM 可能不支持跨机协作，或尚未开启 peer（/api/peer/*）；可执行 node server/peer-cli.js enable）';
   }
-  return { isError: true, text: 'ProjectMonitor 返回错误：' + err + hint };
+  return { isError: true, text: 'Projennial 返回错误：' + err + hint };
 }
 
 // ---------------- 参数校验（工具入参来自模型，必须当不可信输入处理） ----------------
@@ -349,7 +349,7 @@ async function toolSyncNow(args) {
 const TOOLS = [
   {
     name: 'pm_peer_status',
-    description: '查看本机 ProjectMonitor 的跨机协作状态：开关、本机节点、Peer 端口与每个对端的在线/未读/待发送/最近同步/指纹。排查任何 pm_* 工具失败时先调它。',
+    description: '查看本机 Projennial 的跨机协作状态：开关、本机节点、Peer 端口与每个对端的在线/未读/待发送/最近同步/指纹。排查任何 pm_* 工具失败时先调它。',
     inputSchema: { type: 'object', properties: {} },
     run: toolPeerStatus
   },
@@ -454,7 +454,7 @@ function sendError(id, code, message, data) {
 }
 
 const INSTRUCTIONS = [
-  '你是跨机协作小组的一员。ProjectMonitor 提供 pm_* 工具，经本机 PM 服务与另一台电脑上的 Agent 收发消息和交接。',
+  '你是跨机协作小组的一员。Projennial 提供 pm_* 工具，经本机 PM 服务与另一台电脑上的 Agent 收发消息和交接。',
   '规则：',
   '1. 会话开始或收到提醒时，先 pm_peer_status 看在线状态，再 pm_peer_inbox 查未读。',
   '2. 收到 handoff.request 必须先 pm_message_get 读全文与渲染后的提示词；不要只凭摘要动手。',

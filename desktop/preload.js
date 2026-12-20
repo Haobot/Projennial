@@ -17,6 +17,20 @@
 
 const { contextBridge, ipcRenderer } = require('electron');
 
+/**
+ * macOS 桌面壳标记：主进程用了无边框标题栏（titleBarStyle: hiddenInset），
+ * 红绿灯悬浮在页面左上角。这一行只加 DOM 类，不暴露任何能力；
+ * theme.css 里的 .pm-mac 规则据此给侧栏顶部让位、并划出窗口拖拽区。
+ * 浏览器访问、Windows/Linux 桌面版都拿不到这个类，界面保持原样。
+ */
+function markMacShell() {
+  try { document.documentElement.classList.add('pm-mac'); } catch (e) { }
+}
+if (process.platform === 'darwin') {
+  if (document.documentElement) markMacShell();
+  else window.addEventListener('DOMContentLoaded', markMacShell, { once: true });
+}
+
 contextBridge.exposeInMainWorld('pmDesktop', {
   /** 是否运行在桌面壳内 —— 前端据此决定走 IPC 还是走服务端接口 */
   isDesktop: true,

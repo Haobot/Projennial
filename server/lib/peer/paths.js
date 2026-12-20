@@ -30,7 +30,7 @@ const SAFE_PEER_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const FILE_MODE = 0o600;
 
 /**
- * ProjectMonitor 用户主目录（身份/配对文件的默认父目录）。
+ * Projennial 用户主目录（身份/配对文件的默认父目录）。
  * 允许 PM_HOME 覆盖（测试/多实例隔离用），默认 ~/.projectmonitor。
  */
 function homeDir() {

@@ -1472,3 +1472,20 @@ body.nav-order-saving .nav-grip { pointer-events: none; opacity: .45; }
   .tab-item span:not(.nav-badge) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.1; }
   .tab-item .nav-badge { top: 3px; right: 6px; min-width: 15px; height: 15px; line-height: 15px; font-size: 9px; padding: 0 4px; }
 }
+
+/* ================= 桌面壳：macOS 无边框标题栏适配 ================= */
+/* 仅 Electron 桌面壳在 macOS 上会由 desktop/preload.js 给 <html> 加 .pm-mac；
+   浏览器访问、Windows/Linux 桌面版都加不到，因此这些规则不影响网页版样式。
+   hiddenInset 模式下红绿灯悬浮在页面左上角：侧栏顶部让出 46px，
+   侧栏空白处作为窗口拖拽区（导航项/状态胶囊恢复成可点击，不被拖拽吞掉）。 */
+.pm-mac .sidebar {
+  padding-top: 46px;
+  -webkit-app-region: drag;
+}
+.pm-mac .sidebar .nav-item,
+.pm-mac .sidebar .pill {
+  -webkit-app-region: no-drag;
+}
+.pm-mac .sidebar .brand { -webkit-app-region: drag; }
+
+/* 顶部红绿灯区域不遮挡可点内容：窗口最小宽度 960，始终是桌面布局，不需要移动端补丁 */

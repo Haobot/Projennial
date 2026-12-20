@@ -36,6 +36,22 @@ npm install                  # 只装构建期工具（electron / electron-build
 npm run dist                 # 产出 dist/Projennial-Setup-2.0.0.exe
 ```
 
+**macOS 构建与安装：**
+
+```bash
+npm install
+npm run icons:mac     # 可选：重新生成 icon.icns / 菜单栏模板图（需 Pillow + numpy）
+npm run dist:mac      # 产出 dist/Projennial-2.0.0-arm64.dmg + .zip
+npm run dist:mac:x64  # Intel Mac（默认只打 Apple Silicon / arm64）
+```
+
+打开 dmg，把 **Projennial** 拖进「应用程序」即可。macOS 版同样**无需安装 Node**；关窗后驻留菜单栏（不退出进程），
+`⌘Q` 退出，点 Dock 图标唤回窗口，开机自启走系统登录项（静默启动不弹窗）。
+
+> macOS 版未做 Developer ID 签名与公证：本机构建产物可直接运行；从浏览器/网盘传过去的包首次打开需右键「打开」，
+> 或 `xattr -dr com.apple.quarantine /Applications/Projennial.app`。数据位置、菜单差异、故障排查见
+> [docs/10-Mac客户端.md](docs/10-Mac客户端.md)。
+
 **安装包特性：**
 
 | 能力 | 说明 |
@@ -59,6 +75,9 @@ npm run dist                 # 产出 dist/Projennial-Setup-2.0.0.exe
 ```
 
 > **从开发目录迁移**：托盘菜单 →「导入旧数据…」→ 选中 `Projennial\data` 目录（或它的上一级）→ 自动复制并重启。
+
+> macOS 对应位置为 `~/Library/Application Support/Projennial/`（目录结构相同）；跨机身份与实例发现文件另在
+> `~/.projectmonitor/`。完整说明见 [docs/10-Mac客户端.md](docs/10-Mac客户端.md) §3。
 >
 > 导入是**覆盖写**，所以会先把 `data\` 整目录快照到 `import-backups\<时间戳>\` 并逐个校验字节数，**校验不过就中止导入、一个字节都不改**；
 > 导入完成后的弹窗里有「打开备份目录」按钮，可一键定位这份快照。
@@ -309,7 +328,7 @@ dsh web               # 重启 dsh；重启后**侧栏底部**会出现 Projenni
 Projennial/
 ├── desktop/         桌面壳（Electron 主进程）
 │   ├── main.js      单实例 / 托盘 / 窗口 / 开机自启 / 数据导入
-│   └── build/       打包用图标（icon.ico 多尺寸 + tray.ico）
+│   └── build/       打包用图标（Windows：icon.ico + tray.ico；macOS：icon.icns + trayTemplate*.png + entitlements.mac.plist）
 ├── server/          本地服务（零依赖 Node）
 │   ├── server.js    入口：CLI 与可嵌入 createServer() 双模式
 │   └── lib/         csv / store / scanner / discover / git / prompt / dispatcher / scheduler / architect / queueEval / analyzer / rulesync / memory / inspiration
@@ -318,7 +337,7 @@ Projennial/
 │   └── theme.css    液态玻璃设计系统 + 7 套主题（含年轮品牌主题）
 ├── brand/projennial/ 品牌资料：BRAND-BOOK.md（最终口径）、成图、叙事页与生成工具（只读依据，不参与运行时）
 ├── dsh-plugin-projennial/  DeepSeek Harness 插件（侧栏入口 + 滑出抽屉 + 内嵌 pm/ 生成副本）
-├── tools/           构建辅助脚本（make-brand-icons.py 生成品牌图标；make-icons.py 生成桌面图标；sync-dsh-plugin.js 同步 dsh 插件内嵌副本）
+├── tools/           构建辅助脚本（make-brand-icons.py 生成品牌图标；make-icons.py 生成桌面图标；make-mac-icons.py 生成 macOS 图标；sync-dsh-plugin.js 同步 dsh 插件内嵌副本）
 ├── docs/            方案与界面设计文档（MD）
 ├── tests/           测试（api-test.js 接口 / inspiration-unit.js 灵感逻辑与 DSH 桥 / desktop-embed.js 嵌入契约 / desktop-main-smoke.js 主进程无 GUI 冒烟 / copy-prompt-e2e.js 复制提示词端到端 / web-smoke.js 前端 DOM 仿真 / memory-smoke.js 记忆盘点 / brand-check.js 品牌口径）
 ├── data/            CSV 数据（默认不入库，见 .gitignore 说明）
@@ -456,6 +475,10 @@ npm run test:copy-prompt
 
 `api-test.js` 共 40 节：健康检查、启动引导、设置读写、项目 CRUD、路径校验、扫描引擎、提交检索、并发去重、任务与提示词、派发执行、夜间调度、总览仪表盘、数据导出、清理、异常路径、AI Harness 探测、Harness 选用、会话 ID、端到端回写、目录扫描导入、扫描结论生成、系统目录选择器、扫描器排除规则、调度器失败上报、目标队列、项目分析、规则同步纯函数、规则同步端到端（沙箱 HOME，不触碰真实 `~/.claude` `~/.codebuddy` `~/.zcode`）、记忆盘点（只读总览/扫描/详情/404/cap）、记忆库（CRUD/纳管/项目视角/导出）、记忆分发（预览/确认写入/漂移检测/来源缓存）、建议决策与移除分发、体检趋势与规则库桥接、灵感捕捉（隔离实例 + 注入假 DSH AI）。
 
+> macOS 打包与真机验收：`npm run dist:mac` 后可直接运行 `dist/mac-arm64/Projennial.app`；
+> `node tests/desktop-main-smoke.js` 在 macOS 上会额外跑标题栏 / 菜单栏模板图 / 应用菜单 / Dock 激活 /
+> 登录项静默启动 / mac 打包配置断言。完整命令与清单见 [docs/10-Mac客户端.md](docs/10-Mac客户端.md)。
+
 > 测试会真实写 CSV、跑 git 与扫描。若本机已有正在使用的实例，建议另起一个「独立端口 + 独立数据目录」的实例再跑（`tests/api-test.js` 支持传端口），避免动到在用数据。
 
 **「复制提示词」端到端用例（`tests/copy-prompt-e2e.js`，77 项）**：用 Electron 开真实窗口，从主进程 `clipboard.readText()` 读**系统剪贴板**，对 5 个入口（任务抽屉 / 队列卡片 / 队列评估弹窗 / 架构分析 / 项目分析）逐个点击断言——无需按 Ctrl+C、剪贴板等于提示词原文、toast 含「已复制到剪贴板」。另按 DSH 抽屉的真实结构搭「顶层 → `/pm/?embed=1` 包装页 → 内嵌服务」跨源双层 iframe：有 `allow="clipboard-write"` 时 Clipboard API 直接成功；故意不授权时 `navigator.clipboard.writeText` 被 Permissions Policy 拒绝，仍由 `copyText()` 的 `execCommand('copy')` 回退直接写入。**不能用 headless Chromium 验「系统剪贴板」**——headless 的剪贴板是进程内的，`writeText` 返回成功、toast 也显示已复制，但系统剪贴板根本没变。用例自带隔离实例，跑完清理临时目录并还原系统剪贴板原内容；需要可交互的桌面会话（运行时会短暂弹出真实窗口）。
@@ -466,7 +489,7 @@ npm run test:copy-prompt
 
 这个测试给 `require('electron')` 注入一份假实现，在纯 Node 里把 `main.js` 完整加载并触发 `bootstrap`，把窗口创建、图标解析、托盘菜单构建、每个菜单项的回调全部走一遍。任何未定义标识符都会变成一次 `onFatal` → `dialog.showErrorBox`，被测试捕获。**GUI 相关的代码改动，务必跑它。**
 
-当前 **51 项**，除「回调不抛错」之外还钉住这些容易静默失效的点：
+当前在 macOS 上 **95 项**（含约 40 项 macOS 专用断言；Windows/Linux 上这些分支自动跳过、项数会少一些），除「回调不抛错」之外还钉住这些容易静默失效的点：
 
 | 断言组 | 守住什么 |
 |---|---|
@@ -477,6 +500,8 @@ npm run test:copy-prompt
 | 导入旧数据 | 备份失败必须中止且**目标一个字节不改**；正常导入必须留下「导入前」快照；空目录不留空备份 |
 | 生命周期 | `before-quit` 能优雅收尾并真正退出 |
 | 次级实例（子进程） | 单实例锁被挡下时**不留下 `.starting` 标记**污染下次启动 |
+| macOS 桌面壳 | 无边框标题栏/红绿灯让位、菜单栏模板图（含 @2x）、应用菜单、Dock `activate`、登录项静默启动、窗口被销毁后能重建、`build.mac` 打包配置与图标资产 |
+| 窗口重建 | 窗口被异常销毁（渲染进程崩溃/脚本 `window.close()`）后，托盘/Dock 唤回能**重建窗口**而不是永远无窗口 |
 
 > 两处细节值得记：**asar 在 Windows 下用反斜杠**（`\desktop\preload.js`），断言要先归一化，否则写出恒为假的检查；
 > 导入相关的用例用 `zz_` 前缀的**探针文件名**，因为 `userData\data` 同时被内嵌服务当表目录使用，
@@ -503,7 +528,7 @@ A：服务没启动。在项目目录执行 `node server/server.js`。
 A：命令行版会自动在 8787-8791 范围内顺延找空闲端口，实际端口看启动日志。桌面版则把端口交给系统分配（`port: 0`），不会冲突。
 
 **Q：桌面版的数据在哪？和开发目录的是一份吗？**
-A：不是同一份。桌面版数据在 `%APPDATA%\Projennial\`，开发目录是项目根下的 `data/`。用托盘菜单「导入旧数据…」可从开发目录迁移过去。
+A：不是同一份。桌面版 Windows 数据在 `%APPDATA%\Projennial\`（macOS 为 `~/Library/Application Support/Projennial/`），开发目录是项目根下的 `data/`。用托盘菜单「导入旧数据…」可从开发目录迁移过去。
 
 **Q：导入旧数据把现有数据盖掉了，能撤回吗？**
 A：能。每次导入前都会把目标目录**整目录快照**到 `%APPDATA%\Projennial\import-backups\<时间戳>\`，
@@ -525,7 +550,7 @@ A：设置 → AI 派发，填 OpenAI 兼容的 API 地址 + 模型名 + Key 即
 
 ## 跨机协作（MVP）
 
-两台电脑上的 ProjectMonitor 配对后可以互发消息与**交接包**，让两边的 Agent（DSH / ZCode / CLI）协作完成
+两台电脑上的 Projennial 配对后可以互发消息与**交接包**，让两边的 Agent（DSH / ZCode / CLI）协作完成
 「Mac 改完 → Windows 构建验证 → 回执」这类跨平台任务。跨机链路零第三方依赖：专用端口 +
 一次性配对码 + X25519 派生密钥 + HMAC-SHA256 签名 + append-only 事件日志（离线排队、重连补发、幂等去重）。
 

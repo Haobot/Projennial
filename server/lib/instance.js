@@ -2,7 +2,7 @@
  * instance.js —— 实例发现文件（instance.json）
  *
  * 「独立实例 + 瘦插件」架构的地基（见 docs/07-ZCode插件与实例发现.md）：
- * ProjectMonitor 只由一个常驻实例（桌面版 / CLI）持有数据与写权，
+ * Projennial 只由一个常驻实例（桌面版 / CLI）持有数据与写权，
  * 各开发工具的插件（ZCode、未来的其他宿主）通过这份文件发现它、连上它。
  *
  * 文件位置固定、与 baseDir 无关（发现方不可能知道对方的 baseDir）：

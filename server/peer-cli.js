@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * peer-cli.js —— ProjectMonitor 跨机协作命令行（零依赖，降级/无 UI 入口）
+ * peer-cli.js —— Projennial 跨机协作命令行（零依赖，降级/无 UI 入口）
  *
  * 形态：瘦客户端，与 MCP server 同一套「实例发现 → 本机 REST」约定：
  *   读 ~/.projectmonitor/instance.json（PM_INSTANCE_FILE 可覆盖）→ 找到本机常驻 PM 实例
@@ -111,14 +111,14 @@ async function discover() {
 /** 未运行指引（stderr） */
 function printNotRunning(run) {
   const why = {
-    'no-record': '本机没有正在运行的 ProjectMonitor 实例（也没有实例记录）',
-    'dead': '上一次运行的 ProjectMonitor 已经退出了',
+    'no-record': '本机没有正在运行的 Projennial 实例（也没有实例记录）',
+    'dead': '上一次运行的 Projennial 已经退出了',
     'unhealthy': '实例进程在，但服务无响应：' + (run.detail || '')
   }[run.phase] || run.detail || '原因未知';
-  err('ProjectMonitor 未运行 —— ' + why + '。');
+  err('Projennial 未运行 —— ' + why + '。');
   err('启动方式（任选其一）：');
-  err('  1. 打开桌面版 ProjectMonitor（托盘常驻，推荐）；');
-  err('  2. 在 ProjectMonitor 仓库执行：node server/server.js --no-browser');
+  err('  1. 打开桌面版 Projennial（托盘常驻，推荐）；');
+  err('  2. 在 Projennial 仓库执行：node server/server.js --no-browser');
   err('实例发现文件：' + instanceFile());
   err('启动后重试本命令。');
 }
@@ -132,13 +132,13 @@ const err = (s) => { try { process.stderr.write(String(s) + '\n'); } catch (e) {
  */
 async function callApi(method, apiPath, body) {
   const run = await discover();
-  if (!run.ok) return { ok: false, notRunning: run, error: 'ProjectMonitor 未运行' };
+  if (!run.ok) return { ok: false, notRunning: run, error: 'Projennial 未运行' };
   const r = await httpRequest({ method, port: run.port, path: apiPath, body });
-  if (r.error) return { ok: false, error: '调用本机 ProjectMonitor 失败：' + r.error };
+  if (r.error) return { ok: false, error: '调用本机 Projennial 失败：' + r.error };
   if (r.json && r.json.ok === true) return { ok: true, data: r.json.data === undefined ? null : r.json.data };
   let msg = (r.json && (r.json.error || r.json.msg)) || ('HTTP ' + r.status);
   if (r.status === 404) msg += '（本机 PM 可能不支持跨机协作，或尚未开启 peer；先执行 node server/peer-cli.js enable）';
-  return { ok: false, error: 'ProjectMonitor 返回错误：' + msg, status: r.status };
+  return { ok: false, error: 'Projennial 返回错误：' + msg, status: r.status };
 }
 
 /** 统一处理失败：未运行给指引；否则打印错误。返回是否已处理 */
@@ -264,7 +264,7 @@ async function cmdStatus(flags) {
   const d = r.data || {};
   if (flags.json) { out(JSON.stringify(d, null, 2)); return; }
   const node = d.node || {};
-  out('ProjectMonitor 跨机协作');
+  out('Projennial 跨机协作');
   out('  开关：' + (d.enabled ? '已开启' : '已关闭'));
   if (node.nodeId) out('  本机：' + (node.name || '?') + '（' + node.nodeId + '，' + (node.platform || '?') + '）');
   if (d.port) out('  监听：0.0.0.0:' + d.port + (d.listening ? '（运行中）' : '（未监听）'));
@@ -534,7 +534,7 @@ function buildMcpConfig(data) {
 function renderMcpYaml(cfg) {
   const c = cfg.entry.config;
   const lines = [
-    '# ProjectMonitor 跨机协作 MCP（projectmonitor-peer）',
+    '# Projennial 跨机协作 MCP（projectmonitor-peer）',
     '# 把下面条目追加到 DSH profile 的 cordis.patch.yml 顶层数组末尾：',
     '#   ~/.dsh/profiles/web/cordis.patch.yml（desktop 版为 ~/.dsh/profiles/desktop/cordis.patch.yml）',
     '# 然后重启 dsh。工具会以 mcp__projectmonitor__pm_peer_status 等名字出现。',
@@ -582,7 +582,7 @@ async function cmdMcpConfig(flags) {
 
 function usage() {
   const lines = [
-    'ProjectMonitor 跨机协作 CLI（projectmonitor-peer-cli）',
+    'Projennial 跨机协作 CLI（projectmonitor-peer-cli）',
     '',
     '用法：node server/peer-cli.js <命令> [参数] [--json]',
     '',
