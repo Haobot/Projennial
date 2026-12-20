@@ -364,7 +364,8 @@ window.__ModuleLoader__.load({
       close: 'M6.5 6.5l11 11M17.5 6.5l-11 11',
       pull: 'M14.5 6l-6 6 6 6',
       lock: 'M7 11h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
-      unlock: 'M7 11h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM8.5 11V8a3.5 3.5 0 0 1 6.7-1.4'
+      unlock: 'M7 11h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM8.5 11V8a3.5 3.5 0 0 1 6.7-1.4',
+      feedback: 'M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z'
     };
     /** 图标按钮：文字换成图标，但 title / aria-label 保留，悬停有说明、读屏也认得出 */
     function IconBtn(props) {
@@ -542,6 +543,21 @@ window.__ModuleLoader__.load({
       const frameUrl = PM_URL + '?embed=1&_=' + s.nonce;
       const toggleMode = () => setState({ mode: docked ? 'float' : 'dock', open: true, full: false });
 
+      // 顶栏「反馈」：通知内嵌页切到反馈视图（内页跨源，只能经 postMessage）。
+      // 内页刚打开还没加载完时没有 bridgeInnerWin，短轮询等到它出现再发。
+      const openFeedback = () => {
+        let tries = 0;
+        const send = () => {
+          try {
+            if (!bridgeInnerWin) return false;
+            bridgeInnerWin.postMessage({ source: BRIDGE_SOURCE, type: 'pm:open-feedback' }, '*');
+            return true;
+          } catch (e) { return false; }
+        };
+        if (send()) return;
+        const t = setInterval(() => { if (send() || ++tries >= 20) clearInterval(t); }, 300);
+      };
+
       return h('div', {
         className: docked ? 'pm-dock' : 'pm-drawer',
         role: 'complementary',
@@ -570,6 +586,7 @@ window.__ModuleLoader__.load({
               h('path', { d: ICONS[docked ? 'unlock' : 'lock'] })),
             h('span', null, docked ? L('解锁', 'Unlock') : L('锁定', 'Lock'))
           ),
+          h(IconBtn, { icon: 'feedback', title: L('反馈建议', 'Send feedback'), onClick: openFeedback }),
           h(IconBtn, { icon: 'refresh', title: L('重新加载内嵌界面', 'Reload the embedded interface'),
             onClick: () => setState({ nonce: state.nonce + 1 }) }),
           h(IconBtn, { icon: 'external', title: L('在新标签页打开完整界面', 'Open the full interface in a new tab'), href: PM_URL }),

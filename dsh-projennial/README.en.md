@@ -16,7 +16,8 @@ Embed **Projennial · 年轮** as a plugin in the [DeepSeek Harness](https://git
 - Adds a **Projennial · 年轮** entry at the **bottom of the sidebar, above the settings button** (年轮 p icon; when the sidebar is collapsed to a 56px rail only the icon is shown;
   in the wide sidebar it shows the icon + “Projennial · 年轮” + an embedded-service health dot)
 - Clicking it slides a **drawer out from the right edge**, containing the full interface; the drawer is an overlay and does not squeeze the conversation area
-- The drawer's top bar has **four icon buttons** (taking up no text width): refresh (rebuild the iframe) / open in a new tab / fullscreen (click again to restore) / close.
+- The drawer's top bar has **five icon buttons** (taking up no text width): send feedback (switch the embedded page to the Feedback view and focus the input) / refresh (rebuild the iframe) / open in a new tab / fullscreen (click again to restore) / close.
+- **User feedback**: the Feedback view accepts suggestions and shows the local feedback inbox (source + submission time + content) stored in `data/feedback.csv`; anonymous, no sign-in, and explicit inline + toast errors on failure.
   Hover shows a Chinese tooltip; the `aria-label` is kept, so screen readers can recognize them
 - **Clicking anywhere outside the drawer collapses it automatically** (both the conversation area on the left and the sidebar count); operating inside the 年轮 interface **will not** close it by accident —
   clicks in the iframe do not bubble to the outer document

@@ -111,6 +111,8 @@ const SCHEMA = {
   project_notes: [
     'id', 'project_id', 'title', 'content', 'source_inspiration_id', 'created_at', 'updated_at'
   ],
+  // 用户反馈（v2.1）：插件 / 网页端提交的使用建议，匿名、只存正文与来源
+  feedback: ['id', 'content', 'source', 'created_at'],
   settings: ['key', 'value', 'updated_at']
 };
 
@@ -133,6 +135,7 @@ const TABLE_FILE = {
   inspirations: 'inspirations.csv',
   inspiration_items: 'inspiration_items.csv',
   project_notes: 'project_notes.csv',
+  feedback: 'feedback.csv',
   settings: 'settings.csv'
 };
 

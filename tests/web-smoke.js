@@ -146,6 +146,7 @@ function defaultRoute(url) {
   if (u.startsWith('/api/memory/projects')) return { data: { ok: true, data: { items: [{ id: 'p1', name: '示例项目', displayPath: '~/p1', libraryCount: 1, zcodeMemoryCount: 2, sessionCounts: { dsh: 3, kimi: 1 }, locations: [{ id: 'project-agents', label: '项目 AGENTS.md', path: '~/p1/AGENTS.md', exists: true, itemCount: 2 }, { id: 'project-trae-rules', label: 'TRAE 工作区规则', path: '~/p1/.trae/rules', exists: false, itemCount: 0 }], libraryItems: [{ id: 'lib1', title: '提交前必须跑全量测试', kind: 'instruction', status: 'active', enabled: '1' }] }], tools: [] } } };
   if (u.startsWith('/api/memory/overview') || u.startsWith('/api/memory/scan')) return { data: { ok: true, data: MEMORY } };
   if (u.startsWith('/api/memory/items/')) return { data: { ok: true, data: Object.assign({}, MEMORY.items[0], { body: '# 提交与推送\n\n正文内容' }) } };
+  if (u.startsWith('/api/feedback')) return { data: { ok: true, data: { items: [], total: 0 } } };
   if (u.startsWith('/api/settings')) return { data: { ok: true, data: SETTINGS } };
   if (u.startsWith('/api/night/runs')) return { data: { ok: true, data: [] } };
   if (u.startsWith('/api/peer/status')) return { data: { ok: true, data: {
@@ -343,8 +344,8 @@ async function waitFor(fn, ms) {
 
 (async () => {
   // ---------- 1. 九个视图渲染冒烟 ----------
-  console.log('\n── 1. 十二个视图渲染冒烟 ──');
-  const views = ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'settings'];
+  console.log('\n── 1. 十三个视图渲染冒烟 ──');
+  const views = ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'feedback', 'settings'];
   for (const v of views) {
     globalErrors.length = 0;
     const env = makeEnv({ search: '?view=' + v });
@@ -815,6 +816,177 @@ async function waitFor(fn, ms) {
     check('未识别到项目时没有未处理异常', globalErrors.length === 0, globalErrors[0]);
   }
 
+  // ---------- 8. 用户反馈（v2.1）：入口 / 提交 / 失败提示 / 重试 ----------
+  console.log('\n── 8. 用户反馈：入口 / 提交 / 失败提示 ──');
+  {
+    globalErrors.length = 0;
+    const fbList = [{ id: 'fb0', content: '已有反馈：任务页筛选后列表会闪一下', source: 'web', created_at: '2026-12-20 12:00:00' }];
+    const fbPosts = [];
+    let fbFail = false;
+    let fbSeq = 1;
+    const fbRoute = (u, init) => {
+      if (u === '/api/feedback' && init && init.method === 'POST') {
+        let b = {};
+        try { b = JSON.parse(init.body); } catch (e) { }
+        fbPosts.push(b);
+        if (fbFail) return { status: 400, data: { ok: false, error: '反馈内容不能超过 2000 个字符' } };
+        const row = { id: 'fb' + (++fbSeq), content: b.content, source: b.source || 'web', created_at: '2026-12-21 04:30:00' };
+        fbList.unshift(row);
+        return { data: { ok: true, data: row } };
+      }
+      if (u.startsWith('/api/feedback')) return { data: { ok: true, data: { items: fbList.slice(), total: fbList.length } } };
+      return defaultRoute(u, init);
+    };
+    const env = makeEnv({ search: '?view=feedback', route: fbRoute });
+    run(env);
+    await waitFor(() => { const h = env.registry.get('view-feedback'); return h && h.innerHTML.includes('已有反馈'); }, 4000);
+    let html = env.registry.get('view-feedback').innerHTML;
+    check('反馈入口：导航含 feedback，视图有输入框 #fbContent 与提交按钮 #btnFbSubmit',
+      HTML_SRC.includes('data-view="feedback"') && html.includes('id="fbContent"') && html.includes('id="btnFbSubmit"'));
+    check('反馈列表渲染已提交内容与时间', html.includes('已有反馈：任务页筛选后列表会闪一下') && html.includes('2026-12-20 12:00:00'));
+    check('反馈正文标记 data-i18n-skip（英文界面不误翻用户内容）', html.includes('fb-item-content') && html.includes('data-i18n-skip'));
+    check('内嵌页监听 DSH 顶栏的 pm:open-feedback 并切到反馈视图', APP_SRC.includes("d.type === 'pm:open-feedback'") && APP_SRC.includes("switchView('feedback')"));
+    check('DSH 抽屉 hold 的文字判定包含反馈草稿 #fbContent', APP_SRC.includes("document.getElementById('fbContent')") && APP_SRC.includes('state.feedback.draft'));
+
+    const ta = env.registry.get('fbContent');
+    ta.value = '  建议增加一个导出按钮  ';
+    fire(env, 'input', { target: ta });
+    await sleep(20);
+    check('输入反馈实时更新字数', env.registry.get('fbCount').textContent === String(ta.value.length), env.registry.get('fbCount').textContent);
+
+    const fbBtn = () => ({ closest: (sel) => (sel === '#btnFbSubmit' ? {} : null) });
+    fire(env, 'click', { target: fbBtn(), preventDefault() {} });
+    await waitFor(() => fbPosts.length === 1, 3000);
+    await sleep(40);
+    check('点击提交：POST /api/feedback 携带去空白内容与来源',
+      fbPosts.length === 1 && fbPosts[0].content === '建议增加一个导出按钮' && fbPosts[0].source === 'web', JSON.stringify(fbPosts));
+    html = env.registry.get('view-feedback').innerHTML;
+    check('提交成功后列表立即出现新反馈（时间 + 内容）', html.includes('建议增加一个导出按钮') && html.includes('2026-12-21 04:30:00'));
+    check('提交成功后清空输入框', env.registry.get('fbContent').value === '' && /<textarea[^>]*id="fbContent"[^>]*>\s*<\/textarea>/.test(html));
+    check('提交成功 toast 提示', env.htmlLog.some(x => x.html.includes('反馈已提交')));
+
+    const ta2 = env.registry.get('fbContent');
+    ta2.value = '这条会提交失败';
+    fire(env, 'input', { target: ta2 });
+    fbFail = true;
+    fire(env, 'click', { target: fbBtn(), preventDefault() {} });
+    await waitFor(() => fbPosts.length === 2, 3000);
+    await sleep(40);
+    html = env.registry.get('view-feedback').innerHTML;
+    check('提交失败显示明确错误提示（行内 + toast）',
+      html.includes('id="fbError"') && html.includes('提交失败：反馈内容不能超过 2000 个字符')
+      && env.htmlLog.some(x => x.html.includes('提交失败：反馈内容不能超过 2000 个字符')), html.slice(0, 200));
+    check('提交失败保留用户已输入内容（可重试）', html.includes('这条会提交失败'));
+
+    fbFail = false;
+    fire(env, 'click', { target: fbBtn(), preventDefault() {} });
+    await waitFor(() => fbPosts.length === 3, 3000);
+    await sleep(40);
+    html = env.registry.get('view-feedback').innerHTML;
+    check('失败后重试成功并追加列表', fbPosts.length === 3 && fbPosts[2].content === '这条会提交失败' && html.includes('这条会提交失败') && !html.includes('id="fbError"'));
+
+    fire(env, 'click', { target: fbBtn(), preventDefault() {} });
+    await sleep(60);
+    check('空内容不发请求且显示明确提示', fbPosts.length === 3 && env.htmlLog.some(x => x.html.includes('反馈内容不能为空')));
+    check('反馈视图测试无未处理异常', globalErrors.length === 0, globalErrors[0]);
+  }
+
+  // ---------- 9. 热点项目：激活后持久化，跨标签 / 重载 / 重启恢复 ----------
+  console.log('\n── 9. 热点项目：激活后持久化 ──');
+  const hotSelected = (env, view, selId) => {
+    const host = env.registry.get('view-' + view);
+    const html = host ? host.innerHTML : '';
+    const m = new RegExp('<select[^>]*id="' + selId + '"[^>]*>([\\s\\S]*?)</select>').exec(html);
+    if (!m) return '';
+    const sm = /<option value="([^"]*)" selected>/.exec(m[1]);
+    return sm ? sm[1] : '';
+  };
+  {
+    globalErrors.length = 0;
+    const aiInfo = { available: true, channel: 'dsh', provider: 'deepseek', model: 'mock', label: 'DSH · mock', reason: '' };
+    const settingsPosts = [];
+    const route = (u, init) => {
+      if (u === '/api/inspirations' && init && init.method === 'POST') {
+        const body = JSON.parse(init.body);
+        const pid = String(body.text).indexOf('第二个项目') >= 0 ? 'p2' : 'p1';
+        return { data: { ok: true, data: { record: { id: 'hrec1', raw_text: body.text, status: 'done', summary: 's' },
+          items: [{ id: 'hi1', inspiration_id: 'hrec1', project_id: pid, kind: 'note', title: '热点归档 ' + pid, detail: 'd', target_id: '' }] } } };
+      }
+      if (u.startsWith('/api/inspirations')) return { data: { ok: true, data: { records: [], ai: aiInfo } } };
+      if (u.startsWith('/api/notes')) return { data: { ok: true, data: [] } };
+      if (u === '/api/settings' && init && init.method === 'POST') { settingsPosts.push(JSON.parse(init.body)); return { data: { ok: true, data: SETTINGS } }; }
+      return defaultRoute(u, init);
+    };
+    const env = makeEnv({ search: '?view=inspiration', route });
+    run(env);
+    await waitFor(() => env.registry.get('insProject'), 4000);
+    check('热点项目测试初始选中第一个项目 p1', insSelectedProject(env) === 'p1', insSelectedProject(env));
+
+    fire(env, 'input', { target: { id: 'insText', value: '第二个项目：热点项目持久化测试' } });
+    clickInsSubmit(env);
+    await waitFor(() => insSelectedProject(env) === 'p2', 4000);
+    await sleep(40);
+    check('自动识别激活 p2 后归档区切到 p2', insSelectedProject(env) === 'p2', insSelectedProject(env));
+    check('激活后 localStorage 写入 pm_hot_project = p2',
+      env.sandbox.localStorage.getItem('pm_hot_project') === 'p2', env.sandbox.localStorage.getItem('pm_hot_project'));
+    check('激活后服务端 settings 收到 hot_project_id = p2',
+      settingsPosts.some((b) => b.hot_project_id === 'p2'), JSON.stringify(settingsPosts));
+
+    // 项目归档区三个分类标签（Bug 追踪 / ToDo 执行 / 备注信息）切换后仍以 p2 为当前项目
+    fire(env, 'click', { target: { closest: (sel) => (sel === '[data-ins-tab]' ? { getAttribute: () => 'todo' } : null) }, preventDefault() {} });
+    await sleep(30);
+    fire(env, 'click', { target: { closest: (sel) => (sel === '[data-ins-tab]' ? { getAttribute: () => 'bug' } : null) }, preventDefault() {} });
+    await sleep(30);
+    check('切换归档分类标签再返回，仍选中最近激活的 p2', insSelectedProject(env) === 'p2', insSelectedProject(env));
+
+    // 浮窗隐藏会卸载 iframe → 重开等于整页重载：仅带 localStorage 重新跑一次
+    const envReload = makeEnv({ search: '?view=inspiration', route, ls: { pm_hot_project: env.sandbox.localStorage.getItem('pm_hot_project') } });
+    run(envReload);
+    await waitFor(() => envReload.registry.get('insProject'), 4000);
+    await waitFor(() => insSelectedProject(envReload) === 'p2', 2000);
+    check('重新加载（浮窗隐藏后重开）从 pm_hot_project 恢复 p2', insSelectedProject(envReload) === 'p2', insSelectedProject(envReload));
+
+    // 重新加载 / 重启后 localStorage 的 origin 可能变化：用服务端 settings.hot_project_id 兜底
+    const settingsHot = Object.assign({}, SETTINGS, { hot_project_id: 'p2' });
+    const bootstrapHot = (u, init) => u.startsWith('/api/bootstrap')
+      ? { data: { ok: true, data: { settings: settingsHot, counts: {}, hasProjects: true, themes: [{ id: 'oled', name: '纯黑', dark: true }], cap: { pickFolder: { supported: false } } } } }
+      : route(u, init);
+    const envRestart = makeEnv({ search: '?view=inspiration', route: bootstrapHot });
+    run(envRestart);
+    await waitFor(() => envRestart.registry.get('insProject'), 4000);
+    await waitFor(() => insSelectedProject(envRestart) === 'p2', 2000);
+    check('无 localStorage 时从服务端 hot_project_id 恢复 p2（重生 / 换 origin）',
+      insSelectedProject(envRestart) === 'p2', insSelectedProject(envRestart));
+
+    // 热点项目对其它带项目选择的标签（目标队列 / 架构 / 分析）也是默认选中的第一个项目
+    for (const [v, selId] of [['queue', 'qProject'], ['architecture', 'archProject'], ['analysis', 'anProject']]) {
+      const envTab = makeEnv({ search: '?view=' + v, ls: { pm_hot_project: 'p2' } });
+      run(envTab);
+      await waitFor(() => envTab.registry.get(selId), 4000);
+      check('切换到「' + v + '」标签默认选中热点项目 p2', hotSelected(envTab, v, selId) === 'p2', hotSelected(envTab, v, selId));
+      if (v === 'queue') {
+        fire(envTab, 'change', { target: { id: 'qProject', value: 'p1' } });
+        await sleep(40);
+        check('在目标队列手动改项目同样更新热点项目（pm_hot_project = p1）',
+          envTab.sandbox.localStorage.getItem('pm_hot_project') === 'p1', envTab.sandbox.localStorage.getItem('pm_hot_project'));
+      }
+    }
+
+    // 热点项目已不存在（被删除）时回退到第一个项目，不白屏
+    const envGone = makeEnv({ search: '?view=inspiration', route, ls: { pm_hot_project: 'deleted-project' } });
+    run(envGone);
+    await waitFor(() => envGone.registry.get('insProject'), 4000);
+    await waitFor(() => insSelectedProject(envGone) === 'p1', 2000);
+    check('热点项目已删除时回退到第一个可用项目 p1', insSelectedProject(envGone) === 'p1', insSelectedProject(envGone));
+
+    // 手动在项目归档下拉选择项目也是「激活」：写入热点并持久化
+    fire(envGone, 'change', { target: { id: 'insProject', value: 'p2' } });
+    await sleep(30);
+    check('手动选择归档项目也更新热点项目并持久化',
+      envGone.sandbox.localStorage.getItem('pm_hot_project') === 'p2' && insSelectedProject(envGone) === 'p2',
+      envGone.sandbox.localStorage.getItem('pm_hot_project') + ' / ' + insSelectedProject(envGone));
+    check('热点项目测试无未处理异常', globalErrors.length === 0, globalErrors[0]);
+  }
   console.log('\n==============================================');
   console.log('通过 ' + pass + ' 项，失败 ' + fail + ' 项');
   if (failures.length) console.log('失败：\n  - ' + failures.join('\n  - '));

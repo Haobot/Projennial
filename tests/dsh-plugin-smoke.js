@@ -533,6 +533,14 @@ async function main() {
   ok('自动隐藏提示文案说明新条件（光标离开且无输入）',
     clientSrc.indexOf('光标离开且无输入时自动隐藏') >= 0);
 
+  // 用户反馈入口：抽屉顶栏的反馈按钮 → postMessage 通知内嵌页切到反馈视图
+  ok('抽屉顶栏有「反馈建议」按钮（IconBtn + feedback 图标）',
+    clientSrc.indexOf("icon: 'feedback'") >= 0 && clientSrc.indexOf("L('反馈建议', 'Send feedback')") >= 0);
+  ok('点击反馈按钮只向 bridgeInnerWin 发送 pm:open-feedback',
+    clientSrc.indexOf("type: 'pm:open-feedback'") >= 0
+      && clientSrc.indexOf('bridgeInnerWin.postMessage') >= 0
+      && clientSrc.indexOf('if (!bridgeInnerWin) return false;') >= 0);
+
   // 抽屉内嵌用 ?embed=1：宿主侧必须真的省掉那条顶栏，否则抽屉里会有两条杠
   const ctx6 = makeCtx();
   process.env.DSH_PROJENNIAL_DATA_DIR = mkTmp('emb');

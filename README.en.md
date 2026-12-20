@@ -269,12 +269,19 @@ See `dsh-projennial/README.md` for details; contract test: `npm run test:dsh-plu
 - New “Inspiration” page: write bug symptoms, feature ideas, architecture optimization directions, or scattered notes directly in one input box; the AI automatically determines the owning project and category, **no need to select a project first, no need to split items by hand**.
 - Each input can be split into multiple items and span projects: **Bug** and **ToDo** are automatically written to the existing `tasks.csv` (Bug: `type=bug`; idea/refactor: `type=requirement|refactor|research|other`; `status=todo`, with the AI-provided priority and acceptance criteria), while **notes** go to the new `project_notes.csv`. Bug/ToDo items therefore continue to reuse task prompts, dispatch, and nightly scheduling, with no separate execution entry point to learn.
 - **Inside the DSH plugin, directly calls the current DSH default model** (`ctx.llm.stream` + `agentDefaultModel.currentSelection()`), with no separate API Key, no Agent started, and no project files touched; switching the DSH model takes effect on the next parse. The standalone desktop / command-line version falls back to the `api` / `cli` dispatch channels in settings, and `manual` explicitly says it is not configured.
-- The page offers three archive tabs per project: “Bug tracking / ToDo execution / Notes”; it keeps the original text, AI overview, model, classification rationale, and target mapping for every capture, and failed records can be retried. After a successful auto-detected capture, the Project Archive switches to the identified project (when one capture spans projects, the project with the most items wins); when no project is recognized, the current / default project stays selected.
+- The page offers three archive tabs per project: “Bug tracking / ToDo execution / Notes”; it keeps the original text, AI overview, model, classification rationale, and target mapping for every capture, and failed records can be retried. After a successful auto-detected capture, the Project Archive switches to the identified project (when one capture spans projects, the project with the most items wins); when no project is recognized, the current / default project stays selected. The most recently activated project is remembered as the “hot project” and persisted (localStorage `pm_hot_project` + server setting `settings.hot_project_id`): after switching tabs, hiding and reopening the floating window, refreshing, or restarting, the Project Archive and the project selectors in Queue / Architecture / Analysis still default to it; if that project was deleted, it falls back to the first available project.
 - The server strictly validates AI output: unknown projects, invalid types, non-JSON, or failed calls never produce half-finished tasks/notes; the original text is first written as an `analyzing` record, so it is not lost on failure.
 - New tables `data/inspirations.csv` (capture records), `data/inspiration_items.csv` (classification and target mapping), `data/project_notes.csv` (project notes); included in the project-deletion cascade and export/import.
 
 
-### 10. Long-Term Roadmap (Not Implemented in This Release)
+### 10. User Feedback (v2.1)
+- A new Feedback page in the sidebar / bottom tab: write a suggestion, press Submit feedback, and the entry immediately appears in the local feedback inbox (source, submission time, content).
+- Anonymous, no sign-in: feedback is stored in `data/feedback.csv` (`id / content / source / created_at`) and never writes any AI tool files; it follows the service boundary (loopback only; `--lan` still needs the passcode).
+- Server APIs: `POST /api/feedback` (`content` 1–2000 chars; empty / too long → explicit 400) and `GET /api/feedback` (newest first, with time and content); export/import include the table.
+- The DSH drawer header now has a Send feedback button that switches the embedded page to the feedback view; typing in the feedback box also keeps the drawer open.
+
+
+### 11. Long-Term Roadmap (Not Implemented in This Release)
 Task complexity evaluation + model orchestration (strong models for design, cheap models for coding) → see `docs/05-远期规划-模型编排.md`.
 
 ---
@@ -286,7 +293,7 @@ Task complexity evaluation + model orchestration (strong models for design, chea
 - **7 themes**: **年轮** (default: Evergreen deep pine green background + oatmeal paper text + ochre gold accent), pure black (OLED power saving), eye-care, cyberpunk, deep space blue, minimalist light, warm paper. Themes such as `oled` in old settings continue to work.
 - Responsive: PC sidebar; on mobile (<768px), automatically switches to bottom tabs, single column, buttons ≥44px, and iPhone safe-area support.
 - **Tab order adjustable (drag handle)**: click “Adjust tab order” at the bottom of the sidebar (or “Navigation tabs” in settings) to enter sort mode, where a six-dot handle appears beside each tab; press and drag the handle up or down to sort (drag left/right on mobile bottom tabs); releasing saves automatically, and clicking “Done” at the bottom returns to the locked state. The order is written to `nav_order` in `settings.csv`, takes effect after refresh or reopening, and stays in sync between the PC sidebar and mobile bottom tabs. You can drag “Inspiration” to the far left. **On opening / refreshing the console, the first screen lands on the item ranked 1** (e.g. if “Inspiration” is 1st, you go directly to the “Inspiration Capture” page); if no order has been saved, it falls back to the overview.
-- **Interface language (中文 / English)**: the “Interface language” group at the top of Settings offers Follow system (default) / 中文 / English. With `auto`, the UI follows the system language (Chinese systems show Chinese, other languages show English). The choice is saved as `ui_lang` in `settings.csv`, and the page reloads after switching; the English UI covers the visible copy and tooltips of all 12 views (`web/i18n-en.js`).
+- **Interface language (中文 / English)**: the “Interface language” group at the top of Settings offers Follow system (default) / 中文 / English. With `auto`, the UI follows the system language (Chinese systems show Chinese, other languages show English). The choice is saved as `ui_lang` in `settings.csv`, and the page reloads after switching; the English UI covers the visible copy and tooltips of all 13 views (`web/i18n-en.js`).
 - **PWA support**: manifest.webmanifest + the 年轮 p icon (icon-192/512, maskable, apple-touch-icon, small-size bold favicon.ico), and can be “added to home screen” to run full screen.
 - All icons and charts are **inline SVG** — zero CDN, zero external fonts, zero chart libraries, usable offline.
 
@@ -323,6 +330,7 @@ Task complexity evaluation + model orchestration (strong models for design, chea
 | `inspirations.csv` | Inspiration capture records (original text, status, summary, AI model and error) |
 | `inspiration_items.csv` | Inspiration classification items (Bug / ToDo / note, project, rationale, target id) |
 | `project_notes.csv` | Project notes (title, body, source inspiration) |
+| `feedback.csv` | User feedback (content, source, submission time) |
 | `settings.csv` | Application settings (key-value table) |
 
 Writes use **atomic writes** (temp file → fsync → rename), and automatically keep backups in `backups/` (at most 50 per table, throttled to 30 minutes).

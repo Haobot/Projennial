@@ -36,6 +36,7 @@ const DEFAULT_SETTINGS = {
   density: 'normal',
   ui_lang: 'auto',
   nav_order: '',
+  hot_project_id: '',
   scan_enabled: '1',
   scan_interval_min: '30',
   scan_max_files: '20000',
@@ -76,6 +77,8 @@ const SENSITIVE_KEYS = ['api_key'];
 // 目标队列的合法状态与优先级（与 docs/02-数据字典.md 2.5 节一致）
 const QUEUE_STATUS = ['draft', 'evaluated', 'confirmed', 'doing', 'dismissed'];
 const QUEUE_PRIORITY = ['P0', 'P1', 'P2'];
+// 用户反馈（v2.1）：正文长度上限，与前端 #fbContent 的 maxlength 保持一致
+const FEEDBACK_MAX = 2000;
 
 // ---------------- 工具 ----------------
 function ok(res, data) { json(res, 200, { ok: true, data: data === undefined ? null : data }); }
@@ -1938,10 +1941,33 @@ async function handle(req, res, app, urlObj) {
       return ok(res, rows);
     }
 
+    // ============ 用户反馈（v2.1）============
+    // 匿名提交、无需登录：本机单操作者把使用建议写进 data/feedback.csv。
+    // 列表按提交时间倒序返回（含时间与正文）；权限沿用服务本身的边界
+    // （仅回环 / 局域网模式口令），不新增账户体系。
+    if (pathname === '/api/feedback' && method === 'GET') {
+      const limit = Math.min(500, Math.max(1, toInt(urlObj.searchParams.get('limit'), 200)));
+      const rows = await app.store.read('feedback');
+      const items = rows.slice().reverse().sort((a, b) =>
+        String(b.created_at || '').localeCompare(String(a.created_at || ''))).slice(0, limit);
+      return ok(res, { items, total: rows.length });
+    }
+
+    if (pathname === '/api/feedback' && method === 'POST') {
+      const b = await readBody(req, 64 * 1024);
+      const content = typeof b.content === 'string' ? b.content.trim() : '';
+      if (!content) return fail(res, '反馈内容不能为空');
+      if (content.length > FEEDBACK_MAX) return fail(res, '反馈内容不能超过 ' + FEEDBACK_MAX + ' 个字符');
+      const source = b.source === 'dsh' ? 'dsh' : 'web';
+      const row = { id: newId(), content, source, created_at: nowStr() };
+      await app.store.append('feedback', [row]);
+      return ok(res, row);
+    }
+
     // ============ 数据管理 ============
     if (pathname === '/api/export' && method === 'GET') {
       const out = {};
-      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'architectures', 'analyses', 'feature_queue', 'rules', 'rule_syncs', 'inspirations', 'inspiration_items', 'project_notes', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'memory_health', 'settings']) {
+      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'architectures', 'analyses', 'feature_queue', 'rules', 'rule_syncs', 'inspirations', 'inspiration_items', 'project_notes', 'feedback', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'memory_health', 'settings']) {
         out[t] = await app.store.read(t);
       }
       const settings = await getSettings(app);
@@ -1953,7 +1979,7 @@ async function handle(req, res, app, urlObj) {
     if (pathname === '/api/import' && method === 'POST') {
       const b = await readBody(req, 20 * 1024 * 1024);
       let n = 0;
-      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'feature_queue', 'inspirations', 'inspiration_items', 'project_notes', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'memory_health']) {
+      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'feature_queue', 'inspirations', 'inspiration_items', 'project_notes', 'feedback', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'memory_health']) {
         if (Array.isArray(b[t]) && b[t].length) { await app.store.append(t, b[t]); n += b[t].length; }
       }
       return ok(res, { imported: n });

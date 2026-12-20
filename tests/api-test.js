@@ -103,6 +103,17 @@ function section(t) { console.log(`\n── ${t} ──`); }
   check('bootstrap 下发标签顺序（刷新/重开后恢复）', r.body.data.settings.nav_order === navOrder, r.body.data.settings.nav_order);
   await req('POST', '/api/settings', { nav_order: '' });
 
+  // 3c 热点项目：设置键 hot_project_id（前端记住最近激活的项目，刷新 / 重启后恢复）
+  r = await req('GET', '/api/settings');
+  check('设置含 hot_project_id 默认值', r.body.data && r.body.data.hot_project_id === '', JSON.stringify(r.body.data && r.body.data.hot_project_id));
+  r = await req('POST', '/api/settings', { hot_project_id: 'p-hot-test' });
+  check('POST /api/settings 保存热点项目', r.body.ok && r.body.data.hot_project_id === 'p-hot-test', JSON.stringify(r.body).slice(0, 200));
+  r = await req('GET', '/api/settings');
+  check('热点项目写入后可从设置读回', r.body.data.hot_project_id === 'p-hot-test', r.body.data.hot_project_id);
+  r = await req('GET', '/api/bootstrap');
+  check('bootstrap 下发热点项目（刷新 / 重启后恢复）', r.body.data.settings.hot_project_id === 'p-hot-test', r.body.data.settings.hot_project_id);
+  await req('POST', '/api/settings', { hot_project_id: '' });
+
   // 4 项目
   section('4. 项目 CRUD');
   r = await req('GET', '/api/projects');
@@ -2061,6 +2072,95 @@ function section(t) { console.log(`\n── ${t} ──`); }
   } finally {
     await insSrv.close();
     try { insFs.rmSync(insTmp, { recursive: true, force: true }); } catch (e) { }
+  }
+
+  // 41 用户反馈（v2.1）—— 隔离实例：提交 / 校验 / 持久化 / 重启后仍可读 / 导出导入
+  section('41 用户反馈');
+  {
+    const fbFs = require('fs');
+    const fbOs = require('os');
+    const fbTmp = fbFs.mkdtempSync(PATH_MOD.join(fbOs.tmpdir(), 'pm-feedback-api-'));
+    const fbReq = (port) => (method, pth, body) => new Promise((resolve, reject) => {
+      const data = body !== undefined ? Buffer.from(JSON.stringify(body)) : null;
+      const q = http.request({
+        host: '127.0.0.1', port, path: pth, method,
+        headers: data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}
+      }, (res) => {
+        let d = '';
+        res.on('data', c => d += c);
+        res.on('end', () => {
+          let j = null;
+          try { j = JSON.parse(d); } catch (e) { j = { _raw: d.slice(0, 300) }; }
+          resolve({ status: res.statusCode, body: j });
+        });
+      });
+      q.on('error', reject);
+      if (data) q.write(data);
+      q.end();
+    });
+    let fbSrv = await createInsServer({ baseDir: fbTmp, port: 0, host: '127.0.0.1', noBrowser: true, quiet: true });
+    let fbReqPort = fbReq(fbSrv.port);
+    try {
+      r = await fbReqPort('GET', '/api/feedback');
+      check('反馈列表初始为空（items / total）',
+        r.status === 200 && r.body.ok && Array.isArray(r.body.data.items) && r.body.data.items.length === 0 && r.body.data.total === 0,
+        JSON.stringify(r.body).slice(0, 200));
+
+      r = await fbReqPort('POST', '/api/feedback', { content: '   ' });
+      check('空反馈被拒绝并给出明确错误', r.status === 400 && r.body.ok === false && r.body.error === '反馈内容不能为空', JSON.stringify(r.body).slice(0, 200));
+
+      r = await fbReqPort('POST', '/api/feedback', { content: 123 });
+      check('非字符串内容被拒绝', r.status === 400 && r.body.ok === false, JSON.stringify(r.body).slice(0, 200));
+
+      r = await fbReqPort('POST', '/api/feedback', { content: 'x'.repeat(2001) });
+      check('超过 2000 个字符被拒绝并说明上限', r.status === 400 && /2000/.test(String(r.body.error)), String(r.body.error));
+
+      r = await fbReqPort('GET', '/api/feedback');
+      check('校验失败不会写入反馈', r.body.data.total === 0 && r.body.data.items.length === 0, JSON.stringify(r.body.data).slice(0, 120));
+
+      r = await fbReqPort('POST', '/api/feedback', { content: '  建议增加一个导出按钮  ' });
+      const fb1 = (r.body.data || {});
+      check('POST /api/feedback 提交成功并返回记录',
+        r.status === 200 && r.body.ok && !!fb1.id && fb1.content === '建议增加一个导出按钮' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(String(fb1.created_at)) && fb1.source === 'web',
+        JSON.stringify(r.body).slice(0, 240));
+
+      r = await fbReqPort('POST', '/api/feedback', { content: '第二条反馈（来自 DSH）', source: 'dsh' });
+      const fb2 = (r.body.data || {});
+      check('DSH 来源被记录', r.body.ok && fb2.source === 'dsh', JSON.stringify(fb2));
+
+      r = await fbReqPort('GET', '/api/feedback');
+      check('反馈列表按时间倒序（最新在前）且含提交时间与内容',
+        r.body.ok && r.body.data.total === 2 && r.body.data.items.length === 2
+        && r.body.data.items[0].id === fb2.id && r.body.data.items[0].content === '第二条反馈（来自 DSH）'
+        && r.body.data.items[0].created_at === fb2.created_at
+        && r.body.data.items[1].id === fb1.id && r.body.data.items[1].content === '建议增加一个导出按钮',
+        JSON.stringify(r.body.data).slice(0, 300));
+
+      r = await fbReqPort('GET', '/api/feedback?limit=1');
+      check('反馈列表支持 limit 并返回 total', r.body.ok && r.body.data.items.length === 1 && r.body.data.total === 2, JSON.stringify(r.body.data).slice(0, 200));
+
+      const fbFile = PATH_MOD.join(fbTmp, 'data', 'feedback.csv');
+      const fbCsv = fbFs.existsSync(fbFile) ? fbFs.readFileSync(fbFile, 'utf8') : '';
+      check('feedback.csv 已落盘且含正文（持久化）', fbCsv.includes('第二条反馈（来自 DSH）') && fbCsv.includes('建议增加一个导出按钮') && fbCsv.includes('created_at'), fbCsv.slice(0, 200));
+
+      r = await fbReqPort('GET', '/api/export');
+      check('导出包含 feedback 表', r.body.ok && Array.isArray(r.body.data.feedback) && r.body.data.feedback.length === 2, JSON.stringify(Object.keys(r.body.data || {})).slice(0, 200));
+
+      // 模拟服务重启：同一数据目录起新实例，列表仍在
+      await fbSrv.close();
+      fbSrv = await createInsServer({ baseDir: fbTmp, port: 0, host: '127.0.0.1', noBrowser: true, quiet: true });
+      fbReqPort = fbReq(fbSrv.port);
+      r = await fbReqPort('GET', '/api/feedback');
+      check('重启后反馈仍在（持久化读回两条）', r.body.ok && r.body.data.total === 2 && r.body.data.items[0].content === '第二条反馈（来自 DSH）', JSON.stringify(r.body).slice(0, 200));
+
+      r = await fbReqPort('POST', '/api/import', { feedback: [{ id: 'f'.repeat(32), content: '导入的反馈', source: 'web', created_at: '2026-12-20 12:00:00' }] });
+      check('导入支持 feedback 表', r.status === 200 && r.body.ok && r.body.data.imported === 1, JSON.stringify(r.body).slice(0, 200));
+      r = await fbReqPort('GET', '/api/feedback');
+      check('导入后的反馈可从列表读回', r.body.ok && r.body.data.total === 3 && r.body.data.items.some(x => x.content === '导入的反馈'), JSON.stringify(r.body.data).slice(0, 200));
+    } finally {
+      try { await fbSrv.close(); } catch (e) { }
+      try { fbFs.rmSync(fbTmp, { recursive: true, force: true }); } catch (e) { }
+    }
   }
 
   // 汇总

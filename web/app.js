@@ -8,8 +8,8 @@
   'use strict';
 
   // 导航标签：顺序可在「调整标签顺序」中修改，持久化到 settings.nav_order
-  const DEFAULT_NAV_ORDER = ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'settings'];
-  const NAV_LABELS = { dashboard: '总览', projects: '项目', commits: '提交', tasks: '任务', inspiration: '灵感', queue: '目标队列', architecture: '架构', analysis: '分析', rules: '规则', memory: '记忆', peer: '协作', settings: '设置' };
+  const DEFAULT_NAV_ORDER = ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'feedback', 'settings'];
+  const NAV_LABELS = { dashboard: '总览', projects: '项目', commits: '提交', tasks: '任务', inspiration: '灵感', queue: '目标队列', architecture: '架构', analysis: '分析', rules: '规则', memory: '记忆', peer: '协作', feedback: '反馈', settings: '设置' };
   // 首屏加载期间用户是否已手动点过导航：是则 bootstrap 返回后不再用默认落地页覆盖
   let userPickedView = false;
 
@@ -65,6 +65,9 @@
       submitting: false,
       openId: ''          // 展开的捕捉记录
     },
+    hotProjectId: '',     // 最近激活的热点项目：持久化到 localStorage pm_hot_project + settings.hot_project_id
+    // 用户反馈（v2.1）：提交的使用建议草稿 + 本机反馈收件箱列表
+    feedback: { items: [], total: 0, draft: '', submitting: false, error: '', lastSubmittedAt: '', autofocus: false },
     // 跨机协作（M13）：status/inbox 来自 /api/peer/*；tab 为当前子页；pair/mcp 为一次性拉取结果
     peer: {
       tab: 'overview',        // overview | inbox | handoff | board | settings
@@ -270,7 +273,14 @@
   }
   window.addEventListener('message', (e) => {
     const d = e.data;
-    if (!d || d.source !== DSH_BRIDGE_SOURCE || !d.requestId) return;
+    if (!d || d.source !== DSH_BRIDGE_SOURCE) return;
+    // DSH 抽屉顶栏的「反馈」按钮：切到反馈视图并聚焦输入框
+    if (d.type === 'pm:open-feedback' && e.source === window.top) {
+      state.feedback.autofocus = true;
+      switchView('feedback');
+      return;
+    }
+    if (!d.requestId) return;
     if (e.source !== window.top) return; // 回包只来自原 DSH 窗口
     const p = dshPending.get(d.requestId);
     if (!p || d.type !== p.replyType) return;
@@ -467,7 +477,8 @@
       globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.8 3.8 5.8 3.8 9S14.5 18.2 12 21c-2.5-2.8-3.8-5.8-3.8-9S9.5 5.8 12 3z"/>',
       cube: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>',
       brain: '<path d="M9 4.5a3 3 0 0 0-3 3V9a3 3 0 0 0-1 5.4V16a3 3 0 0 0 3 3h1V4.5H9z"/><path d="M15 4.5a3 3 0 0 1 3 3V9a3 3 0 0 1 1 5.4V16a3 3 0 0 1-3 3h-1V4.5h0z"/><path d="M12 4.5v15"/>',
-      bulb: '<path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.4 1 1.1 1 1.8V17h6v-.5c0-.7.4-1.4 1-1.8A7 7 0 0 0 12 2z"/>'
+      bulb: '<path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.4 1 1.1 1 1.8V17h6v-.5c0-.7.4-1.4 1-1.8A7 7 0 0 0 12 2z"/>',
+      feedback: '<path d="M21 12a8 8 0 0 1-8 8H8l-4 3V12a8 8 0 0 1 16 0z"/><path d="M8.5 10h8M8.5 14h5"/>'
     };
     return P + (M[name] || '') + '</svg>';
   }
@@ -549,7 +560,7 @@
         state.inspiration.records = (ins && ins.records) || [];
         state.inspiration.ai = (ins && ins.ai) || null;
         if (!state.inspiration.projectId || !p.some(x => x.id === state.inspiration.projectId)) {
-          state.inspiration.projectId = p.length ? p[0].id : '';
+          state.inspiration.projectId = resolveHotProject(p) || (p.length ? p[0].id : '');
         }
         renderInspiration();
       } else if (v === 'queue') {
@@ -557,7 +568,7 @@
         if (stale()) return;
         state.projects = p;
         if (!state.queueProject || !p.find(x => x.id === state.queueProject)) {
-          state.queueProject = p.length ? p[0].id : '';
+          state.queueProject = resolveHotProject(p) || (p.length ? p[0].id : '');
           state.queueOverview = '';
         }
         const q = state.queueProject
@@ -570,7 +581,9 @@
         const p = await api('/api/projects');
         if (stale()) return;
         state.projects = p;
-        if (!state.architecture.projectId && p.length) state.architecture.projectId = p[0].id;
+        if (!state.architecture.projectId || !p.some(x => x.id === state.architecture.projectId)) {
+          state.architecture.projectId = resolveHotProject(p) || (p.length ? p[0].id : '');
+        }
         if (state.architecture.projectId) {
           const a = await api('/api/projects/' + state.architecture.projectId + '/architecture');
           if (stale()) return;
@@ -582,7 +595,9 @@
         const p = await api('/api/projects');
         if (stale()) return;
         state.projects = p;
-        if (!state.analysis.projectId && p.length) state.analysis.projectId = p[0].id;
+        if (!state.analysis.projectId || !p.some(x => x.id === state.analysis.projectId)) {
+          state.analysis.projectId = resolveHotProject(p) || (p.length ? p[0].id : '');
+        }
         if (state.analysis.projectId) {
           const a = await api('/api/projects/' + state.analysis.projectId + '/analysis');
           if (stale()) return;
@@ -606,6 +621,12 @@
         state.memory.library = lib || { items: [], stats: null, targets: { types: [], labels: {} } };
         state.memory.projects = proj || { items: [], tools: [], targets: { types: [], labels: {} } };
         renderMemory();
+      } else if (v === 'feedback') {
+        const f = await api('/api/feedback');
+        if (stale()) return;
+        state.feedback.items = (f && f.items) || [];
+        state.feedback.total = num(f && f.total);
+        renderFeedback();
       } else if (v === 'settings') {
         const [s, n] = await Promise.all([api('/api/settings'), api('/api/night/runs')]);
         if (stale()) return;
@@ -726,6 +747,45 @@
   function saveInspirationDraft(v) {
     const s = String(v || '');
     try { if (s) localStorage.setItem(LS_INSP_DRAFT, s); else localStorage.removeItem(LS_INSP_DRAFT); } catch (e) { }
+  }
+
+  // 热点项目：灵感页最近一次「激活」的项目（自动识别 / 手动选择 / 重试），
+  // 并作为其他项目视图（目标队列 / 架构 / 分析）的默认项目。
+  // 浮窗隐藏会卸载 iframe（重开即重新加载），桌面版重启后端口变化还会换 origin：
+  // localStorage pm_hot_project 做同源快速缓存，服务端 settings.hot_project_id 兜底跨 origin 恢复。
+  const LS_HOT_PROJECT = 'pm_hot_project';
+  function readHotProject() {
+    try { return localStorage.getItem(LS_HOT_PROJECT) || ''; } catch (e) { return ''; }
+  }
+  function writeHotProject(id) {
+    try { if (id) localStorage.setItem(LS_HOT_PROJECT, id); else localStorage.removeItem(LS_HOT_PROJECT); } catch (e) { }
+  }
+  /** 当前可用（存在于项目列表）的热点项目：先看内存 / 本地缓存，再看服务端设置，无效返回 '' */
+  function resolveHotProject(projects) {
+    const list = projects || state.projects || [];
+    const has = (id) => !!id && list.some(p => String(p.id) === String(id));
+    if (has(state.hotProjectId)) return state.hotProjectId;
+    if (state.hotProjectId) { state.hotProjectId = ''; writeHotProject(''); }
+    const serverSaved = String((state.settings && state.settings.hot_project_id) || '');
+    if (has(serverSaved)) { state.hotProjectId = serverSaved; writeHotProject(serverSaved); return serverSaved; }
+    return '';
+  }
+  /** 记住最近激活的热点项目：写内存 + localStorage + 服务端设置，并让各项目视图跟随 */
+  function rememberHotProject(id) {
+    const pid = String(id || '');
+    if (!pid || !(state.projects || []).some(p => String(p.id) === pid)) return;
+    state.hotProjectId = pid;
+    writeHotProject(pid);
+    state.inspiration.projectId = pid;
+    state.queueProject = pid;
+    state.architecture.projectId = pid;
+    state.analysis.projectId = pid;
+    const prev = String((state.settings && state.settings.hot_project_id) || '');
+    if (state.settings) state.settings.hot_project_id = pid;
+    if (prev === pid) return;
+    try {
+      api('/api/settings', { method: 'POST', body: { hot_project_id: pid } }).catch(() => { });
+    } catch (e) { }
   }
 
   // ---------------- 导航标签排序模式（原界面内拖动把手） ----------------
@@ -905,7 +965,7 @@
   function applyViewChrome(v) {
     $$('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === v));
     $$('.tab-item').forEach(n => n.classList.toggle('active', n.dataset.view === v));
-    ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'settings'].forEach(k => {
+    ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'feedback', 'settings'].forEach(k => {
       const el = $('#view-' + k);
       if (el) el.classList.toggle('hide', k !== v);
     });
@@ -1502,10 +1562,15 @@
       saveInspirationDraft('');
       reportDshHold();
       ins.openId = (r.record && r.record.id) || '';
-      if (ins.hint && (state.projects || []).some(p => p.id === ins.hint)) ins.projectId = ins.hint;
-      else {
+      if (ins.hint && (state.projects || []).some(p => p.id === ins.hint)) {
+        ins.projectId = ins.hint;
+        rememberHotProject(ins.hint);
+      } else {
         const autoProject = pickInspirationProject(r.items);
-        if (autoProject) ins.projectId = autoProject;
+        if (autoProject) {
+          ins.projectId = autoProject;
+          rememberHotProject(autoProject);
+        }
       }
       ins.hint = '';
       const c = { bug: 0, todo: 0, note: 0 };
@@ -1532,7 +1597,7 @@
     if (r) {
       ins.openId = id;
       const autoProject = pickInspirationProject(r.items);
-      if (autoProject) ins.projectId = autoProject;
+      if (autoProject) { ins.projectId = autoProject; rememberHotProject(autoProject); }
       toast('重试成功：已归档 ' + ((r.items || []).length) + ' 条', 'ok');
     } else {
       toast('重试失败：' + ((err && err.message) || '未知错误'), 'err');
@@ -1552,6 +1617,99 @@
     const start = ta.selectionStart, end = ta.selectionEnd;
     ta.setRangeText('\n', start, end, 'end');
     ta.dispatchEvent(new Event('input', { bubbles: true })); // 让草稿与字数计数同步
+  }
+
+  // ---------------- 渲染：用户反馈（v2.1） ----------------
+  // 反馈入口在网页控制台（桌面版 / DSH 插件内嵌页）都可用；列表即「网页后端」的反馈收件箱。
+  function fbSourceLabel(s) { return s === 'dsh' ? 'DSH 插件' : '网页控制台'; }
+
+  function renderFeedback() {
+    const host = $('#view-feedback');
+    if (!host) return;
+    const fb = state.feedback || {};
+    const draft = String(fb.draft || '');
+    const items = fb.items || [];
+
+    let html = '<div class="page-head"><div>' +
+      '<div class="page-title">用户反馈</div>' +
+      '<div class="page-sub">写下使用建议：提交后保存在本机反馈收件箱，在下方列表查看提交时间与内容</div>' +
+      '</div></div>';
+
+    html += '<div class="glass set-group"><div class="set-title">' + icon('feedback', 17) + '写一条反馈</div>' +
+      '<div class="set-desc">可以是使用中遇到的问题、希望新增的能力，或任何建议。反馈只保存在本机的 data/feedback.csv，不会上传到外部服务。</div>' +
+      '<div class="field"><label class="field-label" for="fbContent">反馈内容</label>' +
+      '<textarea class="textarea" id="fbContent" maxlength="2000" rows="5" placeholder="写下你的使用建议…">' +
+      '\n' + esc(draft) + '</textarea>' +
+      '<div class="hint"><span id="fbCount">' + draft.length + '</span> / 2000</div></div>' +
+      (fb.error ? '<div class="fb-error" id="fbError" role="alert">' + icon('alert', 15) + '<span>' + esc(fb.error) + '</span></div>' : '') +
+      '<div class="row-wrap mt8">' +
+      '<button class="btn btn-primary" id="btnFbSubmit" type="button"' + (fb.submitting ? ' disabled' : '') + '>' +
+      icon('feedback', 15) + (fb.submitting ? ' 提交中…' : ' 提交反馈') + '</button>' +
+      '<span class="hint" style="margin:0">提交成功后，反馈会立刻显示在下方列表里</span>' +
+      '</div></div>';
+
+    html += '<div class="glass set-group"><div class="set-title">' + icon('list', 17) + '已提交的反馈' +
+      '<span class="pill" style="margin-left:6px">' + items.length + '</span></div>' +
+      '<div class="set-desc">按提交时间倒序排列，最新提交的在最前。数据来自本机 GET /api/feedback。</div>';
+    if (!items.length) {
+      html += '<div class="empty">' + icon('feedback', 30) +
+        '<div class="empty-text">还没有提交过反馈</div><div class="hint">在上面的输入框写下第一条建议。</div></div>';
+    } else {
+      items.forEach(it => {
+        html += '<div class="fb-item">' +
+          '<div class="fb-item-meta">' +
+          '<span class="pill">' + esc(fbSourceLabel(it.source)) + '</span>' +
+          '<span class="fb-item-time">' + esc(it.created_at || '') + '</span>' +
+          '</div>' +
+          '<div class="fb-item-content" data-i18n-skip="1">' + esc(it.content || '') + '</div>' +
+          '</div>';
+      });
+    }
+    html += '</div>';
+
+    renderInto(host, html);
+    if (fb.autofocus) {
+      fb.autofocus = false;
+      const input = $('#fbContent');
+      if (input && typeof input.focus === 'function') input.focus();
+    }
+  }
+
+  async function submitFeedback() {
+    const fb = state.feedback;
+    if (!fb || fb.submitting) return;
+    const content = String(fb.draft || '').trim();
+    if (!content) {
+      fb.error = '反馈内容不能为空';
+      renderFeedback();
+      toast(fb.error, 'err');
+      return;
+    }
+    if (content.length > 2000) {
+      fb.error = '反馈内容不能超过 2000 个字符';
+      renderFeedback();
+      toast(fb.error, 'err');
+      return;
+    }
+    fb.submitting = true;
+    fb.error = '';
+    renderFeedback();
+    try {
+      const row = await api('/api/feedback', { method: 'POST', body: { content: content, source: dshBridgeNested() ? 'dsh' : 'web' } });
+      fb.submitting = false;
+      fb.draft = '';
+      fb.items = [row].concat((fb.items || []).filter(x => x && x.id !== row.id));
+      fb.total = num(fb.total) + 1;
+      fb.lastSubmittedAt = row.created_at || '';
+      renderFeedback();
+      toast('反馈已提交，感谢你的建议', 'ok');
+      reportDshHold();
+    } catch (e) {
+      fb.submitting = false;
+      fb.error = '提交失败：' + ((e && e.message) || '未知错误');
+      renderFeedback();
+      toast(fb.error, 'err');
+    }
   }
 
   // ---------------- 渲染：目标队列 ----------------
@@ -5227,6 +5385,8 @@
       // 打开任务
       const ot = el('[data-open-task]');
       if (ot) { openTaskDrawer(ot.dataset.openTask); return; }
+      // 用户反馈：提交
+      if (el('#btnFbSubmit')) { submitFeedback(); return; }
       // 灵感捕捉：提交 / 分类切换 / 重试 / 打开任务 / 删除备注
       if (el('#btnInsSubmit')) { submitInspiration(); return; }
       const insTab = el('[data-ins-tab]');
@@ -5474,6 +5634,13 @@
         if (cnt) cnt.textContent = e.target.value.length + ' / 8000';
         return;
       }
+      if (id === 'fbContent') {
+        state.feedback.draft = e.target.value;
+        const fbCnt = $('#fbCount');
+        if (fbCnt) fbCnt.textContent = String(e.target.value.length);
+        reportDshHold();
+        return;
+      }
       if (id === 'fProjectKw' || id === 'fCommitQ' || id === 'fCommitAuthor') {
         clearTimeout(timer);
         const val = e.target.value;
@@ -5506,11 +5673,13 @@
       if (id === 'fCommitTo') { state.filters.commitTo = e.target.value; refreshAll('commits'); }
       if (id === 'qProject') {
         state.queueProject = e.target.value;
+        rememberHotProject(e.target.value);
         state.queueOverview = '';
         refreshAll('queue');
       }
       if (id === 'archProject') {
         state.architecture.projectId = e.target.value;
+        rememberHotProject(e.target.value);
         state.architecture.record = null;
         state.architecture.mdPreview = null;
         state.architecture.prompt = '';
@@ -5518,13 +5687,14 @@
       }
       if (id === 'anProject') {
         state.analysis.projectId = e.target.value;
+        rememberHotProject(e.target.value);
         state.analysis.record = null;
         state.analysis.ctxPreview = null;
         state.analysis.prompt = '';
         refreshAll('analysis');
       }
       if (id === 'insHint') state.inspiration.hint = e.target.value;
-      if (id === 'insProject') { state.inspiration.projectId = e.target.value; renderInspiration(); }
+      if (id === 'insProject') { state.inspiration.projectId = e.target.value; rememberHotProject(e.target.value); renderInspiration(); }
     });
 
     // 灵感输入框：Enter 提交，Ctrl/Cmd + Enter 插入换行；ESC 关闭
@@ -5595,6 +5765,9 @@
     const savedInspDraft = readInspirationDraft();
     if (savedInspDraft) state.inspiration.draft = savedInspDraft;
 
+    // 热点项目：同源 localStorage 先还原（bootstrap 回来后若没有，再用服务端 settings.hot_project_id）
+    state.hotProjectId = readHotProject();
+
     // URL 参数：便于无交互场景定位视图与主题（不污染主流程）
     const qp = new URLSearchParams(location.search);
     const urlView = qp.get('view');
@@ -5619,6 +5792,10 @@
       state.themes = b.themes || [];
       state.settings = b.settings || {};
       state.cap = b.cap || {};
+      if (!state.hotProjectId) {
+        state.hotProjectId = String(state.settings.hot_project_id || '');
+        if (state.hotProjectId) writeHotProject(state.hotProjectId);
+      }
       // 界面语言：settings.ui_lang（默认 auto = 跟随系统）；解析后翻译 DOM
       state.uiLang = uiLangSetting(state.settings.ui_lang);
       state.lang = resolveUiLang(state.uiLang);
@@ -5678,7 +5855,9 @@
   function reportDshHold() {
     if (!dshBridgeNested()) return;
     const ta = document.getElementById('insText');
-    const text = ta ? String(ta.value || '') : String((state.inspiration && state.inspiration.draft) || '');
+    const fbTa = document.getElementById('fbContent');
+    const text = (ta ? String(ta.value || '') : String((state.inspiration && state.inspiration.draft) || '')) +
+      (fbTa ? String(fbTa.value || '') : String((state.feedback && state.feedback.draft) || ''));
     const hold = {
       focus: typeof document.hasFocus === 'function' ? !!document.hasFocus() : false,
       pointer: !!dshPointerIn,

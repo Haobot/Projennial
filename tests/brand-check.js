@@ -140,7 +140,7 @@ ok('界面代码含四个行动词 记住/看清/照料/接力', ['记住', '看
 const navOrderLine = (app.match(/const DEFAULT_NAV_ORDER = \[[^\]]*\]/) || [''])[0];
 ok('前端默认导航顺序同时保留灵感 / 规则 / 记忆三个上游分支视图', ['inspiration', 'rules', 'memory'].every(v => navOrderLine.includes("'" + v + "'")));
 ok('前端默认导航顺序包含协作视图（peer）', navOrderLine.includes("'peer'"));
-ok('视图显隐清单保留全部栏目', /'rules', 'memory', 'peer', 'settings'\]\.forEach\(k => \{/.test(app));
+ok('视图显隐清单保留全部栏目', /'rules', 'memory', 'peer', 'feedback', 'settings'\]\.forEach\(k => \{/.test(app));
 ok('界面代码含品牌定位与词源', app.includes('做长期照料的平台') && app.includes('Project + Perennial'));
 ok('设置页「关于年轮」含 根 Root / 轮 Ring / 回 Return', app.includes('根<small>Root</small>') && app.includes('轮<small>Ring</small>') && app.includes('回<small>Return</small>'));
 ok('设置页含「AI 提出建议，由你保有决定权」与当前边界', app.includes('AI 提出建议，由你保有决定权') && app.includes('派发默认手动'));
