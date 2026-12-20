@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Node tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Run brand check
+        run: node tests/brand-check.js
+      - name: Run DSH plugin smoke test
+        run: node tests/dsh-plugin-smoke.js
+      - name: Run i18n unit tests
+        run: node tests/i18n-unit.js
+      - name: Run inspiration unit tests
+        run: node tests/inspiration-unit.js
+      - name: Run web smoke test
+        run: node tests/web-smoke.js
+      - name: Run memory smoke test
+        run: node tests/memory-smoke.js
+      - name: Run desktop embed test
+        run: node tests/desktop-embed.js
+      - name: Run desktop main-process smoke test
+        run: node tests/desktop-main-smoke.js

@@ -2,6 +2,9 @@
 
 **English** | [简体中文](README.md)
 
+[![CI](https://img.shields.io/github/actions/workflow/status/Haobot/Projennial/ci.yml?branch=main&style=for-the-badge&logo=github&label=CI)](https://github.com/Haobot/Projennial/actions/workflows/ci.yml) [![release](https://img.shields.io/github/v/release/Haobot/Projennial?style=for-the-badge&logo=github&label=release)](https://github.com/Haobot/Projennial/releases/latest) [![npm](https://img.shields.io/npm/v/dsh-projennial?style=for-the-badge&logo=npm&label=npm)](https://www.npmjs.com/package/dsh-projennial) [![license](https://img.shields.io/github/license/Haobot/Projennial?style=for-the-badge&label=license)](https://github.com/Haobot/Projennial/blob/main/LICENSE)
+[![contributors](https://img.shields.io/github/contributors/Haobot/Projennial?style=for-the-badge&label=contributors)](https://github.com/Haobot/Projennial/graphs/contributors) [![issues](https://img.shields.io/github/issues/Haobot/Projennial?style=for-the-badge&label=issues)](https://github.com/Haobot/Projennial/issues) [![pull requests](https://img.shields.io/github/issues-pr/Haobot/Projennial?style=for-the-badge&label=pull%20requests)](https://github.com/Haobot/Projennial/pulls) [![forks](https://img.shields.io/github/forks/Haobot/Projennial?style=for-the-badge&logo=github&label=forks)](https://github.com/Haobot/Projennial/forks) [![stars](https://img.shields.io/github/stars/Haobot/Projennial?style=for-the-badge&logo=github&label=stars)](https://github.com/Haobot/Projennial/stargazers)
+
 > **Built in a flash. Kept for years.**
 
 **Projennial · 年轮 is a platform for the long-term care of projects written in the AI era.**
