@@ -12,6 +12,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 
 const ROOT = path.resolve(__dirname, '..');
 const BRAND_BOOK = path.join(ROOT, 'brand', 'projennial', 'BRAND-BOOK.md');
@@ -29,6 +30,55 @@ function pngSize(file) {
   const b = fs.readFileSync(file);
   if (b.length < 24 || b.toString('ascii', 1, 4) !== 'PNG') return null;
   return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
+}
+
+// —— 零依赖 PNG 解码（RGBA/RGB 8-bit）—— 用来把 icon.icns 的切片与 web 品牌图标逐像素比对
+function pngDecode(buf) {
+  if (!buf || buf.length < 24 || buf.toString('latin1', 1, 4) !== 'PNG') return null;
+  let p = 8, ihdr = null; const idat = [];
+  while (p + 8 <= buf.length) {
+    const len = buf.readUInt32BE(p), type = buf.toString('ascii', p + 4, p + 8);
+    const data = buf.subarray(p + 8, p + 8 + len); p += 12 + len;
+    if (type === 'IHDR') ihdr = data; else if (type === 'IDAT') idat.push(data); else if (type === 'IEND') break;
+  }
+  if (!ihdr || ihdr[8] !== 8 || ihdr[12] !== 0) return null;
+  const width = ihdr.readUInt32BE(0), height = ihdr.readUInt32BE(4), ct = ihdr[9];
+  const ch = ct === 6 ? 4 : ct === 2 ? 3 : ct === 0 ? 1 : ct === 4 ? 2 : 0;
+  if (!ch) return null;
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  const stride = width * ch, out = Buffer.alloc(stride * height), prev = Buffer.alloc(stride); let q = 0;
+  for (let y = 0; y < height; y++) {
+    const f = raw[q++];
+    for (let x = 0; x < stride; x++) {
+      const v = raw[q++], a = x >= ch ? out[y * stride + x - ch] : 0, b = prev[x], c = x >= ch ? prev[x - ch] : 0;
+      let pr = 0;
+      if (f === 1) pr = a; else if (f === 2) pr = b; else if (f === 3) pr = (a + b) >> 1;
+      else if (f === 4) { const pp = a + b - c, pa = Math.abs(pp - a), pb = Math.abs(pp - b), pc = Math.abs(pp - c); pr = pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
+      out[y * stride + x] = (v + pr) & 255;
+    }
+    prev.set(out.subarray(y * stride, (y + 1) * stride));
+  }
+  return { width, height, channels: ch, pixels: out };
+}
+function icnsChunkMap(buf) {
+  if (!buf || buf.length < 8 || buf.toString('ascii', 0, 4) !== 'icns' || buf.readUInt32BE(4) !== buf.length) return null;
+  const map = {}; let p = 8;
+  while (p + 8 <= buf.length) {
+    const type = buf.toString('ascii', p, p + 4), len = buf.readUInt32BE(p + 4);
+    if (len < 8 || p + len > buf.length) return null;
+    map[type] = buf.subarray(p + 8, p + len); p += len;
+  }
+  return p === buf.length ? map : null;
+}
+function isBlackTemplate(t, n) {
+  if (!t || t.width !== n || t.height !== n || t.channels !== 4) return false;
+  let transparent = 0, solid = 0;
+  for (let i = 0; i < t.pixels.length; i += 4) {
+    if (t.pixels[i] || t.pixels[i + 1] || t.pixels[i + 2]) return false; // 模板图只看 alpha，RGB 必须全 0
+    const a = t.pixels[i + 3]; if (!a) transparent++; if (a === 255) solid++;
+  }
+  const corners = [3, (n - 1) * 4 + 3, (n * (n - 1)) * 4 + 3, (n * n - 1) * 4 + 3];
+  return transparent > 0 && solid > 0 && corners.every(i => t.pixels[i] === 0);
 }
 
 console.log('\nProjennial · 年轮品牌口径检查');
@@ -127,6 +177,20 @@ ok('desktop/build/icon.ico 已由品牌图标重生成', EXISTS('desktop/build/i
 ok('desktop/build/tray.ico 存在（燕麦纸底托盘图标）', EXISTS('desktop/build/tray.ico'));
 ok('图标生成脚本 tools/make-brand-icons.py 存在', EXISTS('tools/make-brand-icons.py'));
 ok('图标脚本含品牌标准色（Evergreen / Ivory / Moss / Ochre）', (() => { const s = READ('tools/make-brand-icons.py'); return s.includes('18, 60, 50') && s.includes('244, 236, 216') && s.includes('169, 198, 133') && s.includes('217, 169, 83'); })());
+const icns = EXISTS('desktop/build/icon.icns') ? fs.readFileSync(path.join(ROOT, 'desktop/build/icon.icns')) : null;
+const icnsChunks = icnsChunkMap(icns);
+ok('desktop/build/icon.icns 为 icns 容器，含 16–1024 全套切片', !!icnsChunks && ['ic04', 'ic05', 'ic07', 'ic08', 'ic09', 'ic10', 'ic11', 'ic12', 'ic13', 'ic14'].every(t => !!icnsChunks[t]));
+const icns512 = icnsChunks && icnsChunks.ic09 ? pngDecode(icnsChunks.ic09) : null;
+const web512 = pngDecode(fs.readFileSync(path.join(ROOT, 'web/icon-512.png')));
+ok('icon.icns 的 512px 切片与 web/icon-512.png 像素一致（年轮 p，不是旧紫色）', !!icns512 && !!web512 && icns512.width === 512 && icns512.height === 512 && icns512.pixels.equals(web512.pixels));
+const icns1024 = icnsChunks && icnsChunks.ic10 ? pngDecode(icnsChunks.ic10) : null;
+ok('icon.icns 含 1024×1024 年轮 p PNG 切片', !!icns1024 && icns1024.width === 1024 && icns1024.height === 1024);
+const tmpl16 = pngDecode(fs.readFileSync(path.join(ROOT, 'desktop/build/trayTemplate.png')));
+const tmpl32 = pngDecode(fs.readFileSync(path.join(ROOT, 'desktop/build/trayTemplate@2x.png')));
+ok('trayTemplate.png / @2x.png 为纯黑 + alpha 年轮模板（16×16 / 32×32，四角透明）', isBlackTemplate(tmpl16, 16) && isBlackTemplate(tmpl32, 32));
+const macScript = READ('tools/make-mac-icons.py');
+ok('make-mac-icons.py 复用 make-brand-icons.py 的年轮 p 几何', macScript.includes('make-brand-icons.py') && macScript.includes('brand.R_OUTER') && macScript.includes('brand.CX') && macScript.includes('brand.STEM_X'));
+ok('make-mac-icons.py 已移除旧紫色三横线几何（#8B6DFF / BAR_WIDTH / BARS）', !macScript.includes('8B6DFF') && !macScript.includes('BAR_WIDTH') && !macScript.includes('BARS') && !macScript.includes('白色横线'));
 
 section('5. 服务端、桌面壳、插件元数据');
 const serverSrc = READ('server/server.js');

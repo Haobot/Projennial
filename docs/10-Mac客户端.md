@@ -314,13 +314,12 @@ macOS 没有「系统托盘菜单」这一说，菜单栏属于应用本身；�
 
 ### 4.7 图标资产与生成脚本
 
-- 设计源 = `web/icon.svg`（紫色圆角方块 + 三条白色横线 + 白点）；脚本**按矢量几何在目标分辨率下重绘**，
-  每个尺寸 4×（或 2×）超采样后 LANCZOS 缩回，不从 512 位图放大（`tools/make-mac-icons.py:5-16,66-90`）。
-- 依赖：`Pillow` + `numpy`；生成 `icns` 那一步用 macOS 自带 `iconutil`（`tools/make-mac-icons.py:14-15,24-28,132-141`）。
+- 设计源 = `web/icon.svg` / `tools/make-brand-icons.py` 的年轮 p（深松绿圆角底 + 象牙白外环与树干 + 苔绿中环 + 赭金内环 + 象牙白种子），与 Web / PWA / Windows `.ico` 同源；脚本**按矢量几何在目标分辨率下重绘**，每个尺寸 4×（或 2×）超采样后 LANCZOS 缩回，不从 512 位图放大（`tools/make-mac-icons.py`）。
+- 菜单栏模板图：16×16 用外环 + 种子简化版，32×32 用三环完整年轮 p；纯黑 RGB + alpha，四角透明（`tools/make-mac-icons.py`）。
+- 依赖：`Pillow`；生成 `icns` 那一步用 macOS 自带 `iconutil`（`tools/make-mac-icons.py`）。
 - 命令：`npm run icons:mac`（= `python3 tools/make-mac-icons.py`，`package.json:22`）；产物已入库
   （`icon.icns`、`trayTemplate.png`、`trayTemplate@2x.png`），日常构建无需重跑。
-- 自检：冒烟测试会校验 `icon.icns` 文件头为 `icns`、两张模板图实际尺寸为 16×16 / 32×32
-  （`tests/desktop-main-smoke.js:545-566`）。
+- 自检：`tests/brand-check.js` 会把 `icon.icns` 的 512px 切片与 `web/icon-512.png` 逐像素比对、检查 1024px 切片与模板图纯黑 alpha；冒烟测试仍校验 `icns` 文件头与两张模板图尺寸（`tests/desktop-main-smoke.js:545-566`）。
 
 ### 4.8 打包配置（`build.mac` / `extraResources` / entitlements）
 
@@ -373,7 +372,7 @@ PM_USER_DATA_DIR=/tmp/pm-mac-smoke \
 | 系统 | macOS（签名/打包/图标生成都依赖 macOS 工具链） | `iconutil` 仅 macOS 自带 |
 | Node | 构建期 Node 18+（本仓库开发环境见 §7.1） | 服务零第三方依赖 |
 | 构建工具 | `npm install`（electron 44.3.0 / electron-builder 26.15.3） | `package.json:26-29` |
-| 图标脚本（可选） | Python 3 + `Pillow` + `numpy` | `tools/make-mac-icons.py:14-15` |
+| 图标脚本（可选） | Python 3 + `Pillow` | `tools/make-mac-icons.py` |
 | 镜像 | `.npmrc` 已配置 npm / Electron / electron-builder 二进制国内镜像 | `README.md:324` |
 
 ### 5.2 构建命令
@@ -488,7 +487,7 @@ spctl -a -vv "$APP" 2>&1 | head -3
 | 5 | `npm run dist:mac` | 成功（exit 0），耗时 **43.5 s**；日志含 `skipped macOS application code signing ... CSC_IDENTITY_AUTO_DISCOVERY=false`（预期） | 构建日志尾部（临时日志，未入库） |
 | 6 | 产物文件 | dmg `dist/Projennial-1.9.0-arm64.dmg` **128,810,742 B（122.8 MiB）**；sha256 `1ed4f966…a3a589`（完整值见下）；zip 128,711,871 B（122.7 MiB），sha256 `4b5daf19…86fa89`；`.app` 291 MB（du） | `shasum -a 256` / `stat -f %z` / `du -sh` |
 | 7 | 冒烟测试 asar 段 | 读到 `dist/mac-arm64/…/app.asar`（**48 条目**，构建于 2026/10/19 15:37:02）；`desktop/main.js`、`desktop/preload.js`、`server/mcp/peer-mcp.js` 均在；data/docs/tests/config.local **0 条** | 冒烟测试输出 + `@electron/asar` 列表 |
-| 8 | 真实 GUI 启动 | 窗口正常显示；红绿灯在左上、侧栏 `padding-top:46px` 让位；侧栏空白 `-webkit-app-region=drag`、导航项 `no-drag`；菜单栏出现 `Projennial / 文件 / 服务 / 编辑 / 视图 / 窗口`；**菜单栏模板图标（三条横线+点）在活动显示器菜单栏可见** | 实跑截图；CDP 读 DOM/计算样式：`htmlClass=pm-mac`、`sidebarPaddingTop=46px` |
+| 8 | 真实 GUI 启动 | 窗口正常显示；红绿灯在左上、侧栏 `padding-top:46px` 让位；侧栏空白 `-webkit-app-region=drag`、导航项 `no-drag`；菜单栏出现 `Projennial / 文件 / 服务 / 编辑 / 视图 / 窗口`；**菜单栏模板图标（当时为旧三横线+点；2026-12-21 已换为年轮 p，见 §4.7）在活动显示器菜单栏可见** | 实跑截图；CDP 读 DOM/计算样式：`htmlClass=pm-mac`、`sidebarPaddingTop=46px` |
 | 9 | 关窗驻留 | 主进程 `win.close()`（=红绿灯关闭路径）→ 窗口 `visible:false, destroyed:false`，进程继续；`desktop.log` 有「关闭窗口：收进菜单栏」。**系统通知横幅未实际弹出**（`Notification.isSupported()=true`、`show()` 不抛错，但 `com.apple.ncprefs` 无本 app 注册；原因未定位，倾向未签名/未授予通知权限） | inspector 读 BrowserWindow 状态 + 日志 + 截图 |
 | 10 | Dock 唤回 / 退出 | `open Projennial.app` 触发 `activate`，隐藏窗口恢复 `visible:true`；**窗口被销毁后（页面脚本 window.close）也能重建**（日志「主窗口不存在（已销毁），重建窗口」，新窗口正常显示）；AppleScript `quit` 后进程 0、`instance.json` 注销、`server.log` 记录「正在停止服务…调度器已停止…[peer] 已停止」 | 日志 + `ps` + inspector |
 | 11 | 登录项 | `setLoginItemSettings({openAtLogin:true})` → `status:"enabled", openAtLogin:true`；关闭 → `status:"not-registered", openAtLogin:false`（API 往返通过）。`--hidden` 真实启动窗口 `visible:false`、日志「静默启动（--hidden），窗口保持隐藏」，点 Dock 可唤回。**真实注销/重启后的系统级登录启动未验证** | inspector 调用 + 实跑日志 |
@@ -535,7 +534,7 @@ spctl -a -vv "$APP" 2>&1 | head -3
 | 打开提示「无法验证开发者」/「已损坏」 | 未签名 + 未公证 +（下载带来的）quarantine | 右键 → 打开；或 `xattr -dr com.apple.quarantine /Applications/Projennial.app`；根治见 §9 |
 | 局域网 / 跨机连不通 | macOS 15+ 本地网络权限被拒；AP 隔离；防火墙 | 系统设置 → 隐私与安全性 → 本地网络 勾选允许；确认两台机器同网段、路由器未开 AP 隔离（`docs/09:47-48`） |
 | 首次收进菜单栏没看到通知 | 通知中心/专注模式关闭了该应用通知 | 系统设置 → 通知 → Projennial；不影响后台驻留 |
-| `npm run icons:mac` 失败 | 缺 Pillow/numpy，或非 macOS（无 `iconutil`） | `pip3 install pillow numpy`；只在 macOS 上生成 icns（`tools/make-mac-icons.py:24-28,132-136`） |
+| `npm run icons:mac` 失败 | 缺 Pillow，或非 macOS（无 `iconutil`） | `pip3 install pillow`；只在 macOS 上生成 icns（`tools/make-mac-icons.py`） |
 | 打包下载 Electron/二进制失败 | 镜像瞬时故障 | 重跑；`.npmrc` 已配置国内镜像（`README.md:324`） |
 | 构建日志出现 `skipped macOS code signing` | 预期：脚本关闭了证书自动发现（`CSC_IDENTITY_AUTO_DISCOVERY=false`），无证书可签 | 本机运行无影响；对外分发前配置 `CSC_LINK` / `CSC_KEY_PASSWORD` + 公证（§9） |
 | 构建日志出现 `signing ... identityName=...` | 若显式配了 `CSC_LINK` / 去掉了 `CSC_IDENTITY_AUTO_DISCOVERY=false`，electron-builder 会使用找到的证书 | 确认它是不是 Developer ID；自签名证书不能用于对外分发 |

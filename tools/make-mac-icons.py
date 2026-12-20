@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
 """
-make-mac-icons.py —— 生成 macOS 打包所需的图标资源。
+make-mac-icons.py —— 生成 macOS 打包所需的 Projennial · 年轮图标资源。
 
-设计源 = web/icon.svg（紫色圆角方块 + 三条白色横线 + 白点）。
-不用 sips 把 512 图放大到 1024（放大必糊），而是按矢量几何在目标分辨率下重绘、
-每个尺寸各自超采样后缩回，边缘干净。
+设计源 = web/icon.svg / tools/make-brand-icons.py 的年轮 p 几何：
+深松绿圆角底 + 象牙白外环与树干（构成小写 p）+ 苔绿中环 + 赭金内环 + 象牙白种子。
+与 web/PWA 图标、Windows .ico 共用同一套品牌几何（不再使用旧紫色三横线）。
+
+按矢量在目标分辨率重绘（不从位图放大），每个尺寸独立超采样后缩回。
 
 产出（均入库，electron-builder 打包时直接使用）：
   desktop/build/icon.icns               应用图标（16/32/64/128/256/512/1024 全尺寸）
-  desktop/build/trayTemplate.png        菜单栏模板图标 16x16（黑色 + alpha）
-  desktop/build/trayTemplate@2x.png     菜单栏模板图标 32x32
+  desktop/build/trayTemplate.png        菜单栏模板图标 16x16（黑色 + alpha；16px 用外环 + 种子简化版）
+  desktop/build/trayTemplate@2x.png     菜单栏模板图标 32x32（三环完整年轮 p）
 
 用法：python3 tools/make-mac-icons.py
-依赖：Pillow + numpy；iconutil / sips 为 macOS 自带（生成 icns 那一步需要 iconutil）。
+依赖：Pillow；iconutil 为 macOS 自带（生成 icns 那一步需要 iconutil）。
 """
 
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -23,88 +26,106 @@ import tempfile
 
 try:
     from PIL import Image, ImageDraw
-    import numpy as np
 except ImportError as e:  # pragma: no cover
-    sys.exit("缺少依赖（Pillow / numpy）：%s" % e)
+    sys.exit("缺少依赖（Pillow）：%s" % e)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "desktop", "build")
 TMP = tempfile.mkdtemp(prefix="pm-mac-icons-")
 
-# 设计稿坐标系：512 x 512（与 web/icon.svg 的 viewBox 一致）
-CANVAS = 512
-CORNER_RADIUS = 112
-BAR_WIDTH = 40
-BARS = [
-    ((148, 168), (364, 168)),
-    ((148, 256), (364, 256)),
-    ((148, 344), (288, 344)),
+
+def _load_brand_icons():
+    """复用 make-brand-icons.py 的矢量几何 / 配色，避免两份图标定义漂移。"""
+    path = os.path.join(ROOT, "tools", "make-brand-icons.py")
+    spec = importlib.util.spec_from_file_location("projennial_make_brand_icons", path)
+    if spec is None or spec.loader is None:
+        sys.exit("找不到品牌图标脚本：" + path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+brand = _load_brand_icons()
+
+# iconutil 的 iconset 文件名是硬约定：同一个尺寸会出现在 1x 与 @2x 两个槽位。
+ICON_SLOTS = [
+    (16, "icon_16x16.png"),
+    (32, "icon_16x16@2x.png"),
+    (32, "icon_32x32.png"),
+    (64, "icon_32x32@2x.png"),
+    (128, "icon_128x128.png"),
+    (256, "icon_128x128@2x.png"),
+    (256, "icon_256x256.png"),
+    (512, "icon_256x256@2x.png"),
+    (512, "icon_512x512.png"),
+    (1024, "icon_512x512@2x.png"),
 ]
-DOT = (320, 344, 26)
-GRAD_FROM = (139, 109, 255)   # #8B6DFF
-GRAD_TO = (91, 63, 224)       # #5B3FE0
-
-
-def _gradient(size):
-    """对角线性渐变（左上 -> 右下），返回 RGB。"""
-    y, x = np.mgrid[0:size, 0:size].astype(np.float32)
-    t = (x + y) / (2 * (size - 1))
-    arr = np.empty((size, size, 3), dtype=np.uint8)
-    for i in range(3):
-        arr[:, :, i] = np.round(GRAD_FROM[i] + (GRAD_TO[i] - GRAD_FROM[i]) * t).astype(np.uint8)
-    return Image.fromarray(arr, "RGB")
-
-
-def _capsule(draw, p1, p2, width, fill):
-    """圆头线段：先画线，再在两端补圆（Pillow 的 line 没有 round cap）。"""
-    draw.line([p1, p2], fill=fill, width=int(round(width)))
-    r = width / 2.0
-    for cx, cy in (p1, p2):
-        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fill)
 
 
 def draw_app_icon(size):
-    """按几何重绘应用图标。先 4x 超采样再缩回，避免锯齿。"""
-    ss = size * (4 if size <= 256 else 2)
-    f = ss / float(CANVAS)
+    """按年轮 p 矢量几何重绘 app 图标：圆角透明底，与 web/icon-512.png 同源。"""
+    supersample = 4 if size <= 512 else 2
+    return brand.render(size, transparent_bg=True, supersample=supersample)
 
-    # 1) 圆角矩形遮罩 + 渐变底
-    mask = Image.new("L", (ss, ss), 0)
-    md = ImageDraw.Draw(mask)
-    md.rounded_rectangle([0, 0, ss - 1, ss - 1], radius=int(round(CORNER_RADIUS * f)), fill=255)
-    icon = _gradient(ss).convert("RGBA")
-    icon.putalpha(mask)
 
-    # 2) 白色横线（圆头）
-    layer = Image.new("RGBA", (ss, ss), (0, 0, 0, 0))
-    ld = ImageDraw.Draw(layer)
-    white = (255, 255, 255, 255)
-    for (x1, y1), (x2, y2) in BARS:
-        _capsule(ld, (x1 * f, y1 * f), (x2 * f, y2 * f), BAR_WIDTH * f, white)
-
-    # 3) 右下白点（opacity 0.95）
-    cx, cy, r = DOT
-    ld.ellipse([(cx - r) * f, (cy - r) * f, (cx + r) * f, (cy + r) * f], fill=(255, 255, 255, 242))
-
-    icon = Image.alpha_composite(icon, layer)
-    return icon.resize((size, size), Image.LANCZOS)
+def _template_plan(size):
+    """菜单栏模板图的小尺寸取舍：16px 只留外环 + 种子（三环会糊成噪点），32px 用完整三环。"""
+    if size <= 16:
+        return [(brand.R_OUTER, 36.0)], 26.0
+    return [
+        (brand.R_OUTER, brand.W_OUTER),
+        (brand.R_MOSS, brand.W_MOSS),
+        (brand.R_OCHRE, brand.W_OCHRE),
+    ], brand.R_SEED
 
 
 def draw_tray_template(size):
     """
     macOS 菜单栏模板图标：只用 alpha 通道（系统会按亮/暗色自动反色）。
-    三级横线 + 端点白点，1:1 复用品牌图形。
+    图形来自年轮 p：外环 / 中环 / 内环 / 种子 + 左侧圆头树干。
     """
-    base = 24.0
+    rings, seed = _template_plan(size)
+    half = max(w for _, w in rings) / 2.0
+    left = min(brand.CX - brand.R_OUTER - half, brand.STEM_X - brand.W_STEM / 2.0)
+    right = brand.CX + brand.R_OUTER + half
+    top = min(brand.CY - brand.R_OUTER - half, brand.STEM_Y1 - brand.W_STEM / 2.0)
+    bottom = max(brand.CY + brand.R_OUTER + half, brand.STEM_Y2 + brand.W_STEM / 2.0)
+
     ss = size * 8
-    f = ss / base
+    margin = max(1.0, round(size * 0.06))
+    # 设计坐标 → 超采样画布：先把最终像素里的可用边长按超采样倍率放大。
+    k = min((size - 2 * margin) / (right - left), (size - 2 * margin) / (bottom - top)) * (ss / size)
+    ox = (ss - (right - left) * k) / 2.0 - left * k
+    oy = (ss - (bottom - top) * k) / 2.0 - top * k
+
     layer = Image.new("L", (ss, ss), 0)
     ld = ImageDraw.Draw(layer)
-    for (x1, y1, x2) in ((5.0, 7.0, 19.0), (5.0, 12.0, 19.0), (5.0, 17.0, 14.0)):
-        _capsule(ld, (x1 * f, y1 * f), (x2 * f, y1 * f), 2.1 * f, 255)
-    cx, cy, r = 19.0, 17.0, 1.35
-    ld.ellipse([(cx - r) * f, (cy - r) * f, (cx + r) * f, (cy + r) * f], fill=255)
+
+    def X(v):
+        return ox + v * k
+
+    def Y(v):
+        return oy + v * k
+
+    for r, w in rings:
+        ld.ellipse([X(brand.CX - r - w / 2), Y(brand.CY - r - w / 2),
+                    X(brand.CX + r + w / 2), Y(brand.CY + r + w / 2)],
+                   outline=255, width=max(1, round(w * k)))
+
+    ld.ellipse([X(brand.CX - seed), Y(brand.CY - seed),
+                X(brand.CX + seed), Y(brand.CY + seed)], fill=255)
+
+    x0 = X(brand.STEM_X)
+    y1, y2 = Y(brand.STEM_Y1), Y(brand.STEM_Y2)
+    ww = max(1, round(brand.W_STEM * k))
+    rr = ww / 2.0
+    ld.line([(x0, y1), (x0, y2)], fill=255, width=ww)
+    for yy in (y1, y2):
+        ld.ellipse([x0 - rr, yy - rr, x0 + rr, yy + rr], fill=255)
+
     alpha = layer.resize((size, size), Image.LANCZOS)
+    # LANCZOS 的振铃会在画布边缘留下 1~14 的极淡 alpha，清掉以保留干净的 1px 安全边。
+    alpha = alpha.point(lambda v: 0 if v < 16 else v)
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     img.putalpha(alpha)  # RGB 全 0 = 黑色，模板图只看 alpha
     return img
@@ -113,21 +134,11 @@ def draw_tray_template(size):
 def build_icns():
     iconset = os.path.join(TMP, "Projennial.iconset")
     os.makedirs(iconset, exist_ok=True)
-    # 文件名是 iconutil 的硬约定，不能改
-    mapping = [
-        (16, "icon_16x16.png"),
-        (32, "icon_16x16@2x.png"),
-        (32, "icon_32x32.png"),
-        (64, "icon_32x32@2x.png"),
-        (128, "icon_128x128.png"),
-        (256, "icon_128x128@2x.png"),
-        (256, "icon_256x256.png"),
-        (512, "icon_256x256@2x.png"),
-        (512, "icon_512x512.png"),
-        (1024, "icon_512x512@2x.png"),
-    ]
-    for size, name in mapping:
-        draw_app_icon(size).save(os.path.join(iconset, name))
+    cache = {}
+    for size, name in ICON_SLOTS:
+        if size not in cache:
+            cache[size] = draw_app_icon(size)
+        cache[size].save(os.path.join(iconset, name))
 
     icns = os.path.join(OUT, "icon.icns")
     iconutil = shutil.which("iconutil")

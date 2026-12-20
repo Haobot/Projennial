@@ -45,7 +45,7 @@ npm run dist                 # 产出 dist/Projennial-Setup-2.0.1.exe
 
 ```bash
 npm install
-npm run icons:mac     # 可选：重新生成 icon.icns / 菜单栏模板图（需 Pillow + numpy）
+npm run icons:mac     # 可选：重新生成 icon.icns / 菜单栏模板图（需 Pillow）
 npm run dist:mac      # 产出 dist/Projennial-2.0.1-arm64.dmg + .zip
 npm run dist:mac:x64  # Intel Mac（默认只打 Apple Silicon / arm64）
 ```
