@@ -1,12 +1,12 @@
 /**
- * dsh-plugin-projectmonitor —— DeepSeek Harness 插件入口（Node 侧）。
+ * dsh-plugin-projennial —— DeepSeek Harness 插件入口（Node 侧）。
  *
  * 做的事：
- *   1. 用 createRequire 加载内嵌的 ProjectMonitor 服务（CJS），在 dsh 进程内
+ *   1. 用 createRequire 加载内嵌的 Projennial 服务（CJS），在 dsh 进程内
  *      启动于 127.0.0.1:<系统分配端口>（port:0，永不冲突）；
  *   2. 通过 dsh 的 webServer 服务注册 /pm 路由 —— 一个 iframe 包装页，
- *      让 dsh Web UI（http://localhost:<port>/pm/）里直接使用 ProjectMonitor 完整界面。
- *      选 iframe 而非路径反代：ProjectMonitor 前端用根绝对路径 fetch('/api/...')，
+ *      让 dsh Web UI（http://localhost:<port>/pm/）里直接使用 Projennial 完整界面。
+ *      选 iframe 而非路径反代：Projennial 前端用根绝对路径 fetch('/api/...')，
  *      独立源承载前端可一行不改（与桌面壳同思路）。
  *   3. 插件卸载（dispose）时优雅关闭内嵌服务，释放端口。
  *
@@ -16,16 +16,20 @@
  *   - /pm/ 每次渲染前探一次内嵌服务的 /api/health，健康才嵌 iframe；不健康走兜底页。
  *   - 不声明 inject：ctx.webServer 缺失时降级为只打印内嵌 URL，不影响 dsh 其余功能；
  *   - 启动失败只打日志，绝不让异常冒泡拖垮整个 profile；
- *   - 数据目录默认 %USERPROFILE%\.dsh\projectmonitor-data（独立，避免与桌面版
- *     双进程写同一批 CSV），可用环境变量 DSH_PM_DATA_DIR 覆盖。
+ *   - 数据目录默认 %USERPROFILE%\.dsh\projennial-data（独立，避免与桌面版
+ *     双进程写同一批 CSV），可用环境变量 DSH_PROJENNIAL_DATA_DIR 覆盖；
+ *     旧版环境变量 DSH_PM_DATA_DIR 与旧数据目录 projectmonitor-data 仍兼容/自动迁移。
  */
 
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
+import fs from 'node:fs';
+import { createInspirationAi } from './lib/inspireAi.js';
+import { createWorkspaceResolver } from './lib/dshWorkspace.js';
 
-export const name = 'dsh-plugin-projectmonitor';
+export const name = 'dsh-plugin-projennial';
 // 声明依赖注入：Cordis 中未声明的服务在 ctx 上可能取不到（直接访问会抛错），
 // 参考 dsh 内置插件的写法（如 dsh-client-hmr: inject = ["clientModules", "webServer"]）。
 // webServer 是 web profile 的核心服务，声明它是安全的；运行时空值守卫仍保留。
@@ -40,7 +44,7 @@ export const inject = ['webServer'];
  * 手写这几十行既满足契约，又不给插件加任何依赖 —— 与本项目「零第三方依赖」口径一致。
  *
  * 配置写在哪：profile 的 `cordis.patch.yml`，按 loader 条目 id 覆盖：
- *   - id: projectmonitor
+ *   - id: projennial
  *     config:
  *       dataDir: 'D:\\pm-data'
  *       port: 8790
@@ -48,13 +52,13 @@ export const inject = ['webServer'];
 export const Config = {
   '~standard': {
     version: 1,
-    vendor: 'dsh-plugin-projectmonitor',
+    vendor: 'dsh-plugin-projennial',
     validate(value) {
       const input = (value && typeof value === 'object' && !Array.isArray(value)) ? value : {};
       const issues = [];
       const out = {};
 
-      // dataDir：留空 = 逐级回退（插件配置 → 环境变量 DSH_PM_DATA_DIR → 默认位置）
+      // dataDir：留空 = 逐级回退（插件配置 → 环境变量 DSH_PROJENNIAL_DATA_DIR → 旧变量 DSH_PM_DATA_DIR → 默认位置）
       if (input.dataDir === undefined || input.dataDir === null) {
         out.dataDir = '';
       } else if (typeof input.dataDir !== 'string') {
@@ -90,7 +94,7 @@ export const Config = {
 
 const require = createRequire(import.meta.url);
 // pm/ 子树带独立的 package.json 标记（{"type":"commonjs"}），由 tools/sync-dsh-plugin.js 生成，
-// 确保这里的 require 按 CommonJS 加载 ProjectMonitor（插件包根本身是 ESM）。
+// 确保这里的 require 按 CommonJS 加载 Projennial（插件包根本身是 ESM）。
 const { createServer } = require('./pm/server/server.js');
 
 /** 顶栏高度（px）：既是「在新标签页打开」的落点，也让内嵌页有明确身份 */
@@ -105,35 +109,47 @@ const esc = (s) => String(s == null ? '' : s)
 
 const SHELL_CSS = `
   :root{color-scheme:dark}
-  html,body{margin:0;height:100%;background:#0b0b0f;color:#c9c9d4;
+  html,body{margin:0;height:100%;background:#102e27;color:#d9e0d3;
     font:13px/1.5 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
-  a{color:#a08cff}
+  a{color:#e2ae58}
   .bar{height:${BAR_H}px;display:flex;align-items:center;gap:8px;padding:0 10px;box-sizing:border-box;
-    background:#15151c;border-bottom:1px solid #26262f;user-select:none}
-  .dot{width:7px;height:7px;border-radius:50%;background:#3ddc84;flex:none}
-  .dot.bad{background:#ff5d5d}
-  .dot.wait{background:#e0b341}
-  .name{font-weight:600;color:#ececf2}
-  .ver{color:#7d7d8c}
+    background:#0c241e;border-bottom:1px solid rgba(244,236,216,.12);user-select:none}
+  .brandmark{display:block;flex:none;border-radius:5px}
+  .dot{width:6px;height:6px;border-radius:50%;background:#a9c685;flex:none}
+  .dot.bad{background:#e0856c}
+  .dot.wait{background:#e2ae58}
+  .name{font-family:Georgia,"Noto Serif SC","Songti SC","SimSun",serif;font-weight:600;font-size:13.5px;letter-spacing:.02em;color:#f4ecd8}
+  .name .cn{font-family:"Noto Serif SC","Songti SC","SimSun",serif;font-size:12px;font-weight:600;letter-spacing:.12em;color:#a9c685;margin-left:3px}
+  .ver{color:#8aa091}
   .sp{flex:1}
-  .open{color:#a08cff;text-decoration:none;padding:3px 9px;border:1px solid #33334a;border-radius:6px}
-  .open:hover{background:#22222e}
-  iframe{border:0;width:100%;height:calc(100vh - ${BAR_H}px);display:block;background:#0b0b0f}
+  .open{color:#e2ae58;text-decoration:none;padding:3px 9px;border:1px solid rgba(226,174,88,.38);border-radius:6px}
+  .open:hover{background:rgba(226,174,88,.14)}
+  iframe{border:0;width:100%;height:calc(100vh - ${BAR_H}px);display:block;background:#102e27}
   .page{padding:32px;max-width:720px}
-  h1{font-size:17px;margin:0 0 6px;color:#ececf2}
-  .sub{color:#8b8b9a;margin:0 0 18px}
+  h1{font-family:Georgia,"Noto Serif SC","Songti SC","SimSun",serif;font-size:19px;font-weight:600;margin:0 0 6px;color:#f4ecd8}
+  .sub{color:#b9c9bb;margin:0 0 18px}
   .row{margin:10px 0;display:flex;gap:10px;align-items:baseline}
-  .k{color:#7d7d8c;min-width:74px;flex:none}
-  code{background:#1b1b24;border:1px solid #2b2b36;border-radius:5px;padding:1px 6px;
+  .k{color:#8aa091;min-width:74px;flex:none}
+  code{background:rgba(244,236,216,.07);border:1px solid rgba(244,236,216,.14);border-radius:5px;padding:1px 6px;
     font-family:ui-monospace,Consolas,monospace;font-size:12px;word-break:break-all}
   .actions{margin-top:22px;display:flex;gap:10px}
-  .btn{display:inline-block;padding:6px 14px;border-radius:7px;border:1px solid #33334a;
-    background:#1b1b24;color:#dcdce6;cursor:pointer;text-decoration:none;font-size:13px}
-  .btn:hover{background:#242432}
-  .btn.primary{background:#3a2f7a;border-color:#4a3c99;color:#efeeff}
-  .btn.primary:hover{background:#453890}
-  .hint{color:#7d7d8c;font-size:12px;margin-top:20px;line-height:1.7}
+  .btn{display:inline-block;padding:6px 14px;border-radius:7px;border:1px solid rgba(244,236,216,.18);
+    background:rgba(244,236,216,.06);color:#f4ecd8;cursor:pointer;text-decoration:none;font-size:13px}
+  .btn:hover{background:rgba(244,236,216,.11)}
+  .btn.primary{background:#d9a953;border-color:#d9a953;color:#102e27;font-weight:600}
+  .btn.primary:hover{background:#e2ae58}
+  .hint{color:#8aa091;font-size:12px;margin-top:20px;line-height:1.7}
 `;
+
+/** 品牌标记（内联 SVG，服务未启动的兜底页也能显示）：一枚由年轮长成的 p */
+const BRAND_MARK = `<svg class="brandmark" width="19" height="19" viewBox="0 0 512 512" aria-hidden="true">
+  <rect width="512" height="512" rx="116" fill="#123C32"/>
+  <g fill="none"><circle cx="264.4" cy="249" r="128.3" stroke="#F4ECD8" stroke-width="23.5"/>
+  <circle cx="264.4" cy="249" r="83.3" stroke="#A9C685" stroke-width="19.7"/>
+  <circle cx="264.4" cy="249" r="44.9" stroke="#D9A953" stroke-width="16.5"/></g>
+  <circle cx="264.4" cy="249" r="16.5" fill="#F4ECD8"/>
+  <path d="M128.5 122V398" fill="none" stroke="#F4ECD8" stroke-width="41" stroke-linecap="round"/>
+</svg>`;
 
 /**
  * 包装页：顶栏（状态 + 版本 + 新标签打开）+ 全高 iframe
@@ -143,20 +159,21 @@ const SHELL_CSS = `
 function wrapHtml(url, version, embed) {
   const bar = `
 <div class="bar">
+  ${BRAND_MARK}
   <span class="dot" title="内嵌服务正常"></span>
-  <span class="name">ProjectMonitor</span><span class="ver">${esc(version)}</span>
+  <span class="name">Projennial<span class="cn">年轮</span></span><span class="ver">${esc(version)}</span>
   <span class="sp"></span>
   <a class="open" href="${esc(url)}" target="_blank" rel="noopener">在新标签页打开 ↗</a>
 </div>`;
   return `<!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><title>ProjectMonitor ${esc(version)}</title>
+<head><meta charset="utf-8"><title>Projennial · 年轮 ${esc(version)} — 项目的长期照料者</title>
 ${url ? `<link rel="icon" href="${esc(url)}/icon.svg">` : ''}
 <style>${SHELL_CSS}${embed ? 'iframe{height:100vh!important}' : ''}</style>
 </head>
 <body>
 ${embed ? '' : bar}
-<iframe src="${esc(url)}" title="ProjectMonitor"></iframe>
+<iframe src="${esc(url)}" title="Projennial · 年轮 完整界面" allow="clipboard-write"></iframe>
 </body>
 </html>
 `;
@@ -181,15 +198,16 @@ function fallbackHtml({ title, reason, url, baseDir, version, starting, remote, 
     </div>`);
   return `<!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><title>ProjectMonitor</title>
+<head><meta charset="utf-8"><title>Projennial · 年轮</title>
 ${url && !remote ? `<link rel="icon" href="${esc(url)}/icon.svg">` : ''}
 <meta http-equiv="${starting ? 'refresh" content="2' : 'x-none'}">
 <style>${SHELL_CSS}</style>
 </head>
 <body>
 <div class="bar">
+  ${BRAND_MARK}
   <span class="dot ${starting ? 'wait' : 'bad'}"></span>
-  <span class="name">ProjectMonitor</span>
+  <span class="name">Projennial<span class="cn">年轮</span></span>
   ${starting ? '' : '<span class="ver">内嵌服务不可用</span>'}
 </div>
 <div class="page">
@@ -265,16 +283,35 @@ function sendHtml(res, html) {
   res.end(html);
 }
 
+/** DSH 插件默认数据目录（更名后）。首次使用新目录且旧目录存在时，自动复制旧数据。 */
+const DEFAULT_DATA_DIR = path.join(homedir(), '.dsh', 'projennial-data');
+const LEGACY_DATA_DIR = path.join(homedir(), '.dsh', 'projectmonitor-data');
+
+function migrateLegacyDataDir(target) {
+  try {
+    if (path.resolve(target).toLowerCase() !== path.resolve(DEFAULT_DATA_DIR).toLowerCase()) return;
+    if (fs.existsSync(target) && fs.readdirSync(target).length > 0) return;
+    if (!fs.existsSync(LEGACY_DATA_DIR)) return;
+    fs.mkdirSync(target, { recursive: true });
+    fs.cpSync(LEGACY_DATA_DIR, target, { recursive: true, force: false, errorOnExist: false });
+    log(null, 'info', '[projennial] 已从旧版插件数据目录迁移：' + LEGACY_DATA_DIR + ' → ' + target);
+  } catch (e) {
+    log(null, 'warn', '[projennial] 旧版插件数据目录迁移失败（不影响启动）：' + String((e && e.message) || e));
+  }
+}
+
 export function apply(ctx, config) {
   ctx.effect(() => {
     const cfg = config || {};
-    // 优先级：插件配置 > 环境变量 DSH_PM_DATA_DIR > 默认位置。
+    // 优先级：插件配置 > 环境变量 DSH_PROJENNIAL_DATA_DIR > 旧变量 DSH_PM_DATA_DIR > 默认位置。
     // 三者的来源记下来，/pm/info 会回传 —— 数据目录找错地方时一眼看出是谁定的。
-    const baseDir = cfg.dataDir
-      || process.env.DSH_PM_DATA_DIR
-      || path.join(homedir(), '.dsh', 'projectmonitor-data');
+    const newEnvDir = process.env.DSH_PROJENNIAL_DATA_DIR || '';
+    const legacyEnvDir = process.env.DSH_PM_DATA_DIR || '';
+    const baseDir = cfg.dataDir || newEnvDir || legacyEnvDir || DEFAULT_DATA_DIR;
     const dataDirSource = cfg.dataDir ? '插件配置'
-      : (process.env.DSH_PM_DATA_DIR ? '环境变量 DSH_PM_DATA_DIR' : '默认位置');
+      : (newEnvDir ? '环境变量 DSH_PROJENNIAL_DATA_DIR'
+        : (legacyEnvDir ? '环境变量 DSH_PM_DATA_DIR（旧版兼容）' : '默认位置'));
+    if (!cfg.dataDir && !newEnvDir && !legacyEnvDir) migrateLegacyDataDir(baseDir);
     const wantPort = Number.isInteger(cfg.port) ? cfg.port : 0;
 
     // 启动状态机：路由先注册，所以任何时刻 /pm/ 都能说清自己处于哪一步
@@ -288,17 +325,21 @@ export function apply(ctx, config) {
           port: wantPort,
           noBrowser: true,
           quiet: true,
-          onLog: (line) => log(ctx, 'info', '[projectmonitor] ' + line)
+          // 灵感页直接使用当前 DSH 默认模型；每次请求实时读取，切换模型无需重启内嵌服务
+          inspirationAi: createInspirationAi(ctx),
+          // todo「执行」需要把项目目录映射到 DSH 工作区；解析器只读注册表，不直接执行任务
+          workspaceResolver: createWorkspaceResolver(ctx),
+          onLog: (line) => log(ctx, 'info', '[projennial] ' + line)
         });
         state.inst = inst;
         state.version = (inst.app && inst.app.version) || '';
         state.phase = 'ready';
-        log(ctx, 'info', `[projectmonitor] 内嵌服务已就绪：${inst.url}（数据目录：${baseDir}，来源：${dataDirSource}）`);
+        log(ctx, 'info', `[projennial] 内嵌服务已就绪：${inst.url}（数据目录：${baseDir}，来源：${dataDirSource}）`);
         return inst;
       } catch (err) {
         state.phase = 'failed';
         state.error = String((err && err.message) || err);
-        log(ctx, 'warn', '[projectmonitor] 内嵌服务启动失败：' + state.error);
+        log(ctx, 'warn', '[projennial] 内嵌服务启动失败：' + state.error);
         throw err;
       }
     })();
@@ -347,7 +388,7 @@ export function apply(ctx, config) {
 
           if (state.phase === 'starting') {
             sendHtml(res, fallbackHtml({
-              title: 'ProjectMonitor 正在启动…',
+              title: 'Projennial · 年轮 正在启动…',
               reason: '内嵌服务已开始启动，页面会在 2 秒后自动重试。',
               url: '', baseDir, version: '', starting: true
             }));
@@ -356,7 +397,7 @@ export function apply(ctx, config) {
 
           if (state.phase === 'failed') {
             sendHtml(res, fallbackHtml({
-              title: 'ProjectMonitor 内嵌服务启动失败',
+              title: 'Projennial · 年轮 内嵌服务启动失败',
               reason: state.error || '未知原因',
               url: '', baseDir, version: state.version, starting: false
             }));
@@ -367,12 +408,12 @@ export function apply(ctx, config) {
           // 服务端探测是好的，所以只看探测结果会给出一个坏掉的 iframe —— 这里直接说清楚。
           if (isRemoteClient(req)) {
             sendHtml(res, fallbackHtml({
-              title: 'ProjectMonitor 只能在 DSH 所在的那台电脑上打开',
-              reason: '内嵌的 ProjectMonitor 只监听宿主机回环地址（' + state.inst.url + '），'
+              title: 'Projennial · 年轮 只能在 DSH 所在的那台电脑上打开',
+              reason: '内嵌的 Projennial · 年轮 只监听宿主机回环地址（' + state.inst.url + '），'
                 + '你当前是从另一台设备访问 DSH 的，那台设备上的 127.0.0.1 并不是这台电脑。',
               url: state.inst.url, baseDir, version: state.version, remote: true,
               hint: '怎么办：在运行 dsh 的这台电脑上打开 <code>' + esc('http://127.0.0.1') + '</code> 对应端口的 <code>/pm/</code>；'
-                + '或者直接用桌面版 / 局域网版 ProjectMonitor（它们各自带访问控制）。<br>'
+                + '或者直接用桌面版 / 局域网版 Projennial · 年轮（它们各自带访问控制）。<br>'
                 + '不建议把内嵌服务直接暴露到局域网 —— 它没有访问口令。'
             }));
             return;
@@ -381,7 +422,7 @@ export function apply(ctx, config) {
           const health = await probeHealth(state.inst.url);
           if (!health.ok) {
             sendHtml(res, fallbackHtml({
-              title: 'ProjectMonitor 内嵌服务无响应',
+              title: 'Projennial · 年轮 内嵌服务无响应',
               reason: health.reason || '健康检查未通过',
               url: state.inst.url, baseDir, version: state.version, starting: false
             }));
@@ -391,11 +432,11 @@ export function apply(ctx, config) {
           sendHtml(res, wrapHtml(state.inst.url, state.version, url.searchParams.get('embed') === '1'));
         }
       });
-      log(ctx, 'info', `[projectmonitor] 已在 dsh Web UI 注册 /pm 路由（数据目录：${baseDir}）`);
+      log(ctx, 'info', `[projennial] 已在 dsh Web UI 注册 /pm 路由（数据目录：${baseDir}）`);
     } else {
       // 降级：没有 webServer 就没地方挂路由，至少等服务起来把直连地址打出来
       settle.then(() => {
-        if (state.inst) log(ctx, 'warn', '[projectmonitor] dsh 无 webServer 服务，仅内嵌启动；请直接访问 ' + state.inst.url);
+        if (state.inst) log(ctx, 'warn', '[projennial] dsh 无 webServer 服务，仅内嵌启动；请直接访问 ' + state.inst.url);
       }).catch(() => { });
     }
 
@@ -410,7 +451,7 @@ export function apply(ctx, config) {
           if (typeof disposeRoute === 'function') disposeRoute();
         });
     };
-  }, 'projectmonitor: embedded server');
+  }, 'projennial: embedded server');
 }
 
 /**
@@ -418,4 +459,4 @@ export function apply(ctx, config) {
  * 与 server/lib/folderPicker.js 的 `_internals.buildScript()` 同一套做法 ——
  * 不属于对外契约，插件代码自身不要依赖它。
  */
-export const _internals = { wrapHtml, fallbackHtml, probeHealth, BAR_H, PROBE_TIMEOUT_MS };
+export const _internals = { wrapHtml, fallbackHtml, probeHealth, migrateLegacyDataDir, BAR_H, PROBE_TIMEOUT_MS };

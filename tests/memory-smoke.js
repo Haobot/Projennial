@@ -80,7 +80,7 @@ function mkFixture() {
     '---\nname: 孤立经验\ndescription: 仓库搬家后遗留\n---\n\n- 旧经验。\n');
 
   // 项目 1：AGENTS.md + 共享技能 + TRAE 规则；没有 CODEBUDDY.md -> CodeBuddy 回退 AGENTS.md
-  write(path.join(proj1, 'AGENTS.md'), '# 项目一\n\n## 项目概览\n\n- 本地多项目管理控制台。\n');
+write(path.join(proj1, 'AGENTS.md'), '# 项目一\n\n## 项目概览\n\n- 本地项目长期照料平台。\n');
   write(path.join(proj1, '.agents', 'skills', 'proj-skill', 'SKILL.md'),
     '---\nname: proj-skill\ndescription: 项目技能\n---\n\n# proj-skill\n');
   write(path.join(proj1, '.trae', 'rules', 'proj_rules.md'),
@@ -122,7 +122,7 @@ function treeStamp(root) {
 }
 
 (async function main() {
-  console.log('ProjectMonitor 记忆盘点冒烟测试（M12.1，只读）');
+console.log('Projennial（年轮）记忆盘点冒烟测试（M12.1，只读）');
   const fx = mkFixture();
   const before = treeStamp(fx.home);
   const proj1Before = treeStamp(fx.proj1);

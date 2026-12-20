@@ -1,20 +1,21 @@
 <!DOCTYPE html>
-<!-- 本工作台为 ProjectMonitor 本地服务的前端界面，全部资源本地相对引用，零 CDN 零外部依赖 -->
-<html lang="zh-CN" data-theme="oled">
+<!-- 本工作台为 Projennial（年轮）本地服务的前端界面，全部资源本地相对引用，零 CDN 零外部依赖 -->
+<html lang="zh-CN" data-theme="perennial">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#102E27">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="ProjectMonitor">
+<meta name="apple-mobile-web-app-title" content="年轮">
 <meta name="format-detection" content="telephone=no">
-<title>ProjectMonitor · 多项目管理控制台</title>
+<title>Projennial · 年轮 — 项目的长期照料者</title>
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='24' fill='%237C5CFF'/><path d='M28 34h44M28 50h44M28 66h28' stroke='white' stroke-width='9' stroke-linecap='round'/></svg>">
-<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="theme.css">
 </head>
 <body>
@@ -26,16 +27,29 @@
   <!-- ======== 侧边栏（PC） ======== -->
   <aside class="sidebar">
     <div class="brand">
-      <div class="brand-mark">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round">
-          <path d="M4 7h16M4 12h16M4 17h10"/>
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="40" height="40" viewBox="0 0 512 512" role="img" aria-label="Projennial 年轮">
+          <defs>
+            <radialGradient id="brandBgSide" cx="26%" cy="18%" r="105%">
+              <stop offset="0" stop-color="#184A3C"/><stop offset="0.58" stop-color="#123C32"/><stop offset="1" stop-color="#0E2A24"/>
+            </radialGradient>
+          </defs>
+          <rect width="512" height="512" rx="116" fill="url(#brandBgSide)"/>
+          <g fill="none">
+            <circle cx="264.4" cy="249" r="128.3" stroke="#F4ECD8" stroke-width="23.5"/>
+            <circle cx="264.4" cy="249" r="83.3" stroke="#A9C685" stroke-width="19.7"/>
+            <circle cx="264.4" cy="249" r="44.9" stroke="#D9A953" stroke-width="16.5"/>
+          </g>
+          <circle cx="264.4" cy="249" r="16.5" fill="#F4ECD8"/>
+          <path d="M128.5 122V398" fill="none" stroke="#F4ECD8" stroke-width="41" stroke-linecap="round"/>
         </svg>
       </div>
-      <div>
-        <div class="brand-name">ProjectMonitor</div>
-        <div class="brand-sub">多项目管理控制台</div>
+      <div class="brand-text">
+        <div class="brand-name">年轮</div>
+        <div class="brand-en">PROJENNIAL</div>
       </div>
     </div>
+    <div class="brand-promise" title="Projennial · 年轮 —— 给 AI 时代写出来的项目做长期照料的平台">写出来只是开始。</div>
 
     <nav id="navList">
       <div class="nav-item active" data-view="dashboard">
@@ -59,6 +73,11 @@
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1.3 1.3L7.5 5"/><path d="M4 12l1.3 1.3L7.5 11"/><path d="M4 18l1.3 1.3L7.5 17"/>
         </svg><span>任务</span>
+      </div>
+      <div class="nav-item" data-view="inspiration">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.4 1 1.1 1 1.8V17h6v-.5c0-.7.4-1.4 1-1.8A7 7 0 0 0 12 2z"/>
+        </svg><span>灵感</span>
       </div>
       <div class="nav-item" data-view="queue">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -96,7 +115,20 @@
       </div>
     </nav>
 
+    <div class="nav-order-tip" id="navOrderTip">
+      <span>按住标签右侧的把手上下拖动，松开自动保存</span>
+      <button class="nav-order-reset" id="btnNavOrderReset" type="button">恢复默认顺序</button>
+    </div>
+
     <div class="sidebar-foot">
+      <button class="nav-order-btn" id="btnNavOrder" type="button" title="调整导航标签的排列顺序">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4v16M4 8l4-4 4 4M16 20V4M12 16l4 4 4-4"/></svg>
+        <span>调整标签顺序</span>
+      </button>
+      <button class="btn btn-primary nav-order-done" id="btnNavOrderDone" type="button" title="完成排序并锁定标签">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+        <span>完成</span>
+      </button>
       <div class="pill" id="svcStatus" title="服务连接状态">
         <span id="svcDot" style="width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block"></span>
         <span id="svcText">已连接</span>
@@ -111,6 +143,7 @@
       <div id="view-projects" class="hide"></div>
       <div id="view-commits" class="hide"></div>
       <div id="view-tasks" class="hide"></div>
+      <div id="view-inspiration" class="hide"></div>
       <div id="view-queue" class="hide"></div>
       <div id="view-architecture" class="hide"></div>
       <div id="view-analysis" class="hide"></div>
@@ -119,6 +152,12 @@
       <div id="view-settings" class="hide"></div>
     </div>
   </main>
+</div>
+
+<!-- ======== 排序模式提示条（移动端） ======== -->
+<div class="nav-order-bar" id="navOrderBar">
+  <span class="nav-order-bar-text">按住标签上的把手左右拖动，松开自动保存</span>
+  <button class="btn btn-primary btn-sm" id="btnNavOrderDone2" type="button">完成</button>
 </div>
 
 <!-- ======== 底部 Tab（移动端） ======== -->
@@ -145,6 +184,11 @@
       <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1.3 1.3L7.5 5"/><path d="M4 12l1.3 1.3L7.5 11"/><path d="M4 18l1.3 1.3L7.5 17"/>
       </svg><span>任务</span>
+    </button>
+    <button class="tab-item" data-view="inspiration">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.4 1 1.1 1 1.8V17h6v-.5c0-.7.4-1.4 1-1.8A7 7 0 0 0 12 2z"/>
+      </svg><span>灵感</span>
     </button>
     <button class="tab-item" data-view="queue">
       <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">

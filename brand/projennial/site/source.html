@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#102e27">
+  <meta name="description" content="Projennial（年轮）是给 AI 时代写出来的项目做长期照料的平台。一瞬间写出来，一年年养下去。">
+  <title>Projennial · 年轮 — 一瞬间写出来，一年年养下去</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="icon" href="assets/icon.webp">
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到正文</a>
+
+  <header class="site-header" id="siteHeader">
+    <div class="scroll-progress" id="scrollProgress" aria-hidden="true"></div>
+    <div class="nav-inner">
+      <a class="brand-mini" href="#home" aria-label="Projennial 年轮，回到首页">
+        <img src="assets/icon.webp" width="38" height="38" alt="">
+        <span class="brand-mini-text"><span class="brand-mini-en">Projennial</span><span class="brand-mini-cn">年轮</span></span>
+      </a>
+      <nav class="site-nav" aria-label="页面导航">
+        <a href="#why">为什么</a>
+        <a href="#name">名字</a>
+        <a href="#rings">年轮</a>
+        <a href="#capture">它做什么</a>
+        <a href="#principles">调性</a>
+        <a href="#future">愿景</a>
+      </nav>
+      <a class="nav-cta" href="#brand-assets">看品牌成图 <span aria-hidden="true">↘</span></a>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- ───────────────────────── HERO ───────────────────────── -->
+    <section class="hero" id="home" aria-labelledby="hero-title">
+      <div class="hero-orbit" aria-hidden="true">
+        <svg viewBox="0 0 760 760" fill="none">
+          <circle cx="380" cy="380" r="172" stroke="#F4ECD8" stroke-opacity=".075" stroke-width="1.3"/>
+          <circle class="orbit-spin" cx="380" cy="380" r="250" stroke="#F4ECD8" stroke-opacity=".12" stroke-width="1.3" stroke-dasharray="2 13"/>
+          <circle cx="380" cy="380" r="326" stroke="#F4ECD8" stroke-opacity=".07" stroke-width="1.3"/>
+          <circle cx="380" cy="380" r="365" stroke="#E2AE58" stroke-opacity=".10" stroke-width="1.3" stroke-dasharray="42 20"/>
+        </svg>
+      </div>
+
+      <div class="hero-inner">
+        <div class="hero-copy reveal">
+          <p class="eyebrow eyebrow-light"><span class="eyebrow-dot"></span>Projennial · 年轮 <span class="eb-slash">/</span> 项目的长期照料者</p>
+          <h1 id="hero-title">一瞬间写出来，<br><em>一年年养下去。</em></h1>
+          <p class="hero-lead"><strong>年轮，是给 AI 时代写出来的项目做<span class="nowrap">长期照料</span>的平台。</strong>它记住项目做到哪、下一步往哪走，陪你把每次小改进，留成看得见的年轮。</p>
+          <div class="hero-actions">
+            <a class="btn btn-gold" href="#rings-stage">拨动时间的年轮 <span aria-hidden="true">↓</span></a>
+            <a class="btn btn-ghost" href="#why">先看看，为什么需要它</a>
+          </div>
+        </div>
+
+        <div class="hero-visual reveal" style="--reveal-delay:.12s">
+          <div class="hero-icon-wrap">
+            <img class="hero-icon" src="assets/icon.webp" width="1200" height="1200" alt="Projennial 年轮标志：由苔绿、赭金与象牙白年轮构成的小写 p，中心是一颗种子。">
+          </div>
+          <ul class="hero-tags" aria-label="Projennial 陪项目做的四件事">
+            <li>记住</li>
+            <li>看清</li>
+            <li>照料</li>
+            <li>接力</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────────────────────── WHY ───────────────────────── -->
+    <section class="section why" id="why" aria-labelledby="why-title">
+      <div class="wrap">
+        <div class="why-grid">
+          <div class="why-copy reveal">
+            <p class="eyebrow"><span class="eyebrow-dot"></span>Why perennial / 为什么是现在</p>
+            <h2 class="display" id="why-title">写出来，<br>只是最容易的<span class="mark-underline">那一步</span>。</h2>
+            <p class="lead">AI 把「从想法到代码」的距离，压缩到了一瞬间。可项目不会在生成结束时长成成品——它还要被使用、被修改，被下一个人读懂。</p>
+            <p>于是我们同时拥有了更多项目，和更少的记忆：忘了当时为什么这样写，忘了上次改到哪，也忘了下一步本来要去哪里。</p>
+            <p>这不是一个更聪明的模型就能解决的问题。它需要的是<strong>持续的记住、看清、行动和接力</strong>。</p>
+            <p class="why-quote">不是缺一个更聪明的模型，<br>是缺一段持续的照料。</p>
+          </div>
+
+          <div class="timeline-card reveal" style="--reveal-delay:.1s" data-timeline>
+            <div class="timeline-head">
+              <div>
+                <span class="card-overline">A PROJECT'S THREE MOMENTS</span>
+                <h3>时间会带走什么？</h3>
+              </div>
+              <span class="timeline-badge">示意</span>
+            </div>
+
+            <div class="time-tabs" role="group" aria-label="选择一个项目时间点">
+              <button class="time-tab is-active" type="button" data-time="day1" aria-pressed="true">第 1 天</button>
+              <button class="time-tab" type="button" data-time="day90" aria-pressed="false">第 90 天</button>
+              <button class="time-tab" type="button" data-time="year1" aria-pressed="false">一年后</button>
+            </div>
+
+            <div class="time-panel" id="timePanel" role="region" aria-live="polite" aria-label="项目在所选时间点的状态">
+              <div class="time-stamp" id="timeStamp">DAY 01</div>
+              <div class="time-state" id="timeState">一切刚刚开始</div>
+              <h4 id="timeTitle">一个下午，三个新项目。</h4>
+              <p id="timeBody">想法变成了能运行的东西。很兴奋，也很容易相信：最难的部分已经过去了。</p>
+              <div class="time-tags" id="timeTags">
+                <span class="time-tag">能运行</span><span class="time-tag">看起来完成了</span><span class="time-tag">准备发布</span>
+              </div>
+            </div>
+
+            <div class="timeline-foot">一个常见的项目时间线示意 · 不是产品数据</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────────────────────── NAME ───────────────────────── -->
+    <section class="section name-section dark" id="name" aria-labelledby="name-title">
+      <div class="wrap">
+        <div class="name-top reveal">
+          <div>
+            <p class="eyebrow eyebrow-light"><span class="eyebrow-dot"></span>The name / 名字</p>
+            <h2 class="display display-light" id="name-title">把「项目」，<br>放进「多年生」里。</h2>
+          </div>
+          <p class="name-desc">Projennial 不只是把两个词拼在一起，而是把两种时间放在一起：Project 是此刻要做成的事，Perennial 是往后很多年仍值得照料的事。</p>
+        </div>
+
+        <div class="name-equation reveal" style="--reveal-delay:.08s" aria-label="Project 加 Perennial 融合为 Projennial">
+          <span class="eq-part">
+            <span class="eq-word">Proj<em>(ect)</em></span>
+            <span class="eq-caption">此刻的创造</span>
+          </span>
+          <span class="eq-sign" aria-hidden="true">+</span>
+          <span class="eq-part">
+            <span class="eq-word">(per)<em>ennial</em></span>
+            <span class="eq-caption">很多年的生命</span>
+          </span>
+          <span class="eq-sign" aria-hidden="true">=</span>
+          <span class="eq-result">Projennial</span>
+        </div>
+
+        <div class="name-bottom">
+          <div class="etymology reveal">
+            <p><strong>词源</strong>　Perennial 来自拉丁语 <em class="latin">perennis</em>：<strong>per</strong>（贯穿）+ <strong>annus</strong>（年）。所以 Projennial 也可以被直译成：<strong>让一个项目，穿过很多年。</strong></p>
+            <p>中文名<strong>「年轮」</strong>，则把这份时间留在了看得见的图形里。一轮，是时间留下的证据；一圈包着一圈，是累积而不是替换。</p>
+          </div>
+
+          <div class="meaning-cards reveal" style="--reveal-delay:.12s">
+            <article class="meaning-card">
+              <div class="hanzi">根</div>
+              <div class="meaning-en">Root</div>
+              <h4>被记住，才有下一次继续。</h4>
+              <p>目标、决策、上下文与人的用心，是地表下看不见的根。</p>
+            </article>
+            <article class="meaning-card">
+              <div class="hanzi">轮</div>
+              <div class="meaning-en">Ring</div>
+              <h4>真正的优化，会长成年轮。</h4>
+              <p>每次扫描、分析、修复与贡献，都让质量多一层厚度。</p>
+            </article>
+            <article class="meaning-card">
+              <div class="hanzi">回</div>
+              <div class="meaning-en">Return</div>
+              <h4>常青不是永远盛放，而是每年都能回来。</h4>
+              <p>守住根与节律；从一个人的坚持，长成一群人的共同照料。</p>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────────────────────── RINGS INTERACTIVE ───────────────────────── -->
+    <section class="section rings" id="rings" aria-labelledby="rings-title" data-rings>
+      <div class="wrap">
+        <div class="section-head reveal">
+          <p class="eyebrow"><span class="eyebrow-dot"></span>The rings / 年轮怎么长</p>
+          <h2 class="display" id="rings-title">拨动时间，<br>看照料如何留下年轮。</h2>
+          <p class="section-lead">这枚标志不是装饰，而是 Projennial 做事的顺序。每往前一圈，就多一层真实发生过的照料。</p>
+        </div>
+
+        <div class="rings-experience" id="rings-stage">
+          <div class="ring-visual reveal">
+            <div class="ring-tile-wrap">
+              <svg class="ring-svg" viewBox="0 0 560 560" role="img" aria-labelledby="ringSvgTitle ringSvgDesc">
+                <title id="ringSvgTitle">年轮标识逐层生长示意</title>
+                <desc id="ringSvgDesc">从中心的种子，到赭金内环、苔绿中环，再到象牙白外环与树干，逐渐长成一个完整的小写 p。</desc>
+                <rect x="24" y="24" width="512" height="512" rx="116" fill="#123C32"/>
+                <g class="ring-mark">
+                  <circle class="seed" cx="276" cy="255" r="18" fill="#F4ECD8"/>
+                  <circle class="ring ring-inner" data-reveal-ring="1" cx="276" cy="255" r="49" fill="none" stroke="#E2AE58" stroke-width="26" pathLength="100" transform="rotate(-90 276 255)"/>
+                  <circle class="ring ring-mid" data-reveal-ring="2" cx="271" cy="259" r="91" fill="none" stroke="#A9C685" stroke-width="28" pathLength="100" transform="rotate(-90 271 259)"/>
+                  <circle class="ring ring-outer" data-reveal-ring="3" cx="274" cy="256" r="138" fill="none" stroke="#F4ECD8" stroke-width="34" pathLength="100" transform="rotate(-90 274 256)"/>
+                  <rect class="stem" data-reveal-ring="3" x="150" y="124" width="50" height="328" rx="25" fill="#F4ECD8"/>
+                </g>
+              </svg>
+            </div>
+
+            <div class="ring-controls">
+              <div class="range-head">
+                <label for="ringRange">把时间往前拨</label>
+                <span id="rangeReadout">起点 · 种下</span>
+              </div>
+              <input class="ring-range" id="ringRange" type="range" min="0" max="3" step="1" value="0" aria-valuetext="起点，种下">
+              <div class="ring-steps" role="group" aria-label="选择年轮的层数">
+                <button class="ring-step is-active" type="button" data-ring-step="0" aria-pressed="true"><span class="no">01</span><span>种下</span></button>
+                <button class="ring-step" type="button" data-ring-step="1" aria-pressed="false"><span class="no">02</span><span>看见</span></button>
+                <button class="ring-step" type="button" data-ring-step="2" aria-pressed="false"><span class="no">03</span><span>照料</span></button>
+                <button class="ring-step" type="button" data-ring-step="3" aria-pressed="false"><span class="no">04</span><span>接力</span></button>
+              </div>
+              <p class="sr-only" id="ringAnnouncement" aria-live="polite"></p>
+            </div>
+          </div>
+
+          <div class="ring-story reveal" style="--reveal-delay:.1s">
+            <article class="stage-panel" data-stage="0">
+              <div class="stage-meta"><span class="stage-number">01</span><span class="stage-kicker">种下 / SEED</span></div>
+              <h3>先记住它，<br>才谈得上照料。</h3>
+              <p class="stage-lead">它可能是一个周末用 AI 写出来的小工具，也可能是一个用了三年的开源仓库。Projennial 从认真记住它开始。</p>
+              <div class="stage-action">
+                <span class="stage-action-label">产品里发生什么</span>
+                <p>登记项目所在的文件夹与仓库，写下当前目标和下一步计划。它不再是一个散落在磁盘里的文件夹，而是你的项目档案。</p>
+              </div>
+              <ul class="tag-row"><li>项目登记</li><li>目标与下一步</li><li>本地优先</li></ul>
+            </article>
+
+            <article class="stage-panel" data-stage="1" hidden>
+              <div class="stage-meta"><span class="stage-number">02</span><span class="stage-kicker">看见 / SEE</span></div>
+              <h3>先读懂它，<br>再决定往哪走。</h3>
+              <p class="stage-lead">看不清现状时，任何优化都只是猜测。年轮先把项目此刻真实的样子摆在你面前。</p>
+              <div class="stage-action">
+                <span class="stage-action-label">产品里发生什么</span>
+                <p>只读扫描文件、代码行、Git 分支与提交、未提交改动和与远端的差距，再把数字写成一句人话：最近改了什么、工作区是否干净、哪块开始变重。</p>
+              </div>
+              <ul class="tag-row"><li>只读扫描</li><li>提交与变更历史</li><li>健康度</li></ul>
+            </article>
+
+            <article class="stage-panel" data-stage="2" hidden>
+              <div class="stage-meta"><span class="stage-number">03</span><span class="stage-kicker">照料 / TEND</span></div>
+              <h3>把发现，<br>变成下一步行动。</h3>
+              <p class="stage-lead">问题不再只是待办清单里的一条标题，而是一件有上下文、有验收标准、可以被推进的事。</p>
+              <div class="stage-action">
+                <span class="stage-action-label">产品里发生什么</span>
+                <p>把灵感拆成 Bug、ToDo 和备注；用目标队列评估优先级与依赖；用架构图和项目分析找出风险；再把任务与上下文组装成提示词，交给你惯用的 AI。你始终可以修改、确认，选择手动或自动推进。</p>
+              </div>
+              <ul class="tag-row"><li>灵感捕获</li><li>目标队列</li><li>架构与分析</li><li>AI 派发</li></ul>
+            </article>
+
+            <article class="stage-panel" data-stage="3" hidden>
+              <div class="stage-meta"><span class="stage-number">04</span><span class="stage-kicker">接力 / RETURN</span></div>
+              <h3>让照料有节律，<br>也有人接得住。</h3>
+              <p class="stage-lead">项目不是靠一次通宵变好的。它靠的是每个周期都回来，继续做一点正确的事——然后，让更多人也能回来。</p>
+              <div class="stage-action">
+                <span class="stage-action-label">产品里发生什么</span>
+                <p>夜间窗口按优先级持续推进；执行结果和会话 ID 被记下，换一个模型或工具，下次仍能接上。再往前一步：把说清楚的维护任务开放给社区，让愿意帮忙的人从小事开始接力。</p>
+              </div>
+              <ul class="tag-row"><li>夜间调度</li><li>上下文接续</li><li class="tag-vision">社区接力 · 愿景</li></ul>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────────────────────── CAPTURE DEMO ───────────────────────── -->
+    <section class="section capture" id="capture" aria-labelledby="capture-title">
+      <div class="wrap">
+        <div class="section-head reveal">
+          <p class="eyebrow"><span class="eyebrow-dot"></span>In practice / 它实际做什么</p>
+          <h2 class="display" id="capture-title">你随口说的一句话，<br>会变成下一圈。</h2>
+          <p class="section-lead">不是替你写代码，而是把「有想法」变成「有人接着做」。选一句试试，看年轮怎样把它接住。</p>
+        </div>
+
+        <div class="capture-demo reveal" data-capture>
+          <div class="sample-pills" role="group" aria-label="选择一句示例输入">
+            <button class="sample-btn is-active" type="button" data-sample="bug" aria-pressed="true"><span class="pill-tag">BUG</span>“登录有时候会卡住，但我不确定为什么。”</button>
+            <button class="sample-btn" type="button" data-sample="feature" aria-pressed="false"><span class="pill-tag">TODO</span>“想给项目加一个 PDF 导出功能。”</button>
+            <button class="sample-btn" type="button" data-sample="research" aria-pressed="false"><span class="pill-tag">ARCH</span>“这个模块越来越乱了，以后还改得动吗？”</button>
+          </div>
+
+          <div class="demo-grid">
+            <div class="raw-card">
+              <div class="demo-label"><span class="cnlabel">你的原话</span><span>Raw input</span></div>
+              <p class="raw-quote" id="captureQuote">“登录有时候会卡住，但我不确定为什么。”</p>
+              <p class="raw-hint">不用先选项目，也不用先手工拆条。</p>
+            </div>
+
+            <div class="flow-rail" aria-hidden="true"><span class="flow-arrow">→</span></div>
+
+            <div class="result-card" id="captureResult" data-kind="bug" aria-live="polite" aria-busy="false">
+              <div class="result-content">
+                <div class="result-top"><span class="result-type" id="captureType">BUG · 待排查</span><span class="result-demo">交互示例 · 预设结果</span></div>
+                <h3 id="captureTitle">排查登录偶发卡顿</h3>
+                <dl class="result-dl">
+                  <div class="result-row"><dt>验收标准</dt><dd id="captureAcceptance">能稳定复现卡顿；定位到具体原因；修复后连续登录测试通过。</dd></div>
+                  <div class="result-row"><dt>下一步</dt><dd id="captureNext">生成排查提示词 → 交给你惯用的 AI → 结果记回任务</dd></div>
+                </dl>
+              </div>
+              <div class="result-loading" aria-hidden="true">
+                <div class="loading-label">把它放进年轮里…</div>
+                <div class="skeleton skeleton-1"></div>
+                <div class="skeleton skeleton-2"></div>
+                <div class="skeleton skeleton-3"></div>
+              </div>
+            </div>
+          </div>
+
+          <p class="demo-foot"><span aria-hidden="true">✳</span><span>这是为说明产品流程而设计的预设演示，不是实时 AI 输出。真正使用时，AI 会结合你的项目上下文，由你确认后再写回或派发。</span></p>
+        </div>
+
+        <ul class="trust-strip reveal" aria-label="产品当前的工作边界">
+          <li><span class="trust-dot"></span>扫描只读，不擅自修改你的项目</li>
+          <li><span class="trust-dot"></span>默认手动，确认后才推进</li>
+          <li><span class="trust-dot"></span>本地优先，数据存在你自己的机器上</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ───────────────────────── PRINCIPLES / TONE ───────────────────────── -->
+    <section class="section principles" id="principles" aria-labelledby="principles-title">
+      <div class="wrap">
+        <div class="section-head reveal">
+          <p class="eyebrow"><span class="eyebrow-dot"></span>Character / 品牌调性</p>
+          <h2 class="display" id="principles-title">安静，但一直在生长。</h2>
+          <p class="section-lead">Projennial 不靠喊叫获得注意。它相信克制、温度、真实发生的照料，以及一年一年的节律。</p>
+        </div>
+
+        <div class="tone-grid">
+          <article class="tone-card reveal">
+            <span class="tone-index">01 / CALM</span>
+            <div class="tone-word">克制</div>
+            <div class="tone-en">Quiet confidence</div>
+            <p>不催促，不制造焦虑。不把建议说成结果，也不以「自动」为卖点。</p>
+          </article>
+          <article class="tone-card reveal" style="--reveal-delay:.06s">
+            <span class="tone-index">02 / WARM</span>
+            <div class="tone-word">温暖</div>
+            <div class="tone-en">Human at heart</div>
+            <p>项目是人的心血，不是一堆工单。我们说照料、陪伴与接续。</p>
+          </article>
+          <article class="tone-card reveal" style="--reveal-delay:.12s">
+            <span class="tone-index">03 / ROOTED</span>
+            <div class="tone-word">有根</div>
+            <div class="tone-en">Context first</div>
+            <p>每个判断都带着上下文，每次改进都能回到原因，也经得起被看见、被核对。</p>
+          </article>
+          <article class="tone-card reveal" style="--reveal-delay:.18s">
+            <span class="tone-index">04 / PERENNIAL</span>
+            <div class="tone-word">常青</div>
+            <div class="tone-en">Better, year after year</div>
+            <p>不追逐一次爆发，而是帮助项目在每个周期里好一点。允许休眠，也鼓励回来。</p>
+          </article>
+        </div>
+
+        <div class="trust-panel reveal">
+          <div>
+            <p class="eyebrow eyebrow-light"><span class="eyebrow-dot"></span>The line we don't cross</p>
+            <h3>AI 可以提出下一步，<br>决定权在照料项目的人手里。</h3>
+          </div>
+          <div class="trust-lists">
+            <div class="trust-list will">
+              <h4>它会</h4>
+              <ul>
+                <li>记住上下文，把现状说成人话</li>
+                <li>指出值得关注的风险与下一步</li>
+                <li>整理任务、验收标准与提示词</li>
+                <li>记录每次结果，下次还能接上</li>
+              </ul>
+            </div>
+            <div class="trust-list wont">
+              <h4>它不会</h4>
+              <ul>
+                <li>把模型输出当成已验证的事实</li>
+                <li>在你不知情时擅自改写文件</li>
+                <li>用打卡、排行或焦虑催你回来</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────────────────────── FUTURE ───────────────────────── -->
+    <section class="section future dark" id="future" aria-labelledby="future-title">
+      <div class="wrap">
+        <div class="section-head reveal">
+          <p class="eyebrow eyebrow-light"><span class="eyebrow-dot"></span>What comes next / 下一章</p>
+          <h2 class="display display-light" id="future-title">从一棵树，到一片林。</h2>
+          <p class="section-lead">今天，年轮先帮一个人把项目养好。未来，它要成为开源维护者与贡献者之间的接力层。</p>
+        </div>
+
+        <div class="future-switch reveal" role="group" aria-label="查看今天或未来的模式">
+          <button class="future-tab is-active" type="button" data-future="today" aria-pressed="true">今天 · 一个人 + AI</button>
+          <button class="future-tab" type="button" data-future="tomorrow" aria-pressed="false">未来 · 社区接力 <span class="mini-badge">愿景</span></button>
+        </div>
+
+        <div class="future-panel reveal" data-future-panel="today">
+          <div class="panel-intro">
+            <h3>把「照料」变成一个人的可持续节律。</h3>
+            <span>今天已经可以做到 · 不是全自动</span>
+          </div>
+          <div class="relay-grid">
+            <article class="relay-step today">
+              <div class="relay-node"><span class="num">1</span><span class="line"></span></div>
+              <h4>先记住，再看清</h4>
+              <p>项目登记、只读扫描、Git 历史与健康度，把「做到哪了」变成一句看得懂的话。</p>
+            </article>
+            <article class="relay-step today">
+              <div class="relay-node"><span class="num">2</span><span class="line"></span></div>
+              <h4>把下一步说清楚</h4>
+              <p>灵感拆成 Bug 与待办；目标队列评估优先级；架构与项目分析找出风险和建议。</p>
+            </article>
+            <article class="relay-step today">
+              <div class="relay-node"><span class="num">3</span><span class="line"></span></div>
+              <h4>交给 AI，也由你确认</h4>
+              <p>组装带上下文的提示词，手动、CLI 或 API 派发；夜间继续推进，结果和会话写回项目。</p>
+            </article>
+          </div>
+        </div>
+
+        <div class="future-panel reveal" data-future-panel="tomorrow" hidden>
+          <div class="panel-intro">
+            <h3>让想帮忙的人有起点，让坚持很久的人不独自坚持。</h3>
+            <span>产品愿景 · 尚未上线</span>
+          </div>
+          <div class="relay-grid four">
+            <article class="relay-step tomorrow">
+              <div class="relay-node"><span class="num">1</span><span class="line"></span></div>
+              <h4>维护者说清一件小事</h4>
+              <p>一个依赖升级、一段缺失的测试、一页过时的文档。有范围、有验收，也有边界。</p>
+            </article>
+            <article class="relay-step tomorrow">
+              <div class="relay-node"><span class="num">2</span><span class="line"></span></div>
+              <h4>年轮把上下文备好</h4>
+              <p>把相关的代码、历史、文档与约束整理给愿意帮忙的人，让陌生不再等于无从下手。</p>
+            </article>
+            <article class="relay-step tomorrow">
+              <div class="relay-node"><span class="num">3</span><span class="line"></span></div>
+              <h4>贡献者认领并提交</h4>
+              <p>从一个力所能及的小补丁开始。AI 可以帮忙，但由人提交、人负责、人署名。</p>
+            </article>
+            <article class="relay-step tomorrow">
+              <div class="relay-node"><span class="num">4</span><span class="line"></span></div>
+              <h4>维护者评审，年轮记录</h4>
+              <p>成果合并进项目，贡献被看见；项目又长一圈，下一个陌生人也有了起点。</p>
+            </article>
+          </div>
+          <p class="vision-note">社区接力是 Projennial 的产品愿景，尚未作为现有功能提供。它不会取代维护者的判断与开源社区已有的协作规范。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────────────────────── BRAND ASSETS ───────────────────────── -->
+    <section class="section assets" id="brand-assets" aria-labelledby="assets-title">
+      <div class="wrap">
+        <div class="section-head reveal">
+          <p class="eyebrow"><span class="eyebrow-dot"></span>The identity / 品牌成图</p>
+          <h2 class="display" id="assets-title">同一种年轮，两种语言。</h2>
+          <p class="section-lead">中文名「年轮」，国际名 Projennial。无论看哪一版，都是同一个承诺：一瞬间写出来，一年年养下去。</p>
+        </div>
+
+        <div class="gallery reveal" data-gallery>
+          <div class="gallery-bar">
+            <div class="gallery-tabs" role="group" aria-label="选择品牌成图语言">
+              <button class="gallery-tab is-active" type="button" data-lang="zh" aria-pressed="true">中文版 · 年轮</button>
+              <button class="gallery-tab" type="button" data-lang="en" aria-pressed="false">English · Projennial</button>
+            </div>
+            <div class="gallery-caption" id="galleryCaption">年轮 · 一瞬间写出来，一年年养下去。</div>
+          </div>
+
+          <figure class="gallery-frame">
+            <img id="galleryImage" src="assets/lockup-zh.jpg" width="1920" height="1080" alt="中文品牌组合：年轮，搭配品牌口号「一瞬间写出来，一年年养下去。」">
+          </figure>
+
+          <div class="gallery-meta">
+            <ul class="palette-row" aria-label="品牌核心色彩">
+              <li class="palette-item"><span class="chip" style="background:#102E27"></span><span><strong>Evergreen</strong><small>#102E27</small></span></li>
+              <li class="palette-item"><span class="chip" style="background:#F3EDDF"></span><span><strong>Oat paper</strong><small>#F3EDDF</small></span></li>
+              <li class="palette-item"><span class="chip" style="background:#A9C685"></span><span><strong>Moss</strong><small>#A9C685</small></span></li>
+              <li class="palette-item"><span class="chip" style="background:#D9A953"></span><span><strong>Ochre</strong><small>#D9A953</small></span></li>
+              <li class="palette-item"><span class="chip" style="background:#D96F52"></span><span><strong>Clay</strong><small>#D96F52</small></span></li>
+            </ul>
+            <div class="asset-links">
+              <a class="asset-link" href="../BRAND-BOOK.md" target="_blank" rel="noopener">阅读品牌手册 <span aria-hidden="true">↗</span></a>
+              <a class="asset-link" href="../final/projennial-lockup-zh.jpg" download>下载中文组图 <span aria-hidden="true">↓</span></a>
+              <a class="asset-link" href="../Projennial-Brand-Proposal.pdf" target="_blank" rel="noopener">早期探索 PDF <span aria-hidden="true">↗</span></a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ───────────────────────── FOOTER ───────────────────────── -->
+  <footer class="site-footer dark" aria-labelledby="footer-title">
+    <div class="wrap">
+      <div class="footer-main reveal">
+        <div>
+          <p class="eyebrow eyebrow-light"><span class="eyebrow-dot"></span>Perennial by design</p>
+          <h2 id="footer-title">让项目，<br><em>一年一年长下去。</em></h2>
+        </div>
+        <a class="back-top" href="#home">回到开头 <span class="arrow" aria-hidden="true">↑</span></a>
+      </div>
+      <div class="footer-meta">
+        <div class="footer-brand">
+          Projennial <span>·</span> 年轮
+          <p>给 AI 时代写出来的项目，做长期照料的平台。</p>
+        </div>
+        <p class="footer-note">品牌叙事概念页 · 2026.12<br>功能描述基于 ProjectMonitor v1.9.0；社区接力为未来愿景，尚未上线。</p>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

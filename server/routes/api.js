@@ -25,13 +25,15 @@ const memory = require('../lib/memory');
 const memorylib = require('../lib/memorylib');
 const memorysync = require('../lib/memorysync');
 const crypto = require('crypto');
+const inspiration = require('../lib/inspiration');
 const harness = require('../lib/harness');
 const { newId, nowStr, fmtDate, todayStr, toInt, toBool, safeJson, trunc, normPath, daysBetween, relTime, mapLimit } = require('../lib/util');
 
 // ---------------- 默认设置（扁平键，与 docs/02-数据字典.md 一致）----------------
 const DEFAULT_SETTINGS = {
-  theme: 'oled',
+  theme: 'perennial',
   density: 'normal',
+  nav_order: '',
   scan_enabled: '1',
   scan_interval_min: '30',
   scan_max_files: '20000',
@@ -208,12 +210,12 @@ async function seedDemo(app) {
 
   const demoProjects = [
     {
-      name: 'ProjectMonitor 控制台本体',
+      name: 'Projennial 年轮控制台本体',
       folder_path: root,
       repo_url: '', repo_type: 'git', category: '工具开发', tags: '控制台,Node',
       priority: 'P0', status: 'active',
-      goal: '做一个多项目管理控制台，集中追踪所有 AI 编码项目的进展',
-      next_action: '完成前端液态玻璃界面与主题系统，然后跑通扫描-检索-派发全链路'
+      goal: '给 AI 时代写出来的项目做长期照料：记住、看清、照料、接力',
+      next_action: '把年轮品牌落到界面与说明文档，然后继续跑通扫描-检索-派发全链路'
     },
     {
       name: '示例·服务端模块',
@@ -228,8 +230,8 @@ async function seedDemo(app) {
       folder_path: path.join(root, 'web'),
       repo_url: '', repo_type: 'none', category: '工具开发', tags: '示例,前端',
       priority: 'P1', status: 'active',
-      goal: '液态玻璃视觉风格落地，6 套主题可用',
-      next_action: '校验移动端底部 Tab 与按钮点击区域'
+      goal: '年轮品牌主题落地，7 套主题可用',
+      next_action: '校验品牌主视觉与移动端底部 Tab、按钮点击区域'
     },
     {
       name: '示例·项目文档体系',
@@ -260,7 +262,7 @@ async function seedDemo(app) {
     },
     {
       project_id: created[0].id, title: '完成前端主题切换', type: 'requirement', priority: 'P1',
-      status: 'doing', goal: '6 套主题在深色/浅色下都可读', acceptance: '切换即时生效、刷新后保持、移动端正常',
+      status: 'doing', goal: '7 套主题在深色/浅色下都可读', acceptance: '切换即时生效、刷新后保持、移动端正常',
       due: today, model_hint: '', complexity: 2
     },
     {
@@ -413,6 +415,257 @@ async function persistMemorySources(app, snap) {
   } catch (e) {
     app.log && app.log('记忆来源缓存写入失败：' + String((e && e.message) || e));
   }
+}
+
+// ---------------- 灵感捕捉（v1.9）----------------
+function normalizeAiInfo(x) {
+  const a = x && typeof x === 'object' ? x : {};
+  return {
+    available: !!a.available,
+    channel: String(a.channel || 'dsh'),
+    provider: String(a.provider || ''),
+    model: String(a.model || ''),
+    label: String(a.label || (a.available ? 'DSH' : 'DSH · 不可用')),
+    reason: String(a.reason || '')
+  };
+}
+
+/** 当前灵感 AI 后端：DSH 注入优先，否则回退到现有 api/cli 派发通道 */
+async function inspirationAiInfo(app, settings) {
+  if (app.inspirationAi) {
+    try {
+      return normalizeAiInfo(await app.inspirationAi.info());
+    } catch (e) {
+      return normalizeAiInfo({ available: false, channel: 'dsh', label: 'DSH · 不可用', reason: String((e && e.message) || e) });
+    }
+  }
+  const s = settings || await getSettings(app);
+  const channel = String(s.dispatch_channel || 'manual');
+  if (channel === 'api') {
+    const missing = [];
+    if (!String(s.api_base_url || '').trim()) missing.push('API 地址');
+    if (!String(s.api_model || '').trim()) missing.push('模型名');
+    if (!String(s.api_key || '').trim()) missing.push('API Key');
+    const model = String(s.api_model || '').trim();
+    return {
+      available: missing.length === 0,
+      channel: 'api',
+      provider: '',
+      model,
+      label: missing.length ? 'API · 未配置完整' : 'API · ' + model,
+      reason: missing.length ? 'API 通道缺少：' + missing.join('、') : ''
+    };
+  }
+  if (channel === 'cli') {
+    const cmd = String(s.cli_command || '').trim();
+    return {
+      available: !!cmd,
+      channel: 'cli',
+      provider: '',
+      model: '',
+      label: cmd ? 'CLI · 已配置' : 'CLI · 未配置',
+      reason: cmd ? '' : 'CLI 通道缺少命令模板，请在「设置 → AI 派发」中配置'
+    };
+  }
+  return {
+    available: false,
+    channel: 'manual',
+    provider: '',
+    model: '',
+    label: '未配置自动解析',
+    reason: '当前为仅生成（manual）模式：请到「设置 → AI 派发」配置 API / CLI 通道，或在 DSH 插件内使用当前 DSH 模型'
+  };
+}
+
+async function callInspirationAi(app, settings, prompt, info) {
+  if (info.channel === 'dsh') {
+    if (!app.inspirationAi || typeof app.inspirationAi.generate !== 'function') {
+      return { ok: false, text: '', output: '', error: '未注入 DSH AI 桥', channel: 'dsh', provider: info.provider, model: info.model, durationMs: 0 };
+    }
+    let r = null;
+    try { r = await app.inspirationAi.generate(prompt); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
+    const text = String(r && r.text !== undefined && r.text !== null ? r.text : ((r && r.output) || ''));
+    return {
+      ok: !!(r && r.ok) && !!text.trim(),
+      text,
+      output: text,
+      error: !!(r && r.ok) && !text.trim() ? 'AI 未返回文本内容' : String((r && r.error) || ''),
+      channel: 'dsh',
+      provider: String((r && r.provider) || info.provider || ''),
+      model: String((r && r.model) || info.model || ''),
+      durationMs: toInt(r && r.durationMs, 0)
+    };
+  }
+
+  const channel = info.channel;
+  if (channel !== 'api' && channel !== 'cli') {
+    return { ok: false, text: '', output: '', error: info.reason || 'AI 通道不可用', channel, provider: '', model: '', durationMs: 0 };
+  }
+  const r = await dispatcher.dispatch({
+    channel,
+    prompt,
+    // 归类阶段不把被管理项目的目录交给 CLI，避免工具在真实项目里行动
+    cwd: app.rootDir,
+    project: null,
+    task: null,
+    config: app.config,
+    configLocal: app.configLocal,
+    apiKey: (app.configLocal || {}).apiKey,
+    cliCommand: settings.cli_command,
+    apiBaseUrl: settings.api_base_url,
+    apiModel: settings.api_model,
+    timeoutMin: channel === 'api' ? toInt(settings.api_timeout_min, 10) : toInt(settings.cli_timeout_min, 20)
+  });
+  const text = String((r && r.output) || '');
+  return {
+    ok: !!(r && r.ok) && !!text.trim(),
+    text,
+    output: text,
+    error: (r && r.ok) && !text.trim() ? 'AI 未返回文本内容' : String((r && r.error) || ''),
+    channel,
+    provider: '',
+    model: channel === 'api' ? String(settings.api_model || '') : '',
+    durationMs: toInt(r && r.durationMs, 0)
+  };
+}
+
+async function readInspirationRecords(app, opts) {
+  const o = opts || {};
+  const [records, items, tasks, notes, projects] = await Promise.all([
+    app.store.read('inspirations'), app.store.read('inspiration_items'),
+    app.store.read('tasks'), app.store.read('project_notes'), app.store.read('projects')
+  ]);
+  const pmap = new Map(projects.map(p => [String(p.id), p.name]));
+  const taskMap = new Map(tasks.map(t => [String(t.id), t]));
+  const noteMap = new Map(notes.map(n => [String(n.id), n]));
+  const byInsp = new Map();
+  for (const it of items) {
+    const k = String(it.inspiration_id);
+    const target = it.kind === 'note' ? noteMap.get(String(it.target_id)) : taskMap.get(String(it.target_id));
+    const row = Object.assign({}, it, {
+      project_name: pmap.get(String(it.project_id)) || '(项目已删除)',
+      target_exists: !!target,
+      target_status: target && it.kind !== 'note' ? String(target.status || '') : ''
+    });
+    if (!byInsp.has(k)) byInsp.set(k, []);
+    byInsp.get(k).push(row);
+  }
+  // 按创建时间倒序；同一秒内后写入的记录排前面
+  let list = records.slice().reverse().sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+  if (o.projectId) list = list.filter(r => (byInsp.get(String(r.id)) || []).some(it => String(it.project_id) === String(o.projectId)));
+  if (o.limit) list = list.slice(0, o.limit);
+  return list.map(r => Object.assign({}, r, { items: byInsp.get(String(r.id)) || [] }));
+}
+
+async function recoverStaleInspirations(store) {
+  const rows = await store.read('inspirations');
+  const stale = rows.filter(r => r.status === 'analyzing');
+  if (!stale.length) return 0;
+  const items = await store.read('inspiration_items');
+  for (const r of stale) {
+    const hasItems = items.some(it => it.inspiration_id === r.id);
+    if (hasItems) {
+      await store.update('inspirations', x => x.id === r.id, {
+        status: 'done', error: '', summary: r.summary || '已恢复上次未完成的归档', updated_at: nowStr()
+      });
+    } else {
+      await store.update('inspirations', x => x.id === r.id, {
+        status: 'failed', error: '解析中断（服务重启），可重试', raw_output: r.raw_output || '', updated_at: nowStr()
+      });
+    }
+  }
+  return stale.length;
+}
+
+/**
+ * 调 AI → 解析 → 全量校验 → 一次性写入。失败返回 { ok:false, error, code } 并已把记录标为 failed。
+ */
+async function runInspirationStage(app, record, projects, info, settings) {
+  const prompt = inspiration.buildPrompt(record.raw_text, projects, { projectId: record.requested_project_id });
+  let ai;
+  try {
+    ai = await callInspirationAi(app, settings, prompt, info);
+  } catch (e) {
+    ai = { ok: false, text: '', output: '', error: String((e && e.message) || e), channel: info.channel, provider: info.provider, model: info.model };
+  }
+  const rawOutput = trunc(ai.text || ai.output || '', 64 * 1024);
+  const meta = {
+    channel: ai.channel || info.channel || '',
+    provider: ai.provider || info.provider || '',
+    model: ai.model || info.model || ''
+  };
+
+  async function markFailed(msg) {
+    await app.store.update('inspirations', r => r.id === record.id, Object.assign({
+      status: 'failed', summary: '', raw_output: rawOutput, error: trunc(String(msg || '解析失败'), 2000), updated_at: nowStr()
+    }, meta));
+  }
+
+  if (!ai.ok) {
+    const msg = 'AI 解析失败：' + String(ai.error || '未知原因');
+    await markFailed(msg);
+    return { ok: false, error: msg, code: 502 };
+  }
+
+  const parsed = inspiration.parseResult(ai.text);
+  const validated = inspiration.validateResult(parsed, projects, record.requested_project_id);
+  if (!validated.ok) {
+    const msg = 'AI 归类结果无效：' + validated.error;
+    await markFailed(msg);
+    return { ok: false, error: msg, code: 422 };
+  }
+
+  const now = nowStr();
+  const tasks = [];
+  const notes = [];
+  const itemRows = [];
+  for (const it of validated.items) {
+    const targetId = newId();
+    if (it.kind === 'note') {
+      notes.push({
+        id: targetId, project_id: it.project_id, title: it.title, content: it.detail,
+        source_inspiration_id: record.id, created_at: now, updated_at: now
+      });
+    } else {
+      tasks.push({
+        id: targetId, project_id: it.project_id, title: it.title, type: it.task_type,
+        priority: it.priority, status: 'todo', goal: it.detail, acceptance: it.acceptance,
+        due: '', model_hint: '', complexity: 0, dispatch_channel: '', session_id: '',
+        last_run_at: '', last_result: '', run_count: 0, is_demo: 0, created_at: now, updated_at: now
+      });
+    }
+    itemRows.push({
+      id: newId(), inspiration_id: record.id, project_id: it.project_id, kind: it.kind,
+      target_id: targetId, title: it.title, detail: it.detail, priority: it.priority,
+      task_type: it.task_type, acceptance: it.acceptance, reason: it.reason, created_at: now
+    });
+  }
+
+  try {
+    if (tasks.length) await app.store.append('tasks', tasks);
+    if (notes.length) await app.store.append('project_notes', notes);
+    await app.store.append('inspiration_items', itemRows);
+    await app.store.update('inspirations', r => r.id === record.id, Object.assign({
+      status: 'done', summary: validated.summary, raw_output: rawOutput, error: '', updated_at: nowStr()
+    }, meta));
+  } catch (e) {
+    // 全有或全无：回滚本次已写入的列表与映射
+    await app.store.remove('inspiration_items', r => r.inspiration_id === record.id).catch(() => { });
+    if (tasks.length) {
+      const ids = new Set(tasks.map(t => t.id));
+      await app.store.remove('tasks', r => ids.has(r.id)).catch(() => { });
+    }
+    if (notes.length) {
+      const ids = new Set(notes.map(n => n.id));
+      await app.store.remove('project_notes', r => ids.has(r.id)).catch(() => { });
+    }
+    const msg = '写入灵感归档失败：' + String((e && e.message) || e);
+    await markFailed(msg).catch(() => { });
+    return { ok: false, error: msg, code: 500 };
+  }
+
+  const fresh = (await app.store.read('inspirations')).find(r => r.id === record.id);
+  return { ok: true, record: fresh, items: itemRows };
 }
 
 // ---------------- 路由 ----------------
@@ -747,6 +1000,8 @@ async function handle(req, res, app, urlObj) {
         }
         await app.store.remove('memory_sources', r => r.project_id === id);
         await app.store.remove('memory_suggestions', r => r.id === 's_promote_' + id);
+        await app.store.remove('inspiration_items', r => r.project_id === id);
+        await app.store.remove('project_notes', r => r.project_id === id);
         return ok(res, { deleted: n });
       }
       if (sub === 'scan' && method === 'POST') {
@@ -953,6 +1208,37 @@ async function handle(req, res, app, urlObj) {
         const built = promptLib.buildPrompt(task, project, style, settings);
         return ok(res, built);
       }
+      // todo 执行的目标信息（只读）：提示词 + 项目目录 + 已定位到的 DSH 工作区。
+      // 真正的「唤醒 DSH 任务窗口」由浏览器侧 DSH 插件桥完成；这里绝不调用 dispatcher。
+      if (sub === 'dsh-target' && method === 'POST') {
+        const b = await readBody(req).catch(() => ({}));
+        const style = b.style || 'continue';
+        const projects = await app.store.read('projects');
+        const project = projects.find(p => p.id === task.project_id);
+        if (!project) return fail(res, '任务关联的项目不存在');
+        const settings = await getSettings(app);
+        const built = promptLib.buildPrompt(task, project, style, settings);
+        const folderPath = String(project.folder_path || '').trim();
+        let target = { available: false, workspace: null, match: '', folderRealPath: '', error: '' };
+        if (typeof app.workspaceResolver === 'function') {
+          try {
+            target = app.workspaceResolver(folderPath) || target;
+          } catch (e) {
+            target = { available: true, workspace: null, match: '', folderRealPath: '', error: String((e && e.message) || e) };
+          }
+        }
+        return ok(res, {
+          available: !!target.available,
+          prompt: built.prompt,
+          folderPath,
+          folderRealPath: target.folderRealPath || '',
+          workspace: target.workspace || null,
+          match: target.match || '',
+          error: target.error || '',
+          task: { id: task.id, title: task.title, session_id: task.session_id || '' },
+          project: { id: project.id, name: project.name || '', folder_path: project.folder_path || '' }
+        });
+      }
       if (sub === 'dispatch' && method === 'POST') {
         const b = await readBody(req).catch(() => ({}));
         const style = b.style || 'continue';
@@ -979,6 +1265,82 @@ async function handle(req, res, app, urlObj) {
         const fresh = (await app.store.read('tasks')).find(t => t.id === id);
         return ok(res, { prompt: built.prompt, result: res2, task: fresh });
       }
+    }
+
+    // ============ 灵感捕捉（v1.9）============
+    if (pathname === '/api/inspirations' && method === 'GET') {
+      const sp = urlObj.searchParams;
+      const limit = Math.min(200, Math.max(1, toInt(sp.get('limit'), 50)));
+      const settings = await getSettings(app);
+      const ai = await inspirationAiInfo(app, settings);
+      const records = await readInspirationRecords(app, { limit, projectId: sp.get('project_id') || '' });
+      return ok(res, { records, ai });
+    }
+
+    if (pathname === '/api/inspirations' && method === 'POST') {
+      const b = await readBody(req);
+      const text = String(b.text || '').trim();
+      if (!text) return fail(res, '灵感内容不能为空');
+      if (text.length > inspiration.MAX_TEXT) return fail(res, '灵感内容不能超过 ' + inspiration.MAX_TEXT + ' 个字符');
+      const projects = await app.store.read('projects');
+      const pid = String(b.project_id || '').trim();
+      if (pid && !projects.some(p => p.id === pid)) return fail(res, '指定的归属项目不存在', 404);
+      const settings = await getSettings(app);
+      const info = await inspirationAiInfo(app, settings);
+      if (!info.available) return fail(res, 'AI 当前不可用：' + info.reason, 503);
+
+      const now = nowStr();
+      const record = {
+        id: newId(), raw_text: text, status: 'analyzing', requested_project_id: pid,
+        summary: '', channel: info.channel, provider: info.provider || '', model: info.model || '',
+        raw_output: '', error: '', created_at: now, updated_at: now
+      };
+      await app.store.append('inspirations', [record]);
+      const r = await runInspirationStage(app, record, projects, info, settings);
+      if (!r.ok) return fail(res, r.error, r.code);
+      return ok(res, { record: r.record, items: r.items });
+    }
+
+    if (seg[0] === 'api' && seg[1] === 'inspirations' && seg[2] && seg[3] === 'retry' && method === 'POST') {
+      const id = seg[2];
+      const rec = (await app.store.read('inspirations')).find(r => r.id === id);
+      if (!rec) return fail(res, '灵感记录不存在', 404);
+      if (rec.status !== 'failed') return fail(res, '仅失败的灵感记录可以重试', 409);
+      const existingItems = (await app.store.read('inspiration_items')).filter(it => it.inspiration_id === id);
+      if (existingItems.length) return fail(res, '该记录已有归档条目，不能重复写入', 409);
+
+      const projects = await app.store.read('projects');
+      if (rec.requested_project_id && !projects.some(p => p.id === rec.requested_project_id)) {
+        return fail(res, '原指定的归属项目已不存在，请重新提交灵感');
+      }
+      const settings = await getSettings(app);
+      const info = await inspirationAiInfo(app, settings);
+      if (!info.available) return fail(res, 'AI 当前不可用：' + info.reason, 503);
+
+      const patch = {
+        status: 'analyzing', summary: '', raw_output: '', error: '',
+        channel: info.channel, provider: info.provider || '', model: info.model || '', updated_at: nowStr()
+      };
+      await app.store.update('inspirations', r => r.id === id, patch);
+      const r = await runInspirationStage(app, Object.assign({}, rec, patch), projects, info, settings);
+      if (!r.ok) return fail(res, r.error, r.code);
+      return ok(res, { record: r.record, items: r.items });
+    }
+
+    if (pathname === '/api/notes' && method === 'GET') {
+      const pid = urlObj.searchParams.get('project_id') || '';
+      const [notes, projects] = await Promise.all([app.store.read('project_notes'), app.store.read('projects')]);
+      const pmap = new Map(projects.map(p => [String(p.id), p.name]));
+      let list = notes.slice().reverse().sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+      if (pid) list = list.filter(n => String(n.project_id) === String(pid));
+      return ok(res, list.map(n => Object.assign({}, n, { project_name: pmap.get(String(n.project_id)) || '(项目已删除)' })));
+    }
+
+    if (seg[0] === 'api' && seg[1] === 'notes' && seg[2] && !seg[3] && method === 'DELETE') {
+      const id = seg[2];
+      const n = await app.store.remove('project_notes', r => r.id === id);
+      if (!n) return fail(res, '备注不存在', 404);
+      return ok(res, { deleted: n });
     }
 
     // ============ 目标队列（Feature Queue，v1.7）============
@@ -1563,7 +1925,7 @@ async function handle(req, res, app, urlObj) {
     // ============ 数据管理 ============
     if (pathname === '/api/export' && method === 'GET') {
       const out = {};
-      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'architectures', 'analyses', 'feature_queue', 'rules', 'rule_syncs', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'memory_health', 'settings']) {
+      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'architectures', 'analyses', 'feature_queue', 'rules', 'rule_syncs', 'inspirations', 'inspiration_items', 'project_notes', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'memory_health', 'settings']) {
         out[t] = await app.store.read(t);
       }
       const settings = await getSettings(app);
@@ -1575,7 +1937,7 @@ async function handle(req, res, app, urlObj) {
     if (pathname === '/api/import' && method === 'POST') {
       const b = await readBody(req, 20 * 1024 * 1024);
       let n = 0;
-      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'feature_queue', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'memory_health']) {
+      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'feature_queue', 'inspirations', 'inspiration_items', 'project_notes', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'memory_health']) {
         if (Array.isArray(b[t]) && b[t].length) { await app.store.append(t, b[t]); n += b[t].length; }
       }
       return ok(res, { imported: n });
@@ -1642,4 +2004,7 @@ function maskKey(k) {
   return k.slice(0, 4) + '*'.repeat(Math.min(12, k.length - 8)) + k.slice(-4);
 }
 
-module.exports = { handle, getSettings, saveSettings, syncConfig, seedDemo, analyzeProject, analyzeAll, DEFAULT_SETTINGS };
+module.exports = {
+  handle, getSettings, saveSettings, syncConfig, seedDemo, analyzeProject, analyzeAll,
+  recoverStaleInspirations, inspirationAiInfo, DEFAULT_SETTINGS
+};

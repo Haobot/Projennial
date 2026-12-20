@@ -99,6 +99,18 @@ const SCHEMA = {
     'duplicate_clusters', 'orphan_count', 'unmanaged_count', 'scanned_files',
     'created_at', 'updated_at'
   ],
+  // 灵感捕捉（v1.9）：原文记录、归类条目与项目备注
+  inspirations: [
+    'id', 'raw_text', 'status', 'requested_project_id', 'summary',
+    'channel', 'provider', 'model', 'raw_output', 'error', 'created_at', 'updated_at'
+  ],
+  inspiration_items: [
+    'id', 'inspiration_id', 'project_id', 'kind', 'target_id',
+    'title', 'detail', 'priority', 'task_type', 'acceptance', 'reason', 'created_at'
+  ],
+  project_notes: [
+    'id', 'project_id', 'title', 'content', 'source_inspiration_id', 'created_at', 'updated_at'
+  ],
   settings: ['key', 'value', 'updated_at']
 };
 
@@ -118,6 +130,9 @@ const TABLE_FILE = {
   memory_sources: 'memory_sources.csv',
   memory_suggestions: 'memory_suggestions.csv',
   memory_health: 'memory_health.csv',
+  inspirations: 'inspirations.csv',
+  inspiration_items: 'inspiration_items.csv',
+  project_notes: 'project_notes.csv',
   settings: 'settings.csv'
 };
 

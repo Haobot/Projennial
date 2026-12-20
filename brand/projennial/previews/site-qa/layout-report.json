@@ -1,0 +1,56 @@
+{
+  "widths": [
+    {
+      "target": 320,
+      "viewport": 320,
+      "scrollWidth": 310,
+      "overflow": []
+    },
+    {
+      "target": 360,
+      "viewport": 360,
+      "scrollWidth": 350,
+      "overflow": []
+    },
+    {
+      "target": 390,
+      "viewport": 390,
+      "scrollWidth": 380,
+      "overflow": []
+    },
+    {
+      "target": 768,
+      "viewport": 768,
+      "scrollWidth": 758,
+      "overflow": []
+    },
+    {
+      "target": 1024,
+      "viewport": 1024,
+      "scrollWidth": 1014,
+      "overflow": []
+    },
+    {
+      "target": 1280,
+      "viewport": 1280,
+      "scrollWidth": 1270,
+      "overflow": []
+    },
+    {
+      "target": 1440,
+      "viewport": 1440,
+      "scrollWidth": 1430,
+      "overflow": []
+    }
+  ],
+  "anchors": {
+    "targetTop": 96,
+    "rangeTop": 603,
+    "rangeBottom": 633,
+    "viewportHeight": 1000,
+    "rangeVisible": true,
+    "activeNav": [
+      "#rings"
+    ]
+  }
+}

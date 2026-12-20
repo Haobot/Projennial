@@ -2,11 +2,11 @@
 
 > 日期：2026-12-19
 > 状态：设计已确认，待规格审阅
-> 范围：ProjectMonitor 主项目、内嵌的 DSH 插件
+> 范围：Projennial 主项目、内嵌的 DSH 插件
 
 ## 1. 目标
 
-在 ProjectMonitor 中提供「灵感」页面：用户用自然语言记录零散想法，当前 AI 解析文本并将其自动归纳到对应项目的三个位置：
+在 Projennial 中提供「灵感」页面：用户用自然语言记录零散想法，当前 AI 解析文本并将其自动归纳到对应项目的三个位置：
 
 | 归类 | 去向 | 说明 |
 |---|---|---|
@@ -57,7 +57,7 @@ store.js（3 张新表）+ tasks.csv
 
 不在此模块发起 HTTP 或直接读写 Store。
 
-### 3.2 DSH 插件 AI 桥（`dsh-plugin-projectmonitor/lib/inspireAi.js`）
+### 3.2 DSH 插件 AI 桥（`dsh-plugin-projennial/lib/inspireAi.js`）
 
 插件启动内嵌服务时注入 `inspirationAi`：
 
@@ -261,7 +261,7 @@ AI 只返回 JSON：
 - `docs/02-数据字典.md`：三张新表与级联/导出说明。
 - `docs/01-界面设计方案.md`：导航与页面九（灵感）。
 - `docs/00-需求与总体方案.md`、`docs/03-模块开发计划.md`、`docs/04-测试报告.md`：新增灵感模块、验收项与实测结果。
-- `README.md` 与 `dsh-plugin-projectmonitor/README.md`：使用说明、数据表、测试方式；`dsh-plugin-projectmonitor/package.json` 与 `package.json` 的版本号按项目惯例升至 `1.9.0`，`server/server.js` 的 `VERSION` 同步。
+- `README.md` 与 `dsh-plugin-projennial/README.md`：使用说明、数据表、测试方式；`dsh-plugin-projennial/package.json` 与 `package.json` 的版本号按项目惯例升至 `1.9.0`，`server/server.js` 的 `VERSION` 同步。
 
 ## 11. 验收标准
 

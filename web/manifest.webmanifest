@@ -1,13 +1,13 @@
 {
-  "name": "ProjectMonitor · 多项目管理控制台",
-  "short_name": "ProjectMonitor",
-  "description": "集中管理多个 AI 编码项目：自动扫描进展、检索提交记录、下发任务与目标",
+  "name": "Projennial · 年轮 — 项目的长期照料者",
+  "short_name": "Projennial 年轮",
+  "description": "给 AI 时代写出来的项目做长期照料的平台：记住、看清、照料、接力。一瞬间写出来，一年年养下去。",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#000000",
-  "theme_color": "#000000",
+  "background_color": "#102E27",
+  "theme_color": "#102E27",
   "lang": "zh-CN",
   "icons": [
     {
@@ -23,7 +23,7 @@
       "purpose": "any"
     },
     {
-      "src": "/icon-512.png",
+      "src": "/icon-maskable-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

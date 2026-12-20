@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
 """
-make-icons.py —— 从 web/icon-512.png 生成 Electron 打包所需的多尺寸图标。
+make-icons.py —— 从 Projennial（年轮）品牌图标生成 Electron 打包所需的多尺寸图标。
+
+源图：
+  web/icon-512.png   圆角、透明外沿的深松绿底年轮 p 图标（由 tools/make-brand-icons.py 生成）
+  web/favicon.ico    32–48px 以下使用的加粗简化几何（细环在小尺寸会糊）
 
 产出：
   desktop/build/icon.ico   多尺寸（256/128/64/48/32/16）—— 安装包、exe、窗口、任务栏
-  desktop/build/tray.ico   托盘专用（32/16），必要时自动加浅色描边提升深色任务栏可见性
+  desktop/build/tray.ico   托盘专用（32/16）—— 燕麦纸浅底 + 深松绿图标，深/浅任务栏都可辨
   desktop/build/icon-256.png
 
-用法：python tools/make-icons.py
+用法：python tools/make-brand-icons.py && python tools/make-icons.py
 """
 
 import os
 import sys
 
 try:
-    from PIL import Image, ImageOps, ImageFilter
+    from PIL import Image, ImageDraw
 except ImportError:
     sys.exit("缺少 Pillow：pip install pillow")
 
@@ -47,22 +51,22 @@ def describe(im):
     return (0, 0, 0), 0
 
 
-def add_dark_bg_for_tray(im):
+OAT = (243, 237, 223, 255)  # #F3EDDF 燕麦纸
+
+
+def add_oat_backing_for_tray(im):
     """
-    托盘图标在深色任务栏上易糊成一团。
-    做法：给透明背景填一层极浅的圆角底，并把图形描一圈深色细边，
-    保证在深色任务栏与浅色任务栏上都可辨认。
+    托盘图标要同时在深色与浅色任务栏上可辨。
+    做法：垫一层燕麦纸色圆角底，把深松绿年轮图标缩进 14% 叠在上面 ——
+    浅色任务栏上靠深松绿主体，深色任务栏上靠燕麦纸外沿。
     """
     w, h = im.size
     base = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    mask = im.split()[3]
-
-    # 1) 图形加一圈深色描边（沿 alpha 边缘膨胀后取差集）
-    ring = mask.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.MaxFilter(3))
-    ring_img = Image.new("RGBA", (w, h), (16, 16, 24, 210))
-    base = Image.composite(ring_img, base, ring)
-    # 2) 原图叠上去
-    base = Image.alpha_composite(base, im)
+    ImageDraw.Draw(base).rounded_rectangle([0, 0, w - 1, h - 1], radius=round(w * 0.24), fill=OAT)
+    inner_size = max(1, round(w * 0.84))
+    inner = im.resize((inner_size, inner_size), Image.LANCZOS)
+    off = (w - inner_size) // 2
+    base.alpha_composite(inner, (off, off))
     return base
 
 
@@ -80,13 +84,17 @@ def main():
     src.resize((256, 256), Image.LANCZOS).save(os.path.join(OUT, "icon-256.png"))
     print(f"已生成  : icon.ico ({'/'.join(map(str, ICO_SIZES))}) + icon-256.png")
 
-    # ---- 托盘图标 ----
-    tray = src
-    if lum < 90:
-        tray = add_dark_bg_for_tray(src)
-        note = "已加浅色描边与深色底，深色任务栏可见"
-    else:
-        note = "直接复用主图标，亮度足够"
+    # ---- 托盘图标：小尺寸优先用加粗简化几何（favicon.ico），再垫燕麦纸底 ----
+    tray_src = src
+    favicon = os.path.join(ROOT, "web", "favicon.ico")
+    if os.path.exists(favicon):
+        try:
+            tray_src = Image.open(favicon).convert("RGBA")
+            print(f"托盘源  : web/favicon.ico（简化加粗版 {tray_src.size[0]}px）")
+        except Exception as e:
+            print(f"托盘源  : 回退到 icon-512.png（读取 favicon.ico 失败：{e}）")
+    tray = add_oat_backing_for_tray(tray_src)
+    note = "燕麦纸圆角底 + 深松绿年轮图标，深/浅任务栏均可辨"
     tray.save(os.path.join(OUT, "tray.ico"), format="ICO",
               sizes=[(s, s) for s in TRAY_SIZES])
     print(f"已生成  : tray.ico ({'/'.join(map(str, TRAY_SIZES))}) —— {note}")

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * server.js —— ProjectMonitor 本地服务
+ * server.js —— Projennial（年轮）本地服务
  *
  * 零第三方依赖：仅使用 Node 内置模块。
  *
@@ -58,6 +58,7 @@ const DEFAULT_PORT = 8787;
 
 // ---------------- 主题清单（与 web/theme.css 保持一致）----------------
 const THEMES = [
+  { id: 'perennial', name: '年轮', desc: '深松绿 · 燕麦纸 · 赭金', dark: true, color: '#D9A953' },
   { id: 'oled', name: '纯黑', desc: 'OLED 夜间省电', dark: true, color: '#7C5CFF' },
   { id: 'eyecare', name: '护眼', desc: '长时间阅读', dark: true, color: '#6FB98F' },
   { id: 'cyber', name: '赛博朋克', desc: '霓虹个性', dark: true, color: '#FF2E88' },
@@ -200,6 +201,7 @@ async function ingestCommits(store, project, limit = 200) {
  * @param {string} [opts.sampleDir]        示例项目指向的目录（默认项目根）
  * @param {string} [opts.memoryHome]      记忆盘点 HOME 重定向（默认 PM_MEMORY_HOME / 用户目录；测试专用）
  * @param {function} [opts.onLog]          日志回调，每行调用一次
+ * @param {function} [opts.workspaceResolver] DSH 插件注入：folder_path → DSH 工作区；独立运行时为 null
  * @returns {Promise<{server, port, host, url, app, close}>}
  */
 async function createServer(opts = {}) {
@@ -291,6 +293,10 @@ async function createServer(opts = {}) {
     ruleSyncHome: opts.ruleSyncHome || undefined,
     // 记忆盘点的 HOME 重定向（默认 undefined -> memory 内部按 PM_MEMORY_HOME / os.homedir() 解析）
     memoryHome: opts.memoryHome || undefined,
+    // 由 DSH 插件注入：直接使用当前 DSH 默认模型解析灵感；独立运行时为 null，走已有 api/cli 通道
+    inspirationAi: opts.inspirationAi || null,
+    // 由 DSH 插件注入：把项目 folder_path 映射到 DSH 工作区；独立运行时为 null（不能唤醒 DSH 任务窗口）
+    workspaceResolver: typeof opts.workspaceResolver === 'function' ? opts.workspaceResolver : null,
     themes: THEMES,
     lanToken: LAN_TOKEN,
     port: 0,
@@ -351,6 +357,8 @@ async function createServer(opts = {}) {
   // 首次启动写入示例数据
   const seeded = await api.seedDemo(app);
   if (seeded) log('已写入示例数据（4 个示例项目 + 5 条示例任务），可在设置页一键清空');
+  const recovered = await api.recoverStaleInspirations(store);
+  if (recovered) log(`已收尾 ${recovered} 条上次中断的灵感解析记录`);
 
   // 首次启动导入规则库种子（规则同步 v1.9）：正文以本机蓝本为准，蓝本缺失用内置兜底
   const ruleSeed = await rulesync.ensureSeeded(store, DATA_DIR);
@@ -533,7 +541,7 @@ async function createServer(opts = {}) {
   app.url = url;
 
   log('============================================');
-  log(`ProjectMonitor v${VERSION} 已启动`);
+  log(`Projennial · 年轮 v${VERSION} 已启动`);
   log(`访问地址：${url}`);
   if (LAN_MODE) {
     log(`监听地址：${HOST}（局域网模式）`);

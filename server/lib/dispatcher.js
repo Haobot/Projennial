@@ -43,7 +43,7 @@ async function dispatch(ctx) {
     if (channel === 'cli') {
       const r = Object.assign(base, await runCli(ctx, t0));
       // 尽力从输出里捞出会话 ID（Zcode 的 sess_xxx、Claude 的 uuid 等），
-      // 用于把 ProjectMonitor 的任务与 Harness 侧的会话对应起来，便于后续续跑。
+// 用于把 Projennial 的任务与 Harness 侧的会话对应起来，便于后续续跑。
       r.sessionId = extractSessionId((r.output || '') + '\n' + (r.error || ''));
       return r;
     }

@@ -24,7 +24,7 @@ const DEFAULT_EXCLUDE = ['node_modules', '.git', 'dist', 'build', '.next', '__py
  * 扫描器自带的「非项目内容」后缀规则（与 scan.exclude 名字白名单相互独立）。
  *
  * 为什么需要它：store.js 的原子写会在数据目录留下中间文件 `<表名>.csv.<pid>.tmp`
- * （tmp → fsync → rename，见 store.js 的 persist 路径）。而 ProjectMonitor 自己
+ * （tmp → fsync → rename，见 store.js 的 persist 路径）。而 Projennial 自己
  * 也在被监控的清单里，于是这些 tmp 会被当成项目文件扫进去：
  *   · 结论里出现「最近改动集中在 scans.csv.39024.tmp」这种噪声；
  *   · file_count 被「恰好落在写入瞬间的那次 tmp」污染，两次扫描之间凭空多出假增量。

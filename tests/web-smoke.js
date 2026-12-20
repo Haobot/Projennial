@@ -3,7 +3,7 @@
  * pm-web-smoke.js —— 前端最小 DOM 仿真冒烟（零第三方依赖）
  *
  * 目的：在没有浏览器的环境里，至少验证 web/app.js 的
- *   1) 10 个视图都能渲染不抛错；
+ *   1) 11 个视图都能渲染不抛错；
  *   2) P1 焦点保持（renderInto）；
  *   3) P3 抽屉关闭后的空引用守卫（派发途中按 ESC）；
  *   4) P2 refreshAll 过期响应丢弃（并发两个刷新，慢的旧响应不得覆盖新响应）。
@@ -331,8 +331,8 @@ async function waitFor(fn, ms) {
 
 (async () => {
   // ---------- 1. 九个视图渲染冒烟 ----------
-  console.log('\n── 1. 十个视图渲染冒烟 ──');
-  const views = ['dashboard', 'projects', 'commits', 'tasks', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'settings'];
+  console.log('\n── 1. 十一个视图渲染冒烟 ──');
+  const views = ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'settings'];
   for (const v of views) {
     globalErrors.length = 0;
     const env = makeEnv({ search: '?view=' + v });

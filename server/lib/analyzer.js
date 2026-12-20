@@ -8,7 +8,7 @@
  *   3. parseAnalysis   容错解析 AI 输出（```json 块 → 首尾花括号 → JSONL 逐行）
  *   4. normalizeAnalysis 把解析结果规整成 analyses 表的字段（含非法值兜底）
  *
- * 定位：与 architect.js 同级的"只读编排"模块。ProjectMonitor 只负责收集上下文、生成
+ * 定位：与 architect.js 同级的"只读编排"模块。Projennial 只负责收集上下文、生成
  * 提示词、把结果规整入库，评估本身复用现有派发通道（dispatcher）执行。
  *
  * 安全红线：本文件任何代码都不得写入被分析项目的目录（与 scanner.js / architect.js 一致）。

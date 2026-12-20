@@ -1,7 +1,7 @@
 /**
  * 派发链路完整演示
  * ---------------------------------------------------------------------------
- * 演示 ProjectMonitor 的核心价值：决定做什么 → 生成提示词 → 派发给最强 Harness
+ * 演示 Projennial 的核心价值：决定做什么 → 生成提示词 → 派发给最强 Harness
  * → 回收结果写回任务卡片。
  *
  * 步骤：
@@ -44,7 +44,7 @@ const hr = (t) => console.log('\n' + '─'.repeat(64) + '\n  ' + t + '\n' + '─
   hr('步骤 0 · 创建一条真实任务（只读巡检）');
 
   const proj = await req('GET', '/api/projects');
-  const target = proj.body.data.find((p) => /ProjectMonitor 控制台本体/.test(p.name)) || proj.body.data[0];
+const target = proj.body.data.find((p) => /Projennial 年轮控制台本体/.test(p.name)) || proj.body.data[0];
   console.log('  目标项目：' + target.name);
   console.log('  项目路径：' + target.folder_path);
 

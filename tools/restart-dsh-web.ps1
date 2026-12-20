@@ -1,5 +1,5 @@
 ﻿<#
-restart-dsh-web.ps1 —— 重启 dsh web，让 dsh 插件（ProjectMonitor 等）的代码改动生效
+restart-dsh-web.ps1 —— 重启 dsh web，让 dsh 插件（Projennial 等）的代码改动生效
 
 为什么需要它：
   dsh 插件的 Node 代码在 dsh 进程启动时 require 进内存，**改了插件必须重启 dsh**。

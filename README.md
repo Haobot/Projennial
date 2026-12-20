@@ -1,6 +1,25 @@
-# ProjectMonitor · 多项目管理控制台
+# Projennial · 年轮
 
-集中管理用 AI 编码工具开发的多个项目，解决**项目零散、进度遗忘、多工具切换后不知道下一步做什么**的问题。
+> **一瞬间写出来，一年年养下去。**
+>
+> Built in a flash. Kept for years.
+
+**Projennial（年轮）是给 AI 时代写出来的项目，做长期照料的平台。**
+
+AI 让「写出来」越来越快。Projennial 关心那之后的很多年：项目是否还被人理解、是否还敢被修改、是否有人愿意继续照料、是否一年比一年更好。它把「记住 — 看清 — 照料 — 接力」变成可以持续发生的日常，让每次小改进都长成项目的一道年轮。
+
+| | |
+|---|---|
+| **名称** | 国际语境 **Projennial**（一个词，仅首字母大写，读 *pro-JEN-ee-ul*）；中文语境 **年轮**；正式双语组合 **Projennial · 年轮** |
+| **词源** | Projennial = Project + Perennial（多年生）。Perennial 源自拉丁语 *perennis*：*per*（贯穿）+ *annus*（年）——**让一个项目，穿过很多年** |
+| **理念** | **根 · 轮 · 回**：记住来路（根）、相信可重复的小积累（轮）、允许休眠但有节律地回来（回） |
+| **对外承诺** | Project care, year after year. / 写出来只是开始。 |
+| **调性** | 克制 · 温暖 · 有根 · 常青。AI 提出建议，由人保有决定权；不制造焦虑，不做「全自动接管」的承诺 |
+| **品牌依据** | [品牌手册](brand/projennial/BRAND-BOOK.md)（当前最终口径）· [品牌叙事页](brand/projennial/site/index.html) · [品牌资产](brand/projennial/final/) |
+
+**当前边界要说清**：Projennial 是一个本地优先、单操作者使用的项目长期维护控制台。派发默认是手动模式；它不把自己宣传为「自动编程器」，也不保证 AI 建议正确——写回与派发仍由你确认。**「社区接力 / 开源维护的接力层」是未来愿景，尚未上线**；维护得更好，仍然需要人的用心与真实的验证。
+
+> **更名说明（2026-12）**：本项目原名 ProjectMonitor，现正式更名为 **Projennial（年轮）**。界面文案、图标与主题、安装包、DeepSeek Harness 插件与文档均已同步品牌口径。部分稳定的内部技术标识（`/pm` 路由、`pm_*` 本地缓存键、`pm:*` IPC / postMessage 通道、`PM_*` 测试环境变量）为兼容旧书签、旧配置与既有测试而保留，不面向用户展示。
 
 ---
 
@@ -8,13 +27,13 @@
 
 ### 🖥️ 桌面应用（推荐 · 团队成员零依赖）
 
-双击桌面上的 **ProjectMonitor** 图标即可使用，**目标电脑无需安装 Node**（运行时已打在安装包里）。
+双击桌面 / 开始菜单里的 **Projennial 年轮** 图标即可使用，**目标电脑无需安装 Node**（运行时已打在安装包里）。
 
 **自己构建安装包：**
 
 ```bash
 npm install                  # 只装构建期工具（electron / electron-builder）
-npm run dist                 # 产出 dist/ProjectMonitor-Setup-2.0.0.exe
+npm run dist                 # 产出 dist/Projennial-Setup-2.0.0.exe
 ```
 
 **安装包特性：**
@@ -31,7 +50,7 @@ npm run dist                 # 产出 dist/ProjectMonitor-Setup-2.0.0.exe
 **数据存放位置**（桌面版与开发目录是**两个独立位置**，不会互相覆盖）：
 
 ```
-%APPDATA%\ProjectMonitor\
+%APPDATA%\Projennial\
 ├── data\                CSV 业务数据
 ├── backups\             CSV 自动备份（每表最多 50 份，30 分钟节流）
 ├── import-backups\      「导入旧数据」前的整目录快照（按时间戳分目录，不自动清理）
@@ -39,13 +58,16 @@ npm run dist                 # 产出 dist/ProjectMonitor-Setup-2.0.0.exe
 └── config.local.json    API Key 与局域网口令
 ```
 
-> **从开发目录迁移**：托盘菜单 →「导入旧数据…」→ 选中 `ProjectMonitor\data` 目录（或它的上一级）→ 自动复制并重启。
+> **从开发目录迁移**：托盘菜单 →「导入旧数据…」→ 选中 `Projennial\data` 目录（或它的上一级）→ 自动复制并重启。
 >
 > 导入是**覆盖写**，所以会先把 `data\` 整目录快照到 `import-backups\<时间戳>\` 并逐个校验字节数，**校验不过就中止导入、一个字节都不改**；
 > 导入完成后的弹窗里有「打开备份目录」按钮，可一键定位这份快照。
 > 备份**不自动清理**（它是最后一道回退手段），攒多了自行删掉旧的时间戳目录即可。托盘菜单里也有「打开导入备份目录」。
 >
 > 桌面版与命令行版**可以并存**，但同一份 CSV 只能被一个进程写入，别用两个实例改同一份数据。
+>
+> **从旧版 ProjectMonitor 升级**：首次以 Projennial 启动时，若新目录 `%APPDATA%\Projennial\` 还没有 CSV 数据、而旧目录 `%APPDATA%\ProjectMonitor\` 存在，会自动把旧数据完整复制过来（旧目录保留、不删除，可回退）。新目录已有数据时不会覆盖。也可以继续用托盘菜单「导入旧数据…」手动迁移。
+> 更名后的安装包使用新的应用身份（`com.haobot.projennial`）与安装目录，可与旧版并存；**确认新版启动正常后，请卸载旧版 ProjectMonitor 并关闭它的开机自启**，避免两个版本的调度器各自写入新旧两份数据目录。
 
 ### 命令行方式（开发 / 服务器）
 
@@ -84,25 +106,31 @@ node server/server.js --lan
 **首次访问时**：Windows 防火墙会弹窗询问是否允许，勾选「专用/家庭网络」→允许。也可提前在管理员 PowerShell 执行：
 
 ```powershell
-New-NetFirewallRule -DisplayName "ProjectMonitor 8787" -Direction Inbound -LocalPort 8787 -Protocol TCP -Action Allow -Profile Private
+New-NetFirewallRule -DisplayName "Projennial 8787" -Direction Inbound -LocalPort 8787 -Protocol TCP -Action Allow -Profile Private
 ```
 
 > 零第三方依赖，无需 `npm install`，Node 18+ 即可运行。
 
 ### 🔌 DeepSeek Harness 插件方式（v1.7）
 
-把 ProjectMonitor 作为插件嵌入 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的 Web UI：
+把 Projennial 作为插件嵌入 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的 Web UI：
 
 ```bash
 npm run dsh:sync      # 生成插件包内嵌副本（改了 server/、web/ 后必须重跑）
-dsh plugin --profile web add <仓库>\dsh-plugin-projectmonitor
-dsh web               # 重启 dsh；重启后**侧栏底部**会出现 ProjectMonitor 入口，点它即可
+dsh plugin --profile web add <仓库>\dsh-plugin-projennial
+dsh web               # 重启 dsh；重启后**侧栏底部**会出现 Projennial 入口，点它即可
 ```
 
-**怎么用**：不用记 URL —— dsh 侧栏底部（设置按钮上方）有一个 **ProjectMonitor 按钮**，
+> 装到**正在运行的那个 profile**：上面的 `web` 是 CLI `dsh web` 的 profile；
+> DeepSeek Harness 桌面版用自己的 `desktop` profile，需在桌面版 **设置 → 插件 → 添加插件 → 安装第三方插件**
+> 选择「本地目录」指向本目录（或让 Agent 用插件管理器安装）。已在桌面版 DSH 0.3.0-rc.4 验证。
+
+**怎么用**：不用记 URL —— dsh 侧栏底部（设置按钮上方）有一个 **Projennial 年轮** 入口（年轮 p 图标），
 点一下从右缘滑出抽屉，里面就是完整界面；抽屉可**全屏**、可拖宽、ESC 关闭。
-它是浮层，不挤压会话区，所以可以一边看 PM 一边继续和 AI 对话。
+它是浮层，不挤压会话区，所以可以一边看年轮一边继续和 AI 对话。
 地址 `/pm/` 仍然可用（配书签或贴给别人）。
+
+**灵感页的 AI**：在 DSH 内打开 Projennial 的「灵感」页，会直接使用**当前 DSH 选中/default 模型**（通过 `ctx.llm.stream`，每次解析实时读取），无需在年轮里另外填写 API Key；它只做文本归类，不创建 Agent，也不读写项目文件。
 
 原理与桌面壳相同（`createServer()` 内嵌进宿主进程，port:0 免冲突），UI 经 `/pm` 路由的 iframe 承载，
 顶部 30px 状态栏带「在新标签页打开」。
@@ -111,26 +139,28 @@ dsh web               # 重启 dsh；重启后**侧栏底部**会出现 ProjectM
 起不来 / 无响应则显示兜底页（原因 + 直连地址 + 重试按钮）。路由先注册、服务后启动，所以任何时刻打开 `/pm/` 都能看到状态。
 `GET /pm/info` 返回实时状态 JSON（`phase` / `healthy` / `version` / `url` / `baseDir`）。
 
-数据目录独立（`%USERPROFILE%\.dsh\projectmonitor-data\`），与桌面版互不干扰 ——
+数据目录独立（`%USERPROFILE%\.dsh\projennial-data\`；旧版 `projectmonitor-data` 会在首次启动时自动复制），与桌面版互不干扰 ——
 设置页「服务器信息 → 数据目录」显示的就是它，可用「打开 data 目录」一键定位。
 
 **可配置**：插件声明了 Cordis `Config`（Standard Schema v1，手写零依赖），支持 `dataDir` 与 `port`，
 按 profile 的 `cordis.patch.yml` 以条目 id 覆盖：
 
 ```yaml
-- id: projectmonitor
-  config: { dataDir: 'D:\pm-data', port: 8790 }
+- id: projennial
+  config: { dataDir: 'D:\projennial-data', port: 8790 }
 ```
 
-优先级 `插件配置 → 环境变量 DSH_PM_DATA_DIR → 默认位置`；当前生效的是哪一级看 `/pm/info` 的 `dataDirSource`。
+优先级 `插件配置 → 环境变量 DSH_PROJENNIAL_DATA_DIR → 旧变量 DSH_PM_DATA_DIR（兼容） → 默认位置`；当前生效的是哪一级看 `/pm/info` 的 `dataDirSource`。
 配置写错 dsh 会**拒绝启动并逐条报出原因**（含字段路径），不会带着错配置静默运行。
 注意 dsh 的「插件清单」页是**只读投影**，不显示也不编辑配置值；详见插件 README。
 
-> **插件包是内嵌副本，不是引用**：`dsh-plugin-projectmonitor/pm/` 由 `npm run dsh:sync` 从 `server/`、`web/` 复制而来。
-> 改了源头没重跑 sync，界面会静默用旧代码；`dsh-plugin-smoke` 会逐字节比对并在不一致时直接判失败。
-> 另外 profile 里记的是**仓库绝对路径**（`link:`），仓库搬家后要重新 `dsh plugin --profile web add <新路径>`，否则插件加载不到。
+> **从旧版插件升级**：插件目录与包名已由 `dsh-plugin-projectmonitor` 更名为 `dsh-plugin-projennial`，loader 条目 id 改为 `projennial`。请在所用 profile 里移除旧包并重新 add 新目录（`web` profile 例如 `dsh plugin --profile web remove dsh-plugin-projectmonitor`，再执行上面的 add 命令）；桌面版 DSH 在设置 → 插件里重新安装本地目录。旧数据默认会自动迁移。
 
-详见 `dsh-plugin-projectmonitor/README.md`；契约测试：`npm run test:dsh-plugin`。
+> **插件包是内嵌副本，不是引用**：`dsh-plugin-projennial/pm/` 由 `npm run dsh:sync` 从 `server/`、`web/` 复制而来。
+> 改了源头没重跑 sync，界面会静默用旧代码；`dsh-plugin-smoke` 会逐字节比对并在不一致时直接判失败。
+> 另外 profile 里记的是**仓库绝对路径**（`link:`），仓库搬家后要按所用 profile（`web` 或 `desktop`）重新 add `<新路径>`，否则插件加载不到。
+
+详见 `dsh-plugin-projennial/README.md`；契约测试：`npm run test:dsh-plugin`。
 
 ---
 
@@ -156,7 +186,7 @@ dsh web               # 重启 dsh；重启后**侧栏底部**会出现 ProjectM
 
 ### 3. 管理与调度
 - 任务看板（待办 / 进行中 / 已完成 / 阻塞），支持优先级 P0-P2、到期日、验收标准。
-- **AI Harness 探测器**（v1.2 核心）：自动探测本机已安装的 AI 编码 CLI（Claude Code / CodeBuddy / Zcode / Kimi Code / Codex / Gemini / Qwen / Aider / DeepSeek Harness），列出每个 Harness 的预设命令模板，一键选用并自动切到 CLI 派发通道。**ProjectMonitor 不自己写代码** —— 它负责编排、上下文组装、提示词生成，然后把执行交给本机最强的 Harness，让 Agent 循环、上下文压缩、代码库索引与错误恢复都跑在最好的实现上。Zcode（智谱 Bigmodel / GLM 系）作为 Electron 应用单独处理 —— 探测器自动定位 `C:\Program Files\ZCode\resources\glm\zcode.cjs` 绝对路径并用 node 引导执行。DeepSeek Harness 走 `dsh --profile headless` 一次性执行模式派发。
+- **AI Harness 探测器**（v1.2 核心）：自动探测本机已安装的 AI 编码 CLI（Claude Code / CodeBuddy / Zcode / Kimi Code / Codex / Gemini / Qwen / Aider / DeepSeek Harness），列出每个 Harness 的预设命令模板，一键选用并自动切到 CLI 派发通道。**Projennial 不自己写代码** —— 它负责编排、上下文组装、提示词生成，然后把执行交给本机最强的 Harness，让 Agent 循环、上下文压缩、代码库索引与错误恢复都跑在最好的实现上。Zcode（智谱 Bigmodel / GLM 系）作为 Electron 应用单独处理 —— 探测器自动定位 `C:\Program Files\ZCode\resources\glm\zcode.cjs` 绝对路径并用 node 引导执行。DeepSeek Harness 走 `dsh --profile headless` 一次性执行模式派发。
 - **提示词自动生成**：把「任务 + 项目上下文（路径、分支、最近提交、下一步计划、最近改动文件）+ 验收标准」拼成可直接粘贴给任意 AI 编码工具的提示词。三种风格：续作型 / 实现型 / 巡检型。
 - **派发执行**：三种通道
   | 通道 | 说明 | 默认 |
@@ -165,8 +195,8 @@ dsh web               # 重启 dsh；重启后**侧栏底部**会出现 ProjectM
   | `cli` | 调用本机 AI 命令行工具（首选 stdin 管道模式 —— 规避 Windows 引号解析异常与命令行长度限制） | 一键选用 Harness |
   | `api` | 直连 OpenAI 兼容接口（含 DeepSeek 等） | 需配置 |
 - **Windows 兼容**：CLI 通道用 Node 的 `spawn + stdin 管道`，命令行保持干净（如 `claude -p`），提示词经管道写入 —— 规避 cmd.exe 对带引号绝对路径的解析异常、中文编码问题与命令行长度限制。不支持 stdin 的工具（kimi）走 argv 数组 spawn，同样绕开 shell。
-- **夜间调度**：设置时间窗口（默认 23:00-07:00），在窗口内自动扫描并按优先级派发任务，结果写入 `data/night_runs.csv`。有并发上限与单任务超时保护。提供「立即模拟夜间执行」按钮，不必等到半夜就能验证。
-- **会话 ID 回传**（v1.4）：CLI 派发后自动从输出里解析 Harness 的会话 ID（如 Zcode 的 `sess_xxx`）并写回任务，任务详情中可一键复制。这样 ProjectMonitor 的任务与 Harness 侧的会话就对得上号 —— 在 Harness 的任务列表里能找到本次执行，需要接着上次继续时把它作为 `--resume` 参数即可。解析采用四级降级（整体 JSON → JSONL → 键值正则 → `sess_` 文本兜底），即便工具没开 `--json` 也尽力捞出；只有真正解析到才覆盖，不会因一次失败执行清空历史 ID。
+- **夜间调度**：设置时间窗口（默认 23:00-07:00），在窗口内自动扫描并按优先级派发任务，结果写入 `data/night_runs.csv`。有并发上限与单任务超时保护。提供「立即执行」按钮，立即派发待办/进行中任务（含示例任务），不必等到半夜就能验证。
+- **会话 ID 回传**（v1.4）：CLI 派发后自动从输出里解析 Harness 的会话 ID（如 Zcode 的 `sess_xxx`）并写回任务，任务详情中可一键复制。这样 Projennial 的任务与 Harness 侧的会话就对得上号 —— 在 Harness 的任务列表里能找到本次执行，需要接着上次继续时把它作为 `--resume` 参数即可。解析采用四级降级（整体 JSON → JSONL → 键值正则 → `sess_` 文本兜底），即便工具没开 `--json` 也尽力捞出；只有真正解析到才覆盖，不会因一次失败执行清空历史 ID。
 
 ### 4. 目标队列（v1.7）
 - 每个项目一条「想做的功能」队列：逐项录入 → **AI 评估**架构设计、优先级（P0-P2）、复杂度（1-5）、相互依赖 → 用户沟通调整并确认 → 每项生成**可直接复制使用的开发提示词** → 一键转为任务执行。
@@ -210,17 +240,28 @@ dsh web               # 重启 dsh；重启后**侧栏底部**会出现 ProjectM
 - **体检趋势与规则库桥接（M12.5）**：概览页展示近 14 天体检趋势（每日快照）；M11 规则库可一键「从规则库导入」到记忆库（单向桥接、按规则 slug 幂等、正文变化自动更新，规则库仍是分发权威）；记忆库支持标题/摘要/来源/标签搜索。版本升到 **2.0.0**。
 - 测试：`npm run test:memory`（95 项沙箱冒烟：只读盘点 / 记忆库 / 分发适配器 / 建议决策与移除分发 / 体检趋势与规则库桥接，含「扫描前后文件逐字节不变」与「写前备份、幂等、乐观锁、外部改动拒绝移除」断言）。
 
-### 9. 远期规划（本期未实现）
+### 9. 灵感捕捉（v1.9）
+- 新增「灵感」页：在一个输入框里直接写 Bug 现象、功能想法、架构优化方向或零散备注；AI 自动判断归属项目与类别，**不用先选项目、不用手工拆条**。
+- 每条输入可拆成多个条目并跨项目：**Bug** 与 **ToDo** 自动写入现有 `tasks.csv`（Bug：`type=bug`；想法/重构：`type=requirement|refactor|research|other`；`status=todo`，带 AI 给出的优先级与验收标准），**备注** 写入新增 `project_notes.csv`。因此 Bug/ToDo 继续复用任务提示词、派发与夜间调度，不需要另学一套执行入口。
+- **DSH 插件内直接调用当前 DSH 默认模型**（`ctx.llm.stream` + `agentDefaultModel.currentSelection()`），不另配 API Key、不启动 Agent、不接触项目文件；切换 DSH 模型后下一次解析即生效。独立桌面 / 命令行版回退到设置里的 `api` / `cli` 派发通道，`manual` 会明确提示未配置。
+- 页面按项目提供「Bug 追踪 / ToDo 执行 / 备注信息」三个归档标签；保留每次捕捉的原文、AI 总览、模型、归类理由与目标映射，失败的记录可重试。
+- 服务端严格校验 AI 输出：未知项目、非法类型、非 JSON 或调用失败都不产生半成品任务/备注；原文先落 `analyzing` 记录，失败也不丢。
+- 新表 `data/inspirations.csv`（捕捉记录）、`data/inspiration_items.csv`（归类与目标映射）、`data/project_notes.csv`（项目备注）；纳入删除项目级联与导出/导入。
+
+
+### 10. 远期规划（本期未实现）
 任务复杂度评估 + 模型编排（方案设计用强模型、编码用便宜模型）→ 见 `docs/05-远期规划-模型编排.md`。
 
 ---
 
 ## 界面
 
-- **液态玻璃**风格：半透明卡片 + 背景模糊 + 细高光描边 + 缓慢漂移的彩色光斑。
-- **6 套主题**：纯黑（默认，OLED 省电）、护眼、赛博朋克、深空蓝、极简浅色、纸质暖色。
+- **年轮品牌视觉**：Evergreen 深松绿 / Oat 燕麦纸 / Ochre 赭金 / Moss 苔绿；侧栏为年轮 p 图标 + 「年轮 / PROJENNIAL」双语字标；总览首屏是两行双色主 Slogan「一瞬间写出来，/ 一年年养下去。」；设置页底部有「关于年轮」的 根 · 轮 · 回 说明。
+- **液态玻璃**材质延续：半透明卡片 + 背景模糊 + 细高光描边 + 轻缓漂移的光斑（品牌主题下调暗降低饱和度，保持克制）。
+- **7 套主题**：**年轮**（默认，Evergreen 深松绿底 + 燕麦纸文本 + 赭金强调）、纯黑（OLED 省电）、护眼、赛博朋克、深空蓝、极简浅色、纸质暖色。旧设置里的 `oled` 等主题继续有效。
 - 响应式：PC 侧边栏，移动端（<768px）自动切底部 Tab、单列、按钮 ≥44px、适配 iPhone 安全区。
-- **PWA 支持**：manifest.webmanifest + icon-192/512 + apple-touch-icon，可"添加到主屏幕"全屏运行。
+- **标签顺序可调（拖动把手）**：点侧边栏底部「调整标签顺序」（或设置页「导航标签」）进入排序模式，标签旁出现六点把手；按住把手上下拖动即可排序（移动端底部 Tab 左右拖动），松开自动保存，点底部「完成」回到锁定状态。顺序写入 `settings.csv` 的 `nav_order`，刷新或重新打开仍然生效，PC 侧边栏与移动端底部 Tab 同步。可以把「灵感」拖到最左。**打开 / 刷新控制台时首屏落在排第 1 的栏目**（例如「灵感」第 1 则直接进入「灵感捕捉」页），未保存过顺序时回退总览。
+- **PWA 支持**：manifest.webmanifest + 年轮 p 图标（icon-192/512、maskable、apple-touch-icon、favicon.ico 小尺寸加粗版），可“添加到主屏幕”全屏运行。
 - 全部图标与图表为**内联 SVG**，零 CDN、零外部字体、零图表库，断网可用。
 
 ---
@@ -253,6 +294,9 @@ dsh web               # 重启 dsh；重启后**侧栏底部**会出现 ProjectM
 | `memory_suggestions.csv` | 建议决策（M12.4）：accepted/ignored 持久化与执行摘要 |
 | `memory_health.csv` | 记忆体检每日快照（M12.5）：分数/条目/公共/重复/孤立/未纳管，保留 60 天 |
 | `rule_syncs.csv` | 规则 × 同步目标状态（in-sync / drift / missing / unmatched） |
+| `inspirations.csv` | 灵感捕捉记录（原文、状态、摘要、AI 模型与错误） |
+| `inspiration_items.csv` | 灵感归类条目（Bug / ToDo / 备注、项目、理由、目标 id） |
+| `project_notes.csv` | 项目备注（标题、正文、来源灵感） |
 | `settings.csv` | 应用设置（键值表） |
 
 写入采用**原子写**（临时文件 → fsync → rename），并在 `backups/` 自动留存备份（每表最多 50 份，30 分钟节流）。
@@ -262,17 +306,21 @@ dsh web               # 重启 dsh；重启后**侧栏底部**会出现 ProjectM
 ## 目录结构
 
 ```
-ProjectMonitor/
+Projennial/
 ├── desktop/         桌面壳（Electron 主进程）
 │   ├── main.js      单实例 / 托盘 / 窗口 / 开机自启 / 数据导入
 │   └── build/       打包用图标（icon.ico 多尺寸 + tray.ico）
 ├── server/          本地服务（零依赖 Node）
 │   ├── server.js    入口：CLI 与可嵌入 createServer() 双模式
-│   └── lib/         csv / store / scanner / discover / git / prompt / dispatcher / scheduler / architect / queueEval / analyzer / rulesync / memory
+│   └── lib/         csv / store / scanner / discover / git / prompt / dispatcher / scheduler / architect / queueEval / analyzer / rulesync / memory / inspiration
 ├── web/             前端（index.html + theme.css + app.js）
-├── tools/           构建辅助脚本（make-icons.py 生成图标；sync-dsh-plugin.js 同步 dsh 插件内嵌副本）
+│   ├── icon.svg / icon-192.png / icon-512.png / icon-maskable-512.png / favicon.ico / apple-touch-icon.png
+│   └── theme.css    液态玻璃设计系统 + 7 套主题（含年轮品牌主题）
+├── brand/projennial/ 品牌资料：BRAND-BOOK.md（最终口径）、成图、叙事页与生成工具（只读依据，不参与运行时）
+├── dsh-plugin-projennial/  DeepSeek Harness 插件（侧栏入口 + 滑出抽屉 + 内嵌 pm/ 生成副本）
+├── tools/           构建辅助脚本（make-brand-icons.py 生成品牌图标；make-icons.py 生成桌面图标；sync-dsh-plugin.js 同步 dsh 插件内嵌副本）
 ├── docs/            方案与界面设计文档（MD）
-├── tests/           测试（api-test.js 接口 / desktop-embed.js 嵌入契约 / desktop-main-smoke.js 主进程无 GUI 冒烟 / web-smoke.js 前端 DOM 仿真 / memory-smoke.js 记忆盘点）
+├── tests/           测试（api-test.js 接口 / inspiration-unit.js 灵感逻辑与 DSH 桥 / desktop-embed.js 嵌入契约 / desktop-main-smoke.js 主进程无 GUI 冒烟 / copy-prompt-e2e.js 复制提示词端到端 / web-smoke.js 前端 DOM 仿真 / memory-smoke.js 记忆盘点 / brand-check.js 品牌口径）
 ├── data/            CSV 数据（默认不入库，见 .gitignore 说明）
 ├── dist/            electron-builder 产出的安装包（不入库）
 ├── logs/            运行日志（不入库）
@@ -306,7 +354,7 @@ Electron 主进程 (desktop/main.js)
 
 ```bash
 npm install          # 装 electron / electron-builder（构建期工具）
-npm run dist         # 产出 dist/ProjectMonitor-Setup-2.0.0.exe
+npm run dist                 # 产出 dist/Projennial-Setup-2.0.0.exe
 ```
 
 `dependencies` 恒为空 —— 安装包里不含任何 `node_modules`，服务运行时零第三方依赖。
@@ -326,7 +374,7 @@ npm run dist         # 产出 dist/ProjectMonitor-Setup-2.0.0.exe
 桌面版是 GUI 程序、没有控制台，启动期异常不会有任何可见输出。因此所有关键节点与异常都写进：
 
 ```
-%APPDATA%\ProjectMonitor\logs\desktop.log
+%APPDATA%\Projennial\logs\desktop.log
 ```
 
 排查顺序：先看这个文件，再看同目录的 `server.log`。典型内容与含义：
@@ -351,7 +399,7 @@ npm run dist         # 产出 dist/ProjectMonitor-Setup-2.0.0.exe
 | `--disable-gpu-sandbox` | ✅ 正常（当前默认） |
 | `--in-process-gpu` | ✅ 正常 |
 
-若仍起不来，可用 `PM_DISABLE_GPU=1` 环境变量或 `--disable-gpu` 参数彻底切到软件渲染。
+若仍起不来，可用 `PROJENNIAL_DISABLE_GPU=1` 环境变量或 `--disable-gpu` 参数彻底切到软件渲染（旧版 `PM_DISABLE_GPU=1` 仍兼容）。
 
 ---
 
@@ -377,8 +425,17 @@ npm run dist         # 产出 dist/ProjectMonitor-Setup-2.0.0.exe
 ## 测试
 
 ```bash
+# 品牌口径静态检查 —— Slogan、界面旧名、图标资产、元数据与内嵌副本一致性（无需实例）
+npm run test:brand
+
+# DSH 插件契约冒烟 —— 需先 npm run dsh:sync（自带假 ctx + 真实内嵌服务）
+npm run test:dsh-plugin
+
 # 接口冒烟 —— 需要一个运行中的实例，参数是它监听的端口
 node tests/api-test.js 8787
+
+# 灵感归类纯逻辑 + DSH AI 桥单元测试 —— 不需要运行实例、不消耗模型额度
+npm run test:inspiration
 
 # 桌面嵌入契约 —— 自带隔离实例（port:0 + 独立数据目录），可直接跑
 node tests/desktop-embed.js
@@ -387,16 +444,21 @@ node tests/desktop-embed.js
 node tests/desktop-main-smoke.js
 
 # 前端冒烟 —— 最小 DOM 仿真，无需浏览器，可直接跑（也可 npm run test:web）
-# 覆盖：10 视图渲染 / 记忆条目抽屉 / 搜索框焦点保持 / 抽屉派发途中关抽屉 / 并发刷新的过期响应丢弃
+# 覆盖：11 视图渲染 / 记忆条目抽屉 / 搜索框焦点保持 / 抽屉派发途中关抽屉 / 并发刷新的过期响应丢弃
 node tests/web-smoke.js
 
 # 记忆盘点冒烟 —— 沙箱 HOME，无需服务；含「扫描前后文件逐字节不变」只读断言
 node tests/memory-smoke.js
+
+# 「复制提示词」端到端用例 —— 真 Chromium + 真系统剪贴板（用已有 devDependency Electron，会短暂弹出真实窗口）
+npm run test:copy-prompt
 ```
 
-`api-test.js` 共 39 节：健康检查、启动引导、设置读写、项目 CRUD、路径校验、扫描引擎、提交检索、并发去重、任务与提示词、派发执行、夜间调度、总览仪表盘、数据导出、清理、异常路径、AI Harness 探测、Harness 选用、会话 ID、端到端回写、目录扫描导入、扫描结论生成、系统目录选择器、扫描器排除规则、调度器失败上报、目标队列、项目分析、规则同步纯函数、规则同步端到端（沙箱 HOME，不触碰真实 `~/.claude` `~/.codebuddy` `~/.zcode`）、记忆盘点（只读总览/扫描/详情/404/cap）、记忆库（CRUD/纳管/项目视角/导出）、记忆分发（预览/确认写入/漂移检测/来源缓存）、建议决策与移除分发、体检趋势与规则库桥接。
+`api-test.js` 共 40 节：健康检查、启动引导、设置读写、项目 CRUD、路径校验、扫描引擎、提交检索、并发去重、任务与提示词、派发执行、夜间调度、总览仪表盘、数据导出、清理、异常路径、AI Harness 探测、Harness 选用、会话 ID、端到端回写、目录扫描导入、扫描结论生成、系统目录选择器、扫描器排除规则、调度器失败上报、目标队列、项目分析、规则同步纯函数、规则同步端到端（沙箱 HOME，不触碰真实 `~/.claude` `~/.codebuddy` `~/.zcode`）、记忆盘点（只读总览/扫描/详情/404/cap）、记忆库（CRUD/纳管/项目视角/导出）、记忆分发（预览/确认写入/漂移检测/来源缓存）、建议决策与移除分发、体检趋势与规则库桥接、灵感捕捉（隔离实例 + 注入假 DSH AI）。
 
 > 测试会真实写 CSV、跑 git 与扫描。若本机已有正在使用的实例，建议另起一个「独立端口 + 独立数据目录」的实例再跑（`tests/api-test.js` 支持传端口），避免动到在用数据。
+
+**「复制提示词」端到端用例（`tests/copy-prompt-e2e.js`，77 项）**：用 Electron 开真实窗口，从主进程 `clipboard.readText()` 读**系统剪贴板**，对 5 个入口（任务抽屉 / 队列卡片 / 队列评估弹窗 / 架构分析 / 项目分析）逐个点击断言——无需按 Ctrl+C、剪贴板等于提示词原文、toast 含「已复制到剪贴板」。另按 DSH 抽屉的真实结构搭「顶层 → `/pm/?embed=1` 包装页 → 内嵌服务」跨源双层 iframe：有 `allow="clipboard-write"` 时 Clipboard API 直接成功；故意不授权时 `navigator.clipboard.writeText` 被 Permissions Policy 拒绝，仍由 `copyText()` 的 `execCommand('copy')` 回退直接写入。**不能用 headless Chromium 验「系统剪贴板」**——headless 的剪贴板是进程内的，`writeText` 返回成功、toast 也显示已复制，但系统剪贴板根本没变。用例自带隔离实例，跑完清理临时目录并还原系统剪贴板原内容；需要可交互的桌面会话（运行时会短暂弹出真实窗口）。
 
 **`desktop-main-smoke.js` 解决的是哪一类问题**
 
@@ -441,10 +503,10 @@ A：服务没启动。在项目目录执行 `node server/server.js`。
 A：命令行版会自动在 8787-8791 范围内顺延找空闲端口，实际端口看启动日志。桌面版则把端口交给系统分配（`port: 0`），不会冲突。
 
 **Q：桌面版的数据在哪？和开发目录的是一份吗？**
-A：不是同一份。桌面版数据在 `%APPDATA%\ProjectMonitor\`，开发目录是项目根下的 `data/`。用托盘菜单「导入旧数据…」可从开发目录迁移过去。
+A：不是同一份。桌面版数据在 `%APPDATA%\Projennial\`，开发目录是项目根下的 `data/`。用托盘菜单「导入旧数据…」可从开发目录迁移过去。
 
 **Q：导入旧数据把现有数据盖掉了，能撤回吗？**
-A：能。每次导入前都会把目标目录**整目录快照**到 `%APPDATA%\ProjectMonitor\import-backups\<时间戳>\`，
+A：能。每次导入前都会把目标目录**整目录快照**到 `%APPDATA%\Projennial\import-backups\<时间戳>\`，
 把里面的 CSV 复制回 `data\`、再重启服务即可回到导入前。三个要点：
 ① 如果备份本身失败，导入会**直接中止**（宁可什么都不做，也不做不可回退的覆盖）；
 ② 目标目录原本为空时不产生备份（没有东西可覆盖）；

@@ -55,7 +55,7 @@ function check(name, cond, detail) {
 function section(t) { console.log(`\n── ${t} ──`); }
 
 (async () => {
-  console.log(`\nProjectMonitor API 冒烟测试  http://${HOST}:${PORT}\n`);
+  console.log(`\nProjennial API 冒烟测试  http://${HOST}:${PORT}\n`);
 
   // 1 健康检查
   section('1. 健康检查');
@@ -75,8 +75,9 @@ function section(t) { console.log(`\n── ${t} ──`); }
   section('2. 启动引导');
   r = await req('GET', '/api/bootstrap');
   check('GET /api/bootstrap 成功', r.status === 200 && r.body.ok);
-  check('返回主题清单 ≥6 套', r.body.data.themes && r.body.data.themes.length >= 6, '实际 ' + (r.body.data.themes || []).length);
-  check('默认主题为深色', (r.body.data.settings || {}).theme === 'oled', (r.body.data.settings || {}).theme);
+  check('返回主题清单 ≥7 套', r.body.data.themes && r.body.data.themes.length >= 7, '实际 ' + (r.body.data.themes || []).length);
+  check('默认主题为年轮品牌主题 perennial', (r.body.data.settings || {}).theme === 'perennial', (r.body.data.settings || {}).theme);
+  check('主题清单第一项为「年轮」', !!r.body.data.themes && r.body.data.themes[0].id === 'perennial' && r.body.data.themes[0].name === '年轮', JSON.stringify((r.body.data.themes || [])[0] || null));
   check('已有项目数据', r.body.data.hasProjects === true);
 
   // 3 设置
@@ -88,7 +89,19 @@ function section(t) { console.log(`\n── ${t} ──`); }
   check('POST /api/settings 写入成功', r.body.ok && r.body.data.theme === 'cyber', JSON.stringify(r.body).slice(0, 200));
   r = await req('GET', '/api/settings');
   check('设置持久化生效', r.body.data.theme === 'cyber' && r.body.data.night_start === '22:30');
-  await req('POST', '/api/settings', { theme: 'oled', night_start: '23:00' });
+    await req('POST', '/api/settings', { theme: 'perennial', night_start: '23:00' });
+
+  // 3b 导航标签顺序：设置键 nav_order（前端读取后重排侧边栏与底部 Tab，灵感可移到第 1 位）
+  r = await req('GET', '/api/settings');
+  check('设置含 nav_order 默认值', r.body.data && r.body.data.nav_order === '', JSON.stringify(r.body.data && r.body.data.nav_order));
+  const navOrder = 'inspiration,dashboard,projects,commits,tasks,queue,architecture,analysis,settings';
+  r = await req('POST', '/api/settings', { nav_order: navOrder });
+  check('POST /api/settings 保存标签顺序', r.body.ok && r.body.data.nav_order === navOrder, JSON.stringify(r.body).slice(0, 200));
+  r = await req('GET', '/api/settings');
+  check('标签顺序写入后可从设置读回', r.body.data.nav_order === navOrder, r.body.data.nav_order);
+  r = await req('GET', '/api/bootstrap');
+  check('bootstrap 下发标签顺序（刷新/重开后恢复）', r.body.data.settings.nav_order === navOrder, r.body.data.settings.nav_order);
+  await req('POST', '/api/settings', { nav_order: '' });
 
   // 4 项目
   section('4. 项目 CRUD');
@@ -137,7 +150,7 @@ function section(t) { console.log(`\n── ${t} ──`); }
     (scanned && scanned.auto_summary || '').slice(0, 120));
   check('记录了最近修改文件', scanned && Array.isArray(scanned.recent_files) && scanned.recent_files.length > 0);
 
-  const gitProj = r.body.data.find(p => p.name === 'ProjectMonitor 控制台本体');
+  const gitProj = r.body.data.find(p => p.name === 'Projennial 年轮控制台本体');
   check('git 项目识别分支', gitProj && !!gitProj.branch, 'branch=' + (gitProj && gitProj.branch));
   check('git 项目识别最近提交', gitProj && !!gitProj.last_commit_msg, (gitProj && gitProj.last_commit_msg || '').slice(0, 50));
 
@@ -190,7 +203,7 @@ function section(t) { console.log(`\n── ${t} ──`); }
   }
   r = await req('POST', '/api/tasks/' + anyTask.id + '/prompt', { style: 'continue' });
   const p = r.body.data.prompt;
-  check('提示词含项目路径', p.includes('ProjectMonitor'), '');
+  check('提示词含项目路径', p.includes('Projennial'), '');
   check('提示词无未替换占位符', !/\{[a-z_]+\}/.test(p), (p.match(/\{[a-z_]+\}/g) || []).join(','));
 
   // 9 派发
@@ -340,7 +353,7 @@ function section(t) { console.log(`\n── ${t} ──`); }
     'declared=' + r.body.data.installedCount + ' actual=' + hs.filter(x => x.installed).length);
   check('每个 Harness 都有命令模板', hs.every(x => Array.isArray(x.templates) && x.templates.length > 0));
   // dsh（DeepSeek Harness）定义回归：headless profile 一次性执行模板必须存在，
-  // 否则 ProjectMonitor 无法把任务派发给 dsh
+  // 否则 Projennial 无法把任务派发给 dsh
   const dshDef = hs.find(x => x.id === 'dsh');
   check('dsh 定义存在（DeepSeek Harness）', !!dshDef, dshDef && dshDef.name);
   check('dsh 模板为 headless 一次性执行', !!dshDef && dshDef.templates.some(t => /--profile headless/.test(t.cmd)),
@@ -695,7 +708,7 @@ function section(t) { console.log(`\n── ${t} ──`); }
 
   // 23 扫描器排除规则（纯函数 + 系统临时目录，不连服务）
   //    守住「扫描器把服务自己的原子写 tmp 当项目文件」的老 bug：store.js 的原子写会在
-  //    数据目录留下 `<表名>.csv.<pid>.tmp`，而 ProjectMonitor 自己也在被监控的清单里
+  //    数据目录留下 `<表名>.csv.<pid>.tmp`，而 Projennial 自己也在被监控的清单里
   //    → 结论写成「最近改动集中在 scans.csv.39024.tmp」，file_count 也被那瞬间存在的
   //    tmp 污染成假增量。名字白名单拦不住（pid 是动态的），只能按后缀匹配。
   section('23. 扫描器排除规则');
@@ -732,7 +745,7 @@ function section(t) { console.log(`\n── ${t} ──`); }
 
   // 23b 端到端：让「被扫描目录里真的躺着服务自己的原子写 tmp」
   //     上面 23 是纯函数层；这里复现线上原始症状 —— 服务自己的 data/ 目录同时是
-  //     被扫描对象（ProjectMonitor 监控自己），结论写成「最近改动集中在 scans.csv.39024.tmp」。
+  //     被扫描对象（Projennial 监控自己），结论写成「最近改动集中在 scans.csv.39024.tmp」。
   //     断言用「删掉 tmp 前后文件数是否一致」来判，不依赖 data/ 里到底有几个文件。
   const pmBaseDir = process.env.PM_BASE_DIR;
   if (pmBaseDir) {
@@ -840,6 +853,34 @@ function section(t) { console.log(`\n── ${t} ──`); }
     scCase.logs.some(l => l.indexOf('项目甲') >= 0 && l.indexOf('EPERM') >= 0), scCase.logs.join(' | '));
   check('夜间轮次只把成功项计入 scanned_projects',
     nightRes.ok === true && nightRes.record.scanned_projects === 0, JSON.stringify(nightRes.record));
+
+  // 24b 立即执行包含示例任务、自动夜间仍跳过示例（2026-09-21 修「立即模拟夜间执行」总是派发 0）
+  const mkDispatchSched = () => {
+    const dispatched = [];
+    const tasks = [
+      { id: 't1', project_id: 'p1', title: '示例任务甲', status: 'todo', is_demo: '1', priority: 'P0', type: 'requirement', run_count: '0' },
+      { id: 't2', project_id: 'p1', title: '真实任务乙', status: 'todo', is_demo: '0', priority: 'P1', type: 'requirement', run_count: '0' }
+    ];
+    const sc = new Scheduler({
+      config: { scan: { enabled: false }, night: { maxParallel: 2 } },
+      getProjects: async () => [{ id: 'p1', name: '项目甲', scan_enabled: '1', folder_path: PROJ_WEB }],
+      getTasks: async () => tasks,
+      store: { append: async () => 1, update: async () => 1 },
+      scanAllFn: async () => [{ id: 'p1', name: '项目甲', ok: true }],
+      buildPromptFn: () => ({ prompt: 'x' }),
+      dispatchFn: async (ctx) => { dispatched.push(ctx.task.id); return { ok: true, output: 'ok' }; },
+      log: () => {}
+    });
+    return { sc, dispatched };
+  };
+  const manRun = mkDispatchSched();
+  await manRun.sc.runNightCycle('simulate');
+  check('立即执行包含示例任务', manRun.dispatched.length === 2 && manRun.dispatched.indexOf('t1') >= 0 && manRun.dispatched.indexOf('t2') >= 0,
+    JSON.stringify(manRun.dispatched));
+  const nightRun = mkDispatchSched();
+  await nightRun.sc.runNightCycle('night');
+  check('自动夜间跳过示例任务', nightRun.dispatched.length === 1 && nightRun.dispatched[0] === 't2',
+    JSON.stringify(nightRun.dispatched));
 
   // 25 目标队列（Feature Queue，v1.7）
   //    独立项目做隔离，跑完连项目一起删（项目删除会级联清空它的队列项）。
@@ -1066,6 +1107,8 @@ function section(t) { console.log(`\n── ${t} ──`); }
   check('缺失的 .js 直接 404（不拿 index.html 顶）',
     raw.status === 404 && !raw.text.includes('<html'), raw.status + ' len=' + raw.text.length);
   raw = await rawReq('GET', '/favicon.ico');
+  check('品牌 favicon.ico 存在并以图标类型下发', raw.status === 200 && /icon/.test(raw.ct), raw.status + ' ' + raw.ct);
+  raw = await rawReq('GET', '/不存在的图标.ico');
   check('缺失的 .ico 直接 404（不再回一坨 HTML）',
     raw.status === 404 && !raw.text.includes('<html'), raw.status + ' len=' + raw.text.length);
   raw = await rawReq('GET', '/不存在的前端路由');
@@ -1788,6 +1831,236 @@ function section(t) { console.log(`\n── ${t} ──`); }
 
     r = await req('GET', '/api/export');
     check('导出包含 memory_health 表', r.body.ok && Array.isArray(r.body.data.memory_health) && r.body.data.memory_health.length >= 1);
+  }
+
+  // 40 灵感捕捉（v1.9）—— 用独立数据目录 + 注入假 AI 启动隔离实例，不消耗模型额度，
+  //    也不碰当前正在使用的 8787 数据。覆盖混合归类、指定项目、无效输出、失败重试、
+  //    删除/目标存在性、导出导入与项目删除级联。
+  section('40 灵感捕捉（独立实例 + 假 DSH AI）');
+  const insFs = require('fs');
+  const insOs = require('os');
+  const insTmp = insFs.mkdtempSync(PATH_MOD.join(insOs.tmpdir(), 'pm-inspiration-api-'));
+  const { createServer: createInsServer } = require('../server/server');
+  let insAiInfo = { available: true, channel: 'dsh', provider: 'deepseek', model: 'mock-model', label: 'DSH · deepseek / mock-model', reason: '' };
+  const insPrompts = [];
+  let insMode = null;
+  const insAi = {
+    channel: 'dsh',
+    info() { return Object.assign({}, insAiInfo); },
+    async generate(prompt) {
+      insPrompts.push(prompt);
+      const out = typeof insMode === 'function' ? await insMode(prompt) : insMode;
+      return Object.assign({
+        ok: true, text: '', output: '', error: '', channel: 'dsh', provider: 'deepseek', model: 'mock-model', durationMs: 1
+      }, out || {});
+    }
+  };
+  const insContResp = (payload) => ({ ok: true, text: '```json\n' + JSON.stringify(payload) + '\n```', output: '' });
+  const insSrv = await createInsServer({
+    baseDir: insTmp, port: 0, host: '127.0.0.1', noBrowser: true, quiet: true, inspirationAi: insAi
+  });
+  const ireq = (method, pth, body) => new Promise((resolve, reject) => {
+    const data = body ? Buffer.from(JSON.stringify(body)) : null;
+    const q = http.request({
+      host: '127.0.0.1', port: insSrv.port, path: pth, method,
+      headers: data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}
+    }, (res) => {
+      let d = '';
+      res.on('data', c => d += c);
+      res.on('end', () => {
+        let j = null;
+        try { j = JSON.parse(d); } catch (e) { j = { _raw: d.slice(0, 300) }; }
+        resolve({ status: res.statusCode, body: j });
+      });
+    });
+    q.on('error', reject);
+    if (data) q.write(data);
+    q.end();
+  });
+  try {
+    r = await ireq('GET', '/api/inspirations');
+    check('灵感列表初始为空且返回当前 AI 信息',
+      r.status === 200 && r.body.ok && Array.isArray(r.body.data.records) && r.body.data.records.length === 0
+      && r.body.data.ai.available === true && r.body.data.ai.channel === 'dsh' && r.body.data.ai.model === 'mock-model',
+      JSON.stringify(r.body).slice(0, 240));
+
+    const insA = (await ireq('POST', '/api/projects', { name: '灵感测试甲', folder_path: PROJ_WEB, priority: 'P1' })).body.data;
+    const insB = (await ireq('POST', '/api/projects', { name: '灵感测试乙', folder_path: PROJ_WEB, priority: 'P1' })).body.data;
+    check('隔离实例创建两个测试项目', !!(insA && insA.id && insB && insB.id));
+    const insTaskBase = (await ireq('GET', '/api/tasks')).body.data;
+    const insNoteBase = (await ireq('GET', '/api/notes')).body.data;
+    const insRaw = '灵感测试甲：切换筛选后列表会闪一下；另外希望重构导出模块。灵感测试乙：记得给停车机器人补硬件约束。';
+
+    insMode = (prompt) => {
+      const a = prompt.includes('灵感测试甲') && prompt.includes('灵感测试乙');
+      return insContResp({
+        summary: '一条混合灵感：缺陷、重构方向与硬件备注',
+        items: [
+          { project_id: insA.id, kind: 'bug', title: '筛选切换后列表闪烁', detail: '任务页切换筛选时列表会闪一下', priority: 'P0', task_type: 'bug', acceptance: '切换筛选后列表稳定无闪烁', reason: '用户反馈的界面缺陷' },
+          { project_id: insB.id, kind: 'todo', title: '重构导出模块', detail: '拆分导出逻辑，降低与页面耦合', priority: 'P1', task_type: 'refactor', acceptance: '导出功能测试通过且模块职责清晰', reason: '架构优化方向' },
+          { project_id: insA.id, kind: 'note', title: '硬件约束需补齐', detail: '后续记得给停车机器人补硬件约束', priority: '', task_type: '', acceptance: '', reason: '背景备忘' }
+        ],
+        _a: a
+      });
+    };
+    r = await ireq('POST', '/api/inspirations', { text: insRaw });
+    const insFirst = (r.body.data || {}).record || {};
+    const insFirstItems = (r.body.data || {}).items || [];
+    check('混合灵感 POST 成功且状态 done', r.status === 200 && r.body.ok && insFirst.status === 'done', JSON.stringify(r.body).slice(0, 280));
+    check('记录保留原文、摘要与当前模型信息',
+      insFirst.raw_text === insRaw && insFirst.summary.includes('混合灵感') && insFirst.channel === 'dsh'
+      && insFirst.provider === 'deepseek' && insFirst.model === 'mock-model', JSON.stringify(insFirst).slice(0, 240));
+    check('AI 拆成 3 条归类条目', insFirstItems.length === 3, JSON.stringify(insFirstItems).slice(0, 200));
+    check('提示词带入项目清单与原文', insPrompts.length === 1 && insPrompts[0].includes(insA.id) && insPrompts[0].includes(insB.id) && insPrompts[0].includes(insRaw));
+    const insTasksAfter = (await ireq('GET', '/api/tasks')).body.data;
+    const insBug = insTasksAfter.find(t => t.title === '筛选切换后列表闪烁');
+    const insTodo = insTasksAfter.find(t => t.title === '重构导出模块');
+    check('bug 条目写入 tasks：type=bug、status=todo、优先级与验收标准正确',
+      !!insBug && insBug.project_id === insA.id && insBug.type === 'bug' && insBug.status === 'todo'
+      && insBug.priority === 'P0' && insBug.goal.includes('任务页') && insBug.acceptance.includes('稳定无闪烁'), JSON.stringify(insBug));
+    check('todo 条目写入 tasks：保留 refactor 类型、status=todo', !!insTodo && insTodo.project_id === insB.id && insTodo.type === 'refactor' && insTodo.status === 'todo', JSON.stringify(insTodo));
+    check('任务总数只新增 2 条', insTasksAfter.length === insTaskBase.length + 2, `${insTaskBase.length} -> ${insTasksAfter.length}`);
+    let insNotesNow = (await ireq('GET', '/api/notes?project_id=' + insA.id)).body.data;
+    const insNote = insNotesNow.find(n => n.title === '硬件约束需补齐');
+    check('note 条目写入 project_notes（含来源与项目名）',
+      insNotesNow.length === insNoteBase.length + 1 && !!insNote && insNote.content.includes('停车机器人')
+      && insNote.source_inspiration_id === insFirst.id && insNote.project_name === '灵感测试甲', JSON.stringify(insNote));
+    check('映射条目 target_id 分别指向任务/备注',
+      insFirstItems.find(x => x.kind === 'bug').target_id === (insBug && insBug.id)
+      && insFirstItems.find(x => x.kind === 'todo').target_id === (insTodo && insTodo.id)
+      && insFirstItems.find(x => x.kind === 'note').target_id === (insNote && insNote.id));
+
+    r = await ireq('GET', '/api/inspirations?project_id=' + insA.id);
+    const insViewA = ((r.body.data || {}).records || []).find(x => x.id === insFirst.id);
+    check('GET 灵感按项目过滤命中记录并附带 3 条映射', !!insViewA && insViewA.items.length === 3, JSON.stringify(r.body.data).slice(0, 240));
+    check('映射附带项目名与 target_exists=true',
+      insViewA && insViewA.items.every(x => x.target_exists === true) && insViewA.items.some(x => x.project_name === '灵感测试乙' && x.kind === 'todo'),
+      JSON.stringify(insViewA && insViewA.items));
+    r = await ireq('GET', '/api/inspirations?project_id=nonexistent');
+    check('GET 灵感按未知项目过滤为空', r.body.ok && r.body.data.records.length === 0);
+
+    insMode = insContResp({ summary: '指定归属项目的备注', items: [
+      { project_id: '不存在的项目', kind: 'note', title: '指定项目备注', detail: '零散记录', priority: 'P0', task_type: 'bug', acceptance: 'x', reason: '测试强制归属' }
+    ] });
+    r = await ireq('POST', '/api/inspirations', { text: '这条只应归到指定项目', project_id: insB.id });
+    const insForced = r.body.data || {};
+    check('指定 project_id 时覆盖 AI 返回并清空 note 其它字段',
+      r.status === 200 && insForced.record.requested_project_id === insB.id
+      && insForced.items[0].project_id === insB.id && insForced.items[0].priority === '' && insForced.items[0].task_type === '',
+      JSON.stringify(insForced).slice(0, 260));
+    r = await ireq('POST', '/api/inspirations', { text: 'x', project_id: 'missing-project' });
+    check('指定不存在的归属项目被拒绝', r.status === 404 && r.body.ok === false, JSON.stringify(r.body).slice(0, 160));
+    r = await ireq('POST', '/api/inspirations', { text: '   ' });
+    check('空灵感被拒绝', r.status === 400 && r.body.ok === false);
+
+    const insTaskBeforeBad = (await ireq('GET', '/api/tasks')).body.data.length;
+    const insNoteBeforeBad = (await ireq('GET', '/api/notes')).body.data.length;
+    insMode = insContResp({ summary: '包含无效项', items: [
+      { project_id: insA.id, kind: 'todo', title: '不应落库的合法项', detail: 'x', priority: 'P1', task_type: 'requirement' },
+      { project_id: 'ghost-project', kind: 'note', title: '无法归属的项', detail: 'x', priority: '', task_type: '', acceptance: '', reason: '' }
+    ] });
+    const insBadText = '这条灵感有无法归属的项';
+    r = await ireq('POST', '/api/inspirations', { text: insBadText });
+    check('任一归类项无效 → 422 整次失败', r.status === 422 && r.body.ok === false && /无法匹配/.test(r.body.error || ''), JSON.stringify(r.body).slice(0, 220));
+    check('无效结果不产生半成品任务/备注',
+      (await ireq('GET', '/api/tasks')).body.data.length === insTaskBeforeBad
+      && (await ireq('GET', '/api/notes')).body.data.length === insNoteBeforeBad);
+    let insAll = (await ireq('GET', '/api/inspirations')).body.data.records;
+    const insBadRec = insAll.find(x => x.raw_text === insBadText);
+    check('失败记录保留原文、状态、raw_output 与错误',
+      !!insBadRec && insBadRec.status === 'failed' && insBadRec.error.includes('无法匹配') && insBadRec.raw_output.includes('ghost-project') && insBadRec.items.length === 0,
+      JSON.stringify(insBadRec).slice(0, 240));
+
+    insMode = { ok: false, error: '模拟模型故障', text: '', output: '' };
+    const insFailText = '模型故障时原文不能丢';
+    r = await ireq('POST', '/api/inspirations', { text: insFailText });
+    check('AI 调用失败 → 502 且记录 failed', r.status === 502 && r.body.ok === false && /模拟模型故障/.test(r.body.error || ''), JSON.stringify(r.body).slice(0, 180));
+    insAll = (await ireq('GET', '/api/inspirations')).body.data.records;
+    const insFailRec = insAll.find(x => x.raw_text === insFailText);
+    check('模型失败记录保留原文与错误', !!insFailRec && insFailRec.status === 'failed' && insFailRec.error.includes('模拟模型故障') && insFailRec.items.length === 0, JSON.stringify(insFailRec).slice(0, 200));
+    const insRetryNotesBefore = (await ireq('GET', '/api/notes')).body.data.length;
+    const insRetryTasksBefore = (await ireq('GET', '/api/tasks')).body.data.length;
+    insMode = insContResp({ summary: '重试归档成功', items: [
+      { project_id: insA.id, kind: 'note', title: '重试成功备注', detail: '故障恢复后归档', priority: '', task_type: '', acceptance: '', reason: '备注' }
+    ] });
+    r = await ireq('POST', '/api/inspirations/' + insFailRec.id + '/retry', {});
+    const insRetried = r.body.data || {};
+    check('失败记录重试成功 → done 且新增一条备注',
+      r.status === 200 && insRetried.record.status === 'done' && insRetried.items.length === 1
+      && (await ireq('GET', '/api/notes')).body.data.length === insRetryNotesBefore + 1
+      && (await ireq('GET', '/api/tasks')).body.data.length === insRetryTasksBefore, JSON.stringify(r.body).slice(0, 240));
+    r = await ireq('POST', '/api/inspirations/' + insFailRec.id + '/retry', {});
+    check('已归档记录再次重试被拒绝且不重复写入',
+      r.status === 409 && r.body.ok === false
+      && (await ireq('GET', '/api/notes')).body.data.length === insRetryNotesBefore + 1, JSON.stringify(r.body).slice(0, 180));
+    r = await ireq('POST', '/api/inspirations/' + insFirst.id + '/retry', {});
+    check('done 记录重试同样被拒绝', r.status === 409 && r.body.ok === false);
+
+    const insInfoSaved = Object.assign({}, insAiInfo);
+    insAiInfo = Object.assign({}, insAiInfo, { available: false, reason: '模拟 AI 不可用' });
+    const insCountBeforeUnavailable = (await ireq('GET', '/api/inspirations')).body.data.records.length;
+    r = await ireq('POST', '/api/inspirations', { text: 'AI 不可用时不应产生记录' });
+    check('AI 不可用 → 503、无记录、列表不变',
+      r.status === 503 && r.body.ok === false && /模拟 AI 不可用/.test(r.body.error || '')
+      && (await ireq('GET', '/api/inspirations')).body.data.records.length === insCountBeforeUnavailable, JSON.stringify(r.body).slice(0, 180));
+    insAiInfo = insInfoSaved;
+
+    const insRetryNoteId = insRetried.items[0].target_id;
+    r = await ireq('DELETE', '/api/notes/' + insRetryNoteId);
+    check('删除备注成功', r.status === 200 && r.body.ok && r.body.data.deleted === 1, JSON.stringify(r.body).slice(0, 140));
+    r = await ireq('DELETE', '/api/notes/' + insRetryNoteId);
+    check('重复删除备注返回 404', r.status === 404 && r.body.ok === false);
+    r = await ireq('GET', '/api/inspirations');
+    const insRetryView = r.body.data.records.find(x => x.id === insFailRec.id);
+    check('删除备注后灵感历史仍保留且 target_exists=false', !!insRetryView && insRetryView.items.length === 1 && insRetryView.items[0].target_exists === false, JSON.stringify(insRetryView).slice(0, 220));
+    await ireq('DELETE', '/api/tasks/' + insBug.id);
+    r = await ireq('GET', '/api/inspirations');
+    const insFirstViewAfterDel = r.body.data.records.find(x => x.id === insFirst.id);
+    check('删除任务后对应映射 target_exists=false',
+      insFirstViewAfterDel.items.find(x => x.kind === 'bug').target_exists === false
+      && insFirstViewAfterDel.items.find(x => x.kind === 'todo').target_exists === true, JSON.stringify(insFirstViewAfterDel.items));
+
+    r = await ireq('GET', '/api/export');
+    const insExp = r.body.data || {};
+    check('导出包含三张新表且数据完整',
+      Array.isArray(insExp.inspirations) && insExp.inspirations.some(x => x.id === insFirst.id)
+      && Array.isArray(insExp.inspiration_items) && insExp.inspiration_items.some(x => x.inspiration_id === insFirst.id)
+      && Array.isArray(insExp.project_notes) && insExp.project_notes.some(x => x.id === insNote.id),
+      Object.keys(insExp).join(','));
+    const insNow = '2026-12-19 12:00:00';
+    const insImpNote = { id: 'f'.repeat(32), project_id: insA.id, title: '导入的备注', content: '导入内容', source_inspiration_id: 'e'.repeat(32), created_at: insNow, updated_at: insNow };
+    const insImpInsp = { id: 'e'.repeat(32), raw_text: '导入的灵感原文', status: 'done', requested_project_id: '', summary: '导入总览', channel: 'dsh', provider: 'deepseek', model: 'mock-model', raw_output: '', error: '', created_at: insNow, updated_at: insNow };
+    const insImpItem = { id: 'd'.repeat(32), inspiration_id: 'e'.repeat(32), project_id: insA.id, kind: 'note', target_id: 'f'.repeat(32), title: '导入的备注', detail: '导入内容', priority: '', task_type: '', acceptance: '', reason: '导入', created_at: insNow };
+    r = await ireq('POST', '/api/import', { inspirations: [insImpInsp], inspiration_items: [insImpItem], project_notes: [insImpNote] });
+    check('导入追加三张新表返回数量', r.status === 200 && r.body.ok && r.body.data.imported === 3, JSON.stringify(r.body).slice(0, 160));
+    const insNotesImported = (await ireq('GET', '/api/notes?project_id=' + insA.id)).body.data;
+    const insInspImported = (await ireq('GET', '/api/inspirations')).body.data.records.find(x => x.id === 'e'.repeat(32));
+    check('导入后 API 可读到灵感、映射与备注',
+      insNotesImported.some(n => n.id === 'f'.repeat(32))
+      && !!insInspImported && insInspImported.items.length === 1 && insInspImported.items[0].target_exists === true, JSON.stringify(insInspImported).slice(0, 240));
+
+    const insC = (await ireq('POST', '/api/projects', { name: '灵感测试丙', folder_path: PROJ_WEB, priority: 'P1' })).body.data;
+    insMode = insContResp({ summary: '丙项目将级联删除', items: [
+      { project_id: insC.id, kind: 'todo', title: '丙项目任务', detail: '随项目删除', priority: 'P1', task_type: 'requirement', acceptance: 'ok', reason: '测试' },
+      { project_id: insC.id, kind: 'note', title: '丙项目备注', detail: '随项目删除', priority: '', task_type: '', acceptance: '', reason: '测试' }
+    ] });
+    r = await ireq('POST', '/api/inspirations', { text: '仅属于丙项目的灵感' });
+    const insCRec = r.body.data.record;
+    check('丙项目灵感归档成功', r.status === 200 && r.body.data.items.length === 2);
+    r = await ireq('DELETE', '/api/projects/' + insC.id);
+    check('删除丙项目成功', r.status === 200 && r.body.ok);
+    const insAfterDel = (await ireq('GET', '/api/inspirations')).body.data.records;
+    check('删除项目级联清理 tasks/notes/items，但保留灵感原始记录',
+      (await ireq('GET', '/api/tasks')).body.data.every(t => t.project_id !== insC.id)
+      && (await ireq('GET', '/api/notes?project_id=' + insC.id)).body.data.length === 0
+      && insAfterDel.some(x => x.id === insCRec.id && x.items.length === 0),
+      JSON.stringify(insAfterDel.find(x => x.id === insCRec.id)).slice(0, 200));
+
+    r = await ireq('GET', '/api/health');
+    check('隔离实例健康检查含新版本信息', r.status === 200 && r.body.ok);
+  } finally {
+    await insSrv.close();
+    try { insFs.rmSync(insTmp, { recursive: true, force: true }); } catch (e) { }
   }
 
   // 汇总

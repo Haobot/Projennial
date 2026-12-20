@@ -156,6 +156,7 @@ window.__ModuleLoader__.load({
   `ASSET_EXT` 里的后缀缺失就直接 404，无扩展名的前端路由才走 SPA 兜底。
 - **`tests/api-test.js` 里新增裸 `http.request` 时记得编码非 ASCII 路径**，否则
   `ERR_UNESCAPED_CHARACTERS` 直接把测试脚本打挂（本次第 27 组踩到，照 `req()` 的写法补）。
+- **DSH 桌面版的标题栏是 `-webkit-app-region: drag` 的几何区域**（`.frame::before`，高 `--dsh-windows-titlebar-height`，本机 40px；只有 `html[data-windows-titlebar]` 才有）。Electron 判定 app-region 只看几何、不看 z-index / 遮挡：自绘浮层若 `top:0` 盖在标题栏上，里面的按钮点击会被吞（`elementFromPoint` 还能命中，Playwright 在浏览器里也测不到）。`shell.overlay` 里的浮层要用 `top:var(--dsh-frame-top-clearance,0px)` 避开标题栏并加 `-webkit-app-region:no-drag`（2026-12-20 修「锁定」按钮时立的规矩）。
 
 ## Harness 元层
 只做编排/上下文/提示词，执行交给本机 Harness。已接入 claude / codebuddy / kimi / codex / zcode（智谱 0.16.5）。

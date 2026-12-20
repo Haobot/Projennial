@@ -6,7 +6,7 @@
  *           命中条件：night.enabled && 当前时间在窗口内 && 距上次执行 >= night.intervalMin
  *           一轮流程：扫描启用项目 → 选任务 → 并发派发 → 记 night_runs
  *
- * 另提供 runNightCycle(trigger) 供「立即模拟夜间执行」按钮调用，不受窗口限制。
+ * 另提供 runNightCycle(trigger) 供「立即执行」按钮调用，不受窗口限制。
  */
 
 const { nowStr, toInt, toBool, inTimeWindow, mapLimit } = require('./util');
@@ -248,11 +248,13 @@ class Scheduler {
       }
       record.analyzed_projects = analyzed;
 
-      // 2. 选任务：todo/doing，非 demo，按 P0→P1→P2、due 升序
+      // 2. 选任务：todo/doing，按 P0→P1→P2、due 升序
+      //    手动「立即执行」(simulate) 包含示例任务；自动夜间轮次(night)仍跳过示例，避免半夜自动跑示例。
       const allTasks = await this.ctx.getTasks();
       const today = nowStr().slice(0, 10);
+      const includeDemo = trigger !== 'night';
       const cand = allTasks
-        .filter(t => (t.status === 'todo' || t.status === 'doing') && String(t.is_demo || '') !== '1')
+        .filter(t => (t.status === 'todo' || t.status === 'doing') && (includeDemo || String(t.is_demo || '') !== '1'))
         .sort((a, b) => {
           const pa = ['P0', 'P1', 'P2'].indexOf(a.priority), pb = ['P0', 'P1', 'P2'].indexOf(b.priority);
           const oa = pa < 0 ? 9 : pa, ob = pb < 0 ? 9 : pb;

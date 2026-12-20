@@ -1,7 +1,7 @@
 {
-  "name": "dsh-plugin-projectmonitor",
+  "name": "dsh-plugin-projennial",
   "version": "2.0.0",
-  "description": "把 ProjectMonitor 多项目管理控制台嵌入 DeepSeek Harness Web UI（/pm 路由，iframe 承载完整界面，含健康探测与失败兜底页）",
+  "description": "Projennial（年轮）— 项目的长期照料者。把完整界面嵌入 DeepSeek Harness Web UI（/pm 路由，iframe 承载完整界面，含健康探测与失败兜底页）",
   "type": "module",
   "main": "index.js",
   "files": [
@@ -23,7 +23,8 @@
     "client": {
       "platform": "web",
       "inject": [
-        "slots"
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-layout"
       ]
     }
   },

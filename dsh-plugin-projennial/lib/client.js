@@ -1,0 +1,628 @@
+/**
+ * dsh-plugin-projennial —— 客户端半侧（DSH 浏览器插件）。
+ *
+ * ⚠️ 这个文件是**手写的惰性 CJS factory**，不是构建产物：
+ *    客户端模块系统只认「执行时调 window.__ModuleLoader__.load({id, factory})」这一个契约，
+ *    factory(require) 返回模块导出表层，React 由外壳统一播种。
+ *    所以这里不写 JSX（那需要构建），一律 React.createElement。改完必须重启 dsh。
+ *
+ * 它占两个官方插槽（都是 kind:'list'、replaceRisk:'none'，即公开留给第三方加的）：
+ *   1. sidebar.footer.action —— 侧栏底部、设置按钮旁边的动作位，做成一键入口；
+ *   2. shell.overlay        —— 横跨整个框架的浮动层（在各列之上、且在各列滚动容器之外），
+ *                              放从右缘滑出的抽屉。用它而不是 portal 到 body，是因为
+ *                              这一层就是为「自己的浮层」准备的，且天然点击穿透，
+ *                              直到我的条目自己声明 pointer-events。
+ *
+ * 服务名必须是 'slots'（不是包名）—— 外部插件的 inject 认的是**服务名**。
+ */
+
+window.__ModuleLoader__.load({
+  id: 'dsh-plugin-projennial',
+  factory: (require) => {
+    const React = require('react');
+    const h = React.createElement;
+
+    /** 浏览器侧需要的服务：插槽注册表就叫 'slots' */
+    const inject = ['slots'];
+
+    const STYLE_ID = 'pm-dsh-drawer-style';
+    const LS_WIDTH = 'pm.dsh.drawer.width';
+    const LS_OPEN = 'pm.dsh.drawer.open';
+    const LS_MODE = 'pm.dsh.drawer.mode';
+    const AUTO_HIDE_MS = 8000;
+    const PM_URL = '/pm/';
+    const MIN_W = 360;
+    const DEFAULT_W = 520;
+
+    /* ---------------- 共享状态（两个插槽是两棵组件树，用外部 store 串起来） ---------------- */
+    const clampW = (n) => {
+      const max = Math.max(MIN_W, window.innerWidth - 40);
+      return Math.min(max, Math.max(MIN_W, Math.round(Number(n) || DEFAULT_W)));
+    };
+    const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+    const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* 隐私模式，忽略 */ } };
+
+    /* ---------------- DSH 任务窗口桥（Projennial iframe → 原 DSH 窗口） ----------------
+     * PM 的内嵌页在 127.0.0.1:<系统端口> 这个独立源上，无法直接调用 DSH 客户端服务。
+     * 它用 window.top.postMessage 把「在目标工作区唤醒任务」发给本窗口（原 DSH 窗口），
+     * 这里用 uiWorkspace / workspaces / sessions 定位工作区、创建或唤醒会话、切换并提交提示词。
+     * 只认抽屉里那个内嵌 PM 页面的 window（bridgeInnerWin），其他 iframe 的消息一律忽略。
+     */
+    const BRIDGE_SOURCE = 'projectmonitor';
+    let bridgeInnerWin = null;
+
+    function errText(e) {
+      return String((e && e.message) || e || '未知错误');
+    }
+    /** 比较用路径键：斜杠统一、去尾分隔符、Windows 风格忽略大小写。不用于展示。 */
+    function normFolder(p) {
+      let s = String(p == null ? '' : p).trim().replace(/\//g, '\\');
+      while (s.length > 1 && s.endsWith('\\')) s = s.slice(0, -1);
+      return s.toLowerCase();
+    }
+    /** 宿主解析器没给答案时的客户端兜底：按字符串完全相同优先，否则取最近的上级工作区。 */
+    function findWorkspaceByPath(items, folderPath) {
+      const target = normFolder(folderPath);
+      if (!target) return null;
+      const list = Array.isArray(items) ? items : [];
+      for (const w of list) if (w && normFolder(w.path) === target) return w;
+      let best = null, bestLen = -1;
+      for (const w of list) {
+        if (!w) continue;
+        const base = normFolder(w.path);
+        if (!base) continue;
+        const prefix = base.endsWith('\\') ? base : base + '\\';
+        if (target.startsWith(prefix) && base.length > bestLen) { best = w; bestLen = base.length; }
+      }
+      return best;
+    }
+    /** 读 DSH 会话的展示状态（只读；错误信息仅在会话已 retained 时可得）。 */
+    function summarizeSession(sessions, sessionId) {
+      const out = {
+        sessionId: String(sessionId || ''), exists: false, running: false, blank: false,
+        updatedAt: 0, title: '', lastAgentError: '', promptError: '', openState: ''
+      };
+      try {
+        const list = sessions && sessions.list && typeof sessions.list.getSnapshot === 'function'
+          ? sessions.list.getSnapshot() : null;
+        const sum = list && list.byId ? list.byId[out.sessionId] : null;
+        if (!sum) return out;
+        out.exists = true;
+        out.running = !!sum.running;
+        out.blank = !!sum.blank;
+        out.updatedAt = sum.updatedAt || 0;
+        out.title = String(sum.title || (sum.projectionValues && sum.projectionValues.title) || '');
+        try {
+          const binding = typeof sessions.binding === 'function' ? sessions.binding(out.sessionId) : null;
+          const snap = binding && binding.session && typeof binding.session.getSnapshot === 'function'
+            ? binding.session.getSnapshot() : null;
+          if (snap) {
+            out.running = !!snap.running;
+            out.blank = !!snap.blank;
+            out.lastAgentError = snap.lastAgentError ? String(snap.lastAgentError) : '';
+            out.promptError = snap.promptError && snap.promptError.error
+              ? String(snap.promptError.error.message || snap.promptError.error.code || '') : '';
+            out.openState = String(snap.openState || '');
+          }
+        } catch (e) { /* 没有 retained binding 时用列表状态即可 */ }
+      } catch (e) { /* 返回默认值 */ }
+      return out;
+    }
+
+    /**
+     * 在 DSH 自己的窗口里唤醒 todo 对应的任务：
+     *   1) 定位工作区（宿主给的优先；没有则在已有工作区里按目录匹配，再没有就用项目目录注册）；
+     *   2) 该 todo 记录过的会话仍在同一工作区时唤醒它，否则在该工作区新建会话；
+     *   3) uiWorkspace.openSession 切到该会话（原 DSH 窗口的主视图），重命名并提交提示词。
+     * 只调用 DSH 的公开客户端服务，不调用 Projennial 的 dispatcher，也不自己跑子进程。
+     */
+    async function wakeDshTask(ctx, msg) {
+      const req = msg || {};
+      const workspaces = ctx && typeof ctx.get === 'function' ? ctx.get('workspaces') : null;
+      const sessions = ctx && typeof ctx.get === 'function' ? ctx.get('sessions') : null;
+      const uiWorkspace = ctx && typeof ctx.get === 'function' ? ctx.get('uiWorkspace') : null;
+      if (!workspaces || !sessions || !uiWorkspace) {
+        return { ok: false, error: 'DSH 窗口的客户端服务尚未就绪，请稍后重试' };
+      }
+
+      const prompt = String(req.prompt == null ? '' : req.prompt);
+      const title = String(req.title == null ? '' : req.title).trim();
+      const folderPath = String(req.folderPath == null ? '' : req.folderPath).trim();
+      if (!prompt.trim()) return { ok: false, error: '提示词为空，任务未启动' };
+      if (!folderPath) return { ok: false, error: '项目未配置文件夹路径，无法定位 DSH 工作区' };
+
+      // 1) 工作区
+      let ws = req.workspace && req.workspace.workspaceId ? req.workspace : null;
+      let createdWorkspace = false;
+      if (!ws) {
+        let snapshot = null;
+        try { snapshot = workspaces.list.getSnapshot(); } catch (e) { snapshot = null; }
+        ws = findWorkspaceByPath(snapshot && snapshot.items, folderPath);
+      }
+      if (!ws) {
+        try { ws = await workspaces.create({ path: folderPath }); createdWorkspace = true; }
+        catch (e) { return { ok: false, error: '无法定位或创建 DSH 工作区：' + errText(e) }; }
+      }
+      if (!ws || !ws.workspaceId) return { ok: false, error: 'DSH 工作区信息无效' };
+
+      // 2) 创建 / 唤醒该 todo 对应的任务会话
+      let listState = null;
+      try { listState = sessions.list.getSnapshot(); } catch (e) { listState = null; }
+      let wsState = null;
+      try { wsState = workspaces.list.getSnapshot(); } catch (e) { wsState = null; }
+      const wanted = String(req.sessionId || '').trim();
+      let reusedSession = false;
+      let sessionId = '';
+      if (wanted) {
+        const summary = listState && listState.byId ? listState.byId[wanted] : null;
+        const archived = wsState && Array.isArray(wsState.archivedSessionIds) ? wsState.archivedSessionIds : [];
+        const listed = wsState && Array.isArray(wsState.items)
+          ? wsState.items.find((x) => x.workspaceId === ws.workspaceId) : null;
+        const inWorkspace = !!(listed && Array.isArray(listed.sessionIds) && listed.sessionIds.indexOf(wanted) >= 0);
+        const sameCwd = !!(summary && summary.cwd && normFolder(summary.cwd) === normFolder(ws.path));
+        if (summary && archived.indexOf(wanted) < 0 && (inWorkspace || sameCwd)) {
+          sessionId = wanted;
+          reusedSession = true;
+        }
+      }
+      if (!sessionId) {
+        try { sessionId = await sessions.create({ workspaceId: ws.workspaceId }); }
+        catch (e) { return { ok: false, error: '在 DSH 工作区创建新任务失败：' + errText(e) }; }
+      }
+      const before = summarizeSession(sessions, sessionId);
+      const base = {
+        sessionId, workspaceId: ws.workspaceId, workspacePath: ws.path || '', workspaceTitle: ws.title || '',
+        createdWorkspace, reusedSession
+      };
+
+      // 3) 在原 DSH 窗口中切到这个任务窗口
+      try { uiWorkspace.openSession(sessionId); }
+      catch (e) { return Object.assign({ ok: false, error: '任务窗口已就绪，但切换失败：' + errText(e) }, base); }
+
+      // 已在运行的旧会话只切回来查看，不重复排队同一条提示词
+      if (reusedSession && before.exists && before.running) return Object.assign({ ok: true, alreadyRunning: true }, base);
+
+      // 4) 发送提示词（由 DSH 的任务窗口执行；PM 侧只记录状态）
+      try {
+        const result = await sessions.using(sessionId, { source: 'projectmonitor' }, async (reference) => {
+          if (title) {
+            try { await reference.binding.session.rename(title); } catch (e) { /* 标题只是展示，失败不阻断执行 */ }
+          }
+          return reference.binding.session.prompt([{ type: 'text', text: prompt }], 'queue');
+        });
+        if (!result || !result.ok) {
+          const why = result && result.error ? String(result.error.message || result.error.code || '提交被拒绝') : '未知错误';
+          return Object.assign({ ok: false, error: '任务窗口已打开，但提交提示词失败：' + why }, base);
+        }
+      } catch (e) {
+        return Object.assign({ ok: false, error: '任务窗口已打开，但提交提示词失败：' + errText(e) }, base);
+      }
+      return Object.assign({ ok: true }, base);
+    }
+
+    const initialMode = lsGet(LS_MODE) === 'dock' ? 'dock' : 'float';
+    let state = {
+      mode: initialMode,
+      open: initialMode === 'dock' || lsGet(LS_OPEN) === '1',
+      full: false,
+      width: clampW(parseInt(lsGet(LS_WIDTH), 10)),
+      health: 'unknown',
+      nonce: 0
+    };
+    const subs = new Set();
+    const getState = () => state;
+    const subscribe = (fn) => { subs.add(fn); return () => subs.delete(fn); };
+    function setState(patch) {
+      state = Object.assign({}, state, patch);
+      if ('width' in patch) lsSet(LS_WIDTH, String(state.width));
+      if ('open' in patch) lsSet(LS_OPEN, state.open ? '1' : '0');
+      if ('mode' in patch) lsSet(LS_MODE, state.mode === 'dock' ? 'dock' : 'float');
+      subs.forEach((fn) => { try { fn(); } catch (e) { } });
+    }
+
+    /* ---------------- 样式 ---------------- */
+    const CSS = `
+      .pm-entry{display:flex;align-items:center;gap:10px;width:100%;height:36px;padding:0 10px;border:0;border-radius:9px;
+        background:transparent;cursor:pointer;font:inherit;font-size:13px;text-align:left;box-sizing:border-box;
+        color:inherit;transition:background .14s}
+      .pm-entry:hover{background:rgba(226,174,88,.12)}
+      .pm-entry.on{color:#e2ae58;background:rgba(226,174,88,.08)}
+      .pm-entry.rail{width:36px;padding:0;justify-content:center}
+      .pm-dot{width:7px;height:7px;border-radius:50%;flex:none;background:#8aa091}
+      .pm-dot.ok{background:#a9c685}.pm-dot.wait{background:#e2ae58}.pm-dot.bad{background:#e0856c}
+      .pm-label{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+      /* 悬浮窗从标题栏下方开始：Windows 桌面版 .frame::before 的标题栏是一条
+         -webkit-app-region:drag 区域（Electron 的 app-region 按几何区域判定，不看 z-index）。
+         抽屉若从 top:0 起，顶栏按钮（锁定/刷新/全屏/关闭）会被拖动区吞掉点击。 */
+      .pm-drawer{position:fixed;top:var(--dsh-frame-top-clearance,0px);right:0;bottom:0;display:flex;flex-direction:column;pointer-events:auto;
+        -webkit-app-region:no-drag;
+        background:#0c241e;color:#f4ecd8;border-left:1px solid rgba(244,236,216,.14);
+        box-shadow:-18px 0 48px rgba(0,0,0,.45);animation:pm-slide .18s ease-out}
+      @keyframes pm-slide{from{transform:translateX(30px);opacity:.35}to{transform:none;opacity:1}}
+      .pm-pill{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;border-radius:7px;
+        border:1px solid rgba(226,174,88,.5);background:rgba(226,174,88,.13);color:inherit;cursor:pointer;
+        font:inherit;font-size:12px;line-height:1;white-space:nowrap;flex:none;box-sizing:border-box}
+      .pm-pill:hover{background:rgba(226,174,88,.24);border-color:rgba(226,174,88,.78)}
+      .pm-pill:active{background:rgba(226,174,88,.34)}
+      .pm-pill.on{background:rgba(169,198,133,.15);border-color:rgba(169,198,133,.5)}
+      .pm-pill.on:hover{background:rgba(169,198,133,.25);border-color:rgba(169,198,133,.72)}
+      .pm-modehint{font-size:11px;opacity:.55;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
+      .pm-head{display:flex;align-items:center;gap:8px;height:38px;padding:0 8px 0 12px;flex:none;
+        border-bottom:1px solid rgba(244,236,216,.1);font-size:13px}
+      .pm-title{font-family:Georgia,"Noto Serif SC","Songti SC","SimSun",serif;font-weight:600;display:flex;align-items:center;gap:7px;letter-spacing:.02em}
+      .pm-sp{flex:1}
+      .pm-ibtn{border:1px solid transparent;background:transparent;color:inherit;border-radius:7px;
+        width:26px;height:26px;padding:0;cursor:pointer;display:inline-flex;align-items:center;
+        justify-content:center;text-decoration:none;flex:none;box-sizing:border-box}
+      .pm-ibtn:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.2)}
+      .pm-ibtn:active{background:rgba(255,255,255,.18)}
+
+      /* 折叠后留在右缘中间的拉杆：随时把抽屉拉回来，不必绕回左下角的入口 */
+      .pm-handle{position:fixed;right:0;top:50%;transform:translateY(-50%);pointer-events:auto;
+        width:15px;height:66px;padding:0;cursor:pointer;color:#e8dfc9;
+        border:1px solid rgba(244,236,216,.18);border-right:0;border-radius:9px 0 0 9px;
+        background:rgba(12,36,30,.86);backdrop-filter:blur(6px);
+        display:flex;align-items:center;justify-content:center;box-sizing:border-box;
+        opacity:.5;transition:opacity .16s,background .16s,color .16s}
+      .pm-handle:hover{opacity:1;background:#d9a953;color:#102e27}
+      .pm-grip{position:absolute;left:-3px;top:0;bottom:0;width:7px;cursor:col-resize;z-index:2}
+      .pm-grip:hover{background:linear-gradient(90deg,rgba(226,174,88,.6),transparent)}
+      .pm-body{flex:1;position:relative;background:#102e27;min-height:0}
+      .pm-frame{position:absolute;inset:0;width:100%;height:100%;border:0;display:block}
+
+      /* 锁定嵌顶：仍由 shell.overlay 渲染，但给框架顶部留出真实内边距，三列整体下移而不是被盖住。 */
+      .pm-dock{position:absolute;left:0;right:0;top:var(--dsh-frame-top-clearance,0px);
+        height:var(--pm-dock-height);display:flex;flex-direction:column;pointer-events:auto;z-index:2;
+        -webkit-app-region:no-drag;
+        background:#0c241e;color:#f4ecd8;border-bottom:1px solid rgba(244,236,216,.16);
+        box-shadow:0 12px 32px rgba(0,0,0,.38)}
+      :root{--pm-dock-height:clamp(220px,44vh,560px)}
+      div:has(> [data-shell-overlay] .pm-dock){padding-top:calc(var(--dsh-frame-top-clearance,0px) + var(--pm-dock-height))}
+      [data-shell-overlay]:has(.pm-dock){z-index:80}
+      div:has(> [data-shell-overlay] .pm-dock) > [data-side]{top:calc(var(--dsh-frame-top-clearance,0px) + var(--pm-dock-height))}
+    `;
+    function ensureCss() {
+      if (document.getElementById(STYLE_ID)) return;
+      const el = document.createElement('style');
+      el.id = STYLE_ID;
+      el.setAttribute('data-plugin', 'dsh-plugin-projennial');
+      el.textContent = CSS;
+      document.head.appendChild(el);
+    }
+    function removeCss() {
+      const el = document.getElementById(STYLE_ID);
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+    }
+
+    /* 品牌标记：一枚由年轮长成的 p（与 web/icon.svg 同源，尺寸小的时候适当加粗） */
+    function BrandGlyph(props) {
+      const size = (props && props.size) || 19;
+      return h('svg', { width: size, height: size, viewBox: '0 0 512 512', 'aria-hidden': 'true',
+        style: { display: 'block', flex: 'none', borderRadius: Math.max(4, Math.round(size * 0.24)) + 'px' } },
+        h('rect', { width: 512, height: 512, rx: 116, fill: '#123C32' }),
+        h('g', { fill: 'none' },
+          h('circle', { cx: 264.4, cy: 249, r: 128.3, stroke: '#F4ECD8', strokeWidth: 28 }),
+          h('circle', { cx: 264.4, cy: 249, r: 83.3, stroke: '#A9C685', strokeWidth: 24 }),
+          h('circle', { cx: 264.4, cy: 249, r: 44.9, stroke: '#D9A953', strokeWidth: 20 })),
+        h('circle', { cx: 264.4, cy: 249, r: 19, fill: '#F4ECD8' }),
+        h('path', { d: 'M128.5 122V398', fill: 'none', stroke: '#F4ECD8', strokeWidth: 46, strokeLinecap: 'round' })
+      );
+    }
+
+    /* ---------------- 入口按钮（sidebar.footer.action） ---------------- */
+    const useS = () => React.useSyncExternalStore(subscribe, getState);
+
+    function EntryButton(props) {
+      const wide = !!(props && props.wide);
+      const s = useS();
+      const active = s.mode === 'dock' || s.open;
+      const cls = 'pm-entry' + (wide ? '' : ' rail') + (active ? ' on' : '');
+      return h('button', {
+        className: cls,
+        type: 'button',
+        title: s.mode === 'dock' ? 'Projennial · 年轮（已锁定在页面顶部）' : 'Projennial · 年轮 — 项目的长期照料者',
+        'aria-label': 'Projennial 年轮',
+        'aria-expanded': active ? 'true' : 'false',
+        onClick: () => { if (state.mode !== 'dock') setState({ open: !state.open }); }
+      },
+        h(BrandGlyph, { size: wide ? 19 : 21 }),
+        wide ? h('span', { className: 'pm-label' }, 'Projennial 年轮') : null,
+        wide ? h('span', { className: 'pm-dot ' + (s.health === 'ok' ? 'ok' : s.health === 'bad' ? 'bad' : s.health === 'wait' ? 'wait' : '') }) : null
+      );
+    }
+
+    /* ---------------- 图标 ---------------- */
+    const ICONS = {
+      refresh: 'M20.5 12a8.5 8.5 0 1 1-2.5-6M20.5 3.5V9h-5.5',
+      external: 'M14.5 4H20v5.5M20 4l-8.5 8.5M18 14.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3.5',
+      expand: 'M4 9V4h5M20 15v5h-5M20 9V4h-5M4 15v5h5',
+      shrink: 'M9 4v5H4M15 20v-5h5M15 4v5h5M9 20v-5H4',
+      close: 'M6.5 6.5l11 11M17.5 6.5l-11 11',
+      pull: 'M14.5 6l-6 6 6 6',
+      lock: 'M7 11h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+      unlock: 'M7 11h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM8.5 11V8a3.5 3.5 0 0 1 6.7-1.4'
+    };
+    /** 图标按钮：文字换成图标，但 title / aria-label 保留，悬停有说明、读屏也认得出 */
+    function IconBtn(props) {
+      const svg = h('svg', { width: 15, height: 15, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.9, strokeLinecap: 'round', strokeLinejoin: 'round' },
+        h('path', { d: ICONS[props.icon] }));
+      const base = { className: 'pm-ibtn', title: props.title, 'aria-label': props.title };
+      return props.href
+        ? h('a', Object.assign({}, base, { href: props.href, target: '_blank', rel: 'noopener' }), svg)
+        : h('button', Object.assign({}, base, { type: 'button', onClick: props.onClick }), svg);
+    }
+
+    /* ---------------- 抽屉（shell.overlay） ---------------- */
+    function Drawer() {
+      const s = useS();
+      const drag = React.useRef(null);
+      const frameRef = React.useRef(null);
+      const docked = s.mode === 'dock';
+
+      // 跟踪 /pm/ 包装页里那层 Projennial 内嵌 iframe 的 window：
+      // 包装页与 DSH 同源，所以能读到里面的 iframe；真正的 PM 页面跨源，只接受它发来的桥消息。
+      const syncBridgeWindow = () => {
+        try {
+          const outer = frameRef.current;
+          const outerWin = outer && outer.contentWindow;
+          const inner = outerWin && outerWin.document ? outerWin.document.querySelector('iframe') : null;
+          bridgeInnerWin = inner ? inner.contentWindow : null;
+        } catch (e) { bridgeInnerWin = null; }
+      };
+      React.useEffect(() => () => { bridgeInnerWin = null; }, []);
+
+      // ESC：先退全屏，再关抽屉
+      React.useEffect(() => {
+        if (!s.open || state.mode === 'dock') return undefined;
+        const onKey = (e) => {
+          if (e.key !== 'Escape') return;
+          if (state.full) setState({ full: false }); else setState({ open: false });
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+      }, [s.open, s.mode]);
+
+      // 点抽屉以外的任何地方（左侧会话区、侧栏…）就折叠。
+      // iframe 里的点击不会冒泡到本文档，所以在 PM 界面里操作不会误关。
+      // 侧栏入口自己负责 toggle，这里跳过它，否则会「开了立刻又被关掉」。
+      React.useEffect(() => {
+        if (!s.open || state.mode === 'dock') return undefined;
+        const onDown = (e) => {
+          const t = e.target;
+          if (!t || !t.closest) return;
+          if (t.closest('.pm-drawer') || t.closest('.pm-entry') || t.closest('.pm-handle')) return;
+          setState({ open: false, full: false });
+        };
+        document.addEventListener('mousedown', onDown, true);
+        return () => document.removeEventListener('mousedown', onDown, true);
+      }, [s.open, s.mode]);
+
+      // 解锁（悬浮）态：一段时间无操作就自动收起；锁定嵌顶态永不自动隐藏。
+      // 活动包括 DSH 页面里的指针 / 键盘 / 滚轮，以及 PM 内嵌页通过 postMessage 上报的活动。
+      React.useEffect(() => {
+        if (s.mode === 'dock' || !s.open) return undefined;
+        let timer = 0;
+        const arm = () => {
+          if (timer) clearTimeout(timer);
+          timer = setTimeout(() => {
+            timer = 0;
+            if (state.mode !== 'dock' && state.open) setState({ open: false, full: false });
+          }, AUTO_HIDE_MS);
+        };
+        const events = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'];
+        events.forEach((name) => document.addEventListener(name, arm, { capture: true, passive: true }));
+        const onActivityMessage = (e) => {
+          const data = e && e.data;
+          if (data && data.source === BRIDGE_SOURCE && data.type === 'pm:activity') arm();
+        };
+        window.addEventListener('message', onActivityMessage);
+        arm();
+        return () => {
+          events.forEach((name) => document.removeEventListener(name, arm, true));
+          window.removeEventListener('message', onActivityMessage);
+          if (timer) clearTimeout(timer);
+        };
+      }, [s.mode, s.open]);
+
+      // 打开时探一次内嵌服务健康，之后每 20s 一次
+      React.useEffect(() => {
+        if (!s.open && state.mode !== 'dock') return undefined;
+        let alive = true;
+        const probe = () => {
+          fetch('/pm/info', { cache: 'no-store' })
+            .then((r) => r.json())
+            .then((j) => { if (alive) setState({ health: j && j.healthy ? 'ok' : (j && j.phase === 'starting' ? 'wait' : 'bad') }); })
+            .catch(() => { if (alive) setState({ health: 'bad' }); });
+        };
+        probe();
+        const t = setInterval(probe, 20000);
+        return () => { alive = false; clearInterval(t); };
+      }, [s.open, s.mode, s.nonce]);
+
+      // 窗口变窄时把抽屉收进可视区
+      React.useEffect(() => {
+        const onResize = () => setState({ width: clampW(state.width) });
+        window.addEventListener('resize', onResize);
+        return () => window.removeEventListener('resize', onResize);
+      }, []);
+
+      // 拖拽会话的唯一出口：正常松手、指针被取消、关抽屉、组件卸载都走这里。
+      // 拖动期间指针被 .pm-grip 捕获，即使滑过内嵌 iframe 也能收到 pointerup。
+      const endDrag = () => {
+        const d = drag.current;
+        drag.current = null;
+        document.body.style.userSelect = '';
+        if (d && d.el && d.el.hasPointerCapture && d.el.hasPointerCapture(d.pointerId)) {
+          try { d.el.releasePointerCapture(d.pointerId); } catch (e) { /* 已自动释放，忽略 */ }
+        }
+      };
+      React.useEffect(() => { if (!s.open) endDrag(); }, [s.open]);
+      React.useEffect(() => () => endDrag(), []);
+
+      // 折叠态：右缘中间留一个拉杆，点它就能把抽屉拉回来
+      if (!docked && !s.open) {
+        return h('button', {
+          className: 'pm-handle',
+          type: 'button',
+          title: '打开 Projennial · 年轮',
+          'aria-label': '打开 Projennial · 年轮',
+          onClick: () => setState({ open: true })
+        },
+          h('svg', { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+            strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' },
+            h('path', { d: ICONS.pull }))
+        );
+      }
+
+      const onGripDown = (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        const el = e.currentTarget;
+        // 指针捕获是这次修复的关键：不用它，指针滑进抽屉里的 iframe 后，
+        // mousemove/mouseup 都被 iframe 吃掉，外层收不到 mouseup，
+        // 松开按键后拖拽仍“活着”，鼠标再往左移就会继续把抽屉拉宽。
+        try { el.setPointerCapture(e.pointerId); } catch (err) { return; }
+        drag.current = { x: e.clientX, w: state.width, el, pointerId: e.pointerId };
+        document.body.style.userSelect = 'none';
+      };
+      const onGripMove = (e) => {
+        const d = drag.current;
+        if (!d || e.pointerId !== d.pointerId) return;
+        setState({ width: clampW(d.w + (d.x - e.clientX)) });
+      };
+      const onGripUp = (e) => {
+        const d = drag.current;
+        if (!d || e.pointerId !== d.pointerId) return;
+        endDrag();
+      };
+
+      const dot = s.health === 'ok' ? 'ok' : s.health === 'bad' ? 'bad' : s.health === 'wait' ? 'wait' : '';
+      const frameUrl = PM_URL + '?embed=1&_=' + s.nonce;
+      const toggleMode = () => setState({ mode: docked ? 'float' : 'dock', open: true, full: false });
+
+      return h('div', {
+        className: docked ? 'pm-dock' : 'pm-drawer',
+        role: 'complementary',
+        'aria-label': 'Projennial · 年轮',
+        'data-pm-mode': s.mode,
+        style: docked ? undefined : (s.full ? { width: '100vw', left: 0, borderLeft: 0 } : { width: s.width + 'px' })
+      },
+        !docked && !s.full ? h('div', { className: 'pm-grip', title: '拖动调整宽度',
+          onPointerDown: onGripDown, onPointerMove: onGripMove, onPointerUp: onGripUp,
+          onPointerCancel: onGripUp, onLostPointerCapture: onGripUp }) : null,
+        h('div', { className: 'pm-head' },
+          h('span', { className: 'pm-title' }, h(BrandGlyph, { size: 18 }), h('span', { className: 'pm-dot ' + dot }), 'Projennial · 年轮'),
+          h('span', { className: 'pm-modehint', title: docked ? '已锁定：嵌入页面顶部，始终可见' : '悬浮窗：无操作约 ' + Math.round(AUTO_HIDE_MS / 1000) + ' 秒后自动隐藏' },
+            docked ? '已锁定 · 顶部常驻' : '悬浮 · 无操作自动隐藏'),
+          h('span', { className: 'pm-sp' }),
+          h('button', {
+            className: 'pm-pill' + (docked ? ' on' : ''),
+            type: 'button',
+            title: docked ? '解锁：恢复悬浮窗，无操作一段时间后自动隐藏' : '锁定：嵌入页面顶部并持续显示',
+            'aria-label': docked ? '解锁悬浮' : '锁定嵌顶',
+            'aria-pressed': docked ? 'true' : 'false',
+            onClick: toggleMode
+          },
+            h('svg', { width: 13, height: 13, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+              strokeWidth: 1.9, strokeLinecap: 'round', strokeLinejoin: 'round' },
+              h('path', { d: ICONS[docked ? 'unlock' : 'lock'] })),
+            h('span', null, docked ? '解锁' : '锁定')
+          ),
+          h(IconBtn, { icon: 'refresh', title: '重新加载内嵌界面',
+            onClick: () => setState({ nonce: state.nonce + 1 }) }),
+          h(IconBtn, { icon: 'external', title: '在新标签页打开完整界面', href: PM_URL }),
+          docked ? null : h(IconBtn, { icon: s.full ? 'shrink' : 'expand', title: s.full ? '退出全屏' : '铺满整个窗口',
+            onClick: () => setState({ full: !state.full }) }),
+          docked ? null : h(IconBtn, { icon: 'close', title: '关闭（ESC）',
+            onClick: () => setState({ open: false }) })
+        ),
+        h('div', { className: 'pm-body' },
+          h('iframe', { key: s.nonce, ref: frameRef, onLoad: syncBridgeWindow,
+            className: 'pm-frame', src: frameUrl, title: 'Projennial · 年轮 完整界面', allow: 'clipboard-write' }))
+      );
+    }
+
+    /* ---------------- 插件入口 ---------------- */
+    function apply(ctx) {
+      ensureCss();
+      ctx.effect(() => () => removeCss());
+
+      // DSH 任务窗口桥：只接受抽屉里那个 Projennial 内嵌页（bridgeInnerWin）发来的消息。
+      // PM 页面在独立源上，用 window.top.postMessage 找到原 DSH 窗口；这里调用 DSH 客户端服务。
+      ctx.effect(() => {
+        const reply = (source, origin, payload) => {
+          try {
+            source.postMessage(Object.assign({ source: BRIDGE_SOURCE }, payload), origin && origin !== 'null' ? origin : '*');
+          } catch (e) { /* 请求方窗口已关闭 */ }
+        };
+        const onMessage = (event) => {
+          const data = event && event.data;
+          if (!data || data.source !== BRIDGE_SOURCE) return;
+          if (!bridgeInnerWin || event.source !== bridgeInnerWin) return;
+          const requestId = data.requestId;
+          if (data.type === 'pm:wake-task') {
+            wakeDshTask(ctx, data).then((result) => {
+              reply(event.source, event.origin, Object.assign({ type: 'pm:wake-result', requestId }, result));
+            }, (e) => {
+              reply(event.source, event.origin, { type: 'pm:wake-result', requestId, ok: false, error: errText(e) });
+            });
+            return;
+          }
+          if (data.type === 'pm:open-session') {
+            try {
+              const ui = ctx.get('uiWorkspace');
+              if (!ui) throw new Error('DSH 窗口的客户端服务尚未就绪');
+              const sid = String(data.sessionId || '').trim();
+              if (!sid) throw new Error('缺少会话 ID');
+              ui.openSession(sid);
+              reply(event.source, event.origin, { type: 'pm:open-session-result', requestId, ok: true });
+            } catch (e) {
+              reply(event.source, event.origin, { type: 'pm:open-session-result', requestId, ok: false, error: errText(e) });
+            }
+            return;
+          }
+          if (data.type === 'pm:session-status') {
+            try {
+              const sessions = ctx.get('sessions');
+              if (!sessions) throw new Error('DSH 窗口的客户端服务尚未就绪');
+              const status = summarizeSession(sessions, data.sessionId);
+              reply(event.source, event.origin, Object.assign({ type: 'pm:session-status-result', requestId, ok: true }, status));
+            } catch (e) {
+              reply(event.source, event.origin, { type: 'pm:session-status-result', requestId, ok: false, error: errText(e) });
+            }
+            return;
+          }
+          if (data.type === 'pm:collapse-drawer') {
+            if (state.open && state.mode !== 'dock') setState({ open: false, full: false });
+          }
+        };
+        window.addEventListener('message', onMessage);
+        return () => window.removeEventListener('message', onMessage);
+      });
+
+      // 侧栏底部的一键入口：宽栏显示图标+名字+健康点，56px 轨道只显示图标
+      ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register(
+        { name: 'sidebar.footer.action', id: 'projennial', order: 100, label: 'Projennial 年轮' },
+        EntryButton
+      ));
+
+      // 横跨整个框架的浮动层：抽屉本体。该层默认点击穿透，抽屉自己声明 pointer-events:auto
+      ctx.slots.inject('shell.overlay', () => ctx.slots.register(
+        { name: 'shell.overlay', id: 'projennial-drawer', order: 100, label: 'Projennial 年轮抽屉' },
+        Drawer
+      ));
+    }
+
+    return {
+      name: 'dsh-plugin-projennial', inject, apply,
+      // 测试钩子（不属于 DSH 插件契约）：定点验证唤醒逻辑，不靠 UI 也能跑
+      _internals: {
+        wakeDshTask, summarizeSession, findWorkspaceByPath, normFolder,
+        setBridgeInnerWin: (win) => { bridgeInnerWin = win; },
+        getBridgeInnerWin: () => bridgeInnerWin
+      }
+    };
+  }
+});

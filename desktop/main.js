@@ -1,5 +1,5 @@
 /**
- * desktop/main.js —— ProjectMonitor 桌面壳（Electron 主进程）
+ * desktop/main.js —— Projennial（年轮）桌面壳（Electron 主进程）
  *
  * 设计要点：
  *  1. 进程内直起服务：本项目的 Node 服务零第三方依赖，因此可以 require 成模块，
@@ -18,7 +18,8 @@ const fsp = require('fs/promises');
 
 const { createServer } = require('../server/server');
 
-const APP_ID = 'com.haobot.projectmonitor';
+const APP_ID = 'com.haobot.projennial';
+const LEGACY_USERDATA_NAME = 'ProjectMonitor';
 const BUILD_DIR = path.join(__dirname, 'build');
 const HIDDEN_FLAG = '--hidden';
 
@@ -47,6 +48,39 @@ let lanEnabled = false;
 let trayBalloonShown = false;
 
 app.setAppUserModelId(APP_ID);
+
+// ============================================================
+// 从旧版 ProjectMonitor 迁移本地数据（一次性，只复制不删除）
+// 产品更名后 Electron 默认 userData 从 %APPDATA%\ProjectMonitor 变为
+// %APPDATA%\Projennial。首次新启动时若新目录还没有 CSV 数据、旧目录存在，
+// 就把旧目录整体复制过来，让升级后的项目 / 任务 / 设置不丢。
+// 只在旧目录存在且新目录无业务数据时执行；旧目录原样保留，可回退。
+// ============================================================
+function migrateLegacyUserData() {
+  try {
+    const userData = app.getPath('userData');
+    const appData = app.getPath('appData');
+    if (!userData || !appData) return;
+    const legacy = path.join(appData, LEGACY_USERDATA_NAME);
+    if (path.resolve(legacy).toLowerCase() === path.resolve(userData).toLowerCase()) return;
+    if (!fs.existsSync(legacy)) return;
+    const marker = path.join(userData, '.legacy-userdata-migrated');
+    if (fs.existsSync(marker)) return;
+    let hasNewCsv = false;
+    try { hasNewCsv = fs.readdirSync(path.join(userData, 'data')).some(f => /\.csv$/i.test(f)); } catch (e) { }
+    fs.mkdirSync(userData, { recursive: true });
+    if (!hasNewCsv) {
+      fs.cpSync(legacy, userData, { recursive: true, force: false, errorOnExist: false });
+      // 旧进程可能留下未完成的启动标记；不要让它把新版本误判成上次崩溃
+      try { fs.rmSync(path.join(userData, '.starting'), { force: true }); } catch (e) { }
+    }
+    fs.writeFileSync(marker, JSON.stringify({ from: legacy, at: new Date().toISOString(), skipped: hasNewCsv }), 'utf8');
+    logDesk('旧版数据目录检查：' + legacy + ' → ' + userData + (hasNewCsv ? '（新目录已有数据，未覆盖）' : '（已复制）'));
+  } catch (e) {
+    logDesk('旧版数据目录迁移失败（不影响启动，可手动用「导入旧数据…」）: ' + String((e && e.stack) || e));
+  }
+}
+migrateLegacyUserData();
 
 // ============================================================
 // 诊断日志
@@ -110,7 +144,10 @@ function clearMarker() {
 }
 
 const prevMarker = START_MARKER ? readMarker() : null;
-const explicitNoGpu = process.argv.includes('--disable-gpu') || process.env.PM_DISABLE_GPU === '1';
+// PROJENNIAL_DISABLE_GPU 为当前变量名；PM_DISABLE_GPU 作为旧版兼容别名继续接受
+const explicitNoGpu = process.argv.includes('--disable-gpu')
+  || process.env.PROJENNIAL_DISABLE_GPU === '1'
+  || process.env.PM_DISABLE_GPU === '1';
 const softwareMode = explicitNoGpu || !!prevMarker;
 
 if (softwareMode) {
@@ -273,8 +310,8 @@ function createWindow() {
     minWidth: 960,
     minHeight: 640,
     show: false,
-    backgroundColor: '#000000',
-    title: 'ProjectMonitor',
+    backgroundColor: '#102E27',
+    title: 'Projennial · 年轮',
     icon: nativeImage.createFromPath(resolveIcon('icon.ico')),
     autoHideMenuBar: true,
     webPreferences: {
@@ -303,8 +340,8 @@ function createWindow() {
   mainWindow.webContents.on('did-fail-load', (_e, code, desc, url) => {
     if (code === -3) return; // 主动中断，忽略
     const html = `<!doctype html><meta charset="utf-8">
-      <body style="font-family:system-ui;background:#0b0b0f;color:#e8e8ef;padding:48px;line-height:1.7">
-      <h2 style="font-weight:500">界面加载失败</h2>
+      <body style="font-family:system-ui;background:#102e27;color:#f4ecd8;padding:48px;line-height:1.7">
+      <h2 style="font-weight:500">Projennial · 年轮 — 界面加载失败</h2>
       <p>本地服务地址：${serverInst ? serverInst.url : '（未启动）'}</p>
       <p>错误：${desc}（代码 ${code}）</p>
       <p>可尝试：托盘菜单 →「重启服务」。若反复失败，请查看数据目录下的 logs/server.log。</p>
@@ -343,7 +380,7 @@ function notifyToTrayOnce() {
   trayBalloonShown = true;
   try {
     tray.displayBalloon({
-      title: 'ProjectMonitor 仍在后台运行',
+      title: 'Projennial · 年轮 仍在后台运行',
       content: '窗口已收起，夜间调度不受影响。双击托盘图标可重新打开。'
     });
   } catch (e) { }
@@ -365,7 +402,7 @@ function createTray() {
     return;
   }
 
-  tray.setToolTip('ProjectMonitor');
+  tray.setToolTip('Projennial · 年轮');
   tray.on('double-click', revealWindow);
   refreshTrayMenu();
 }
@@ -467,7 +504,7 @@ async function copyLanInfo() {
   const { clipboard } = require('electron');
   const ip = firstLanIp();
   clipboard.writeText(
-    `ProjectMonitor 手机访问\n地址：http://${ip || '本机IP'}:${serverInst.port}\n口令：${serverInst.app.lanToken}`
+    `Projennial · 年轮 手机访问\n地址：http://${ip || '本机IP'}:${serverInst.port}\n口令：${serverInst.app.lanToken}`
   );
   dialog.showMessageBox({
     type: 'info',
@@ -720,7 +757,7 @@ function onFatal(e) {
   //     ReferenceError 误判成「环境起不了窗口」，因为弹窗这一步没写日志。
   logDesk('启动失败（onFatal）: ' + String((e && e.stack) || e));
   try {
-    dialog.showErrorBox('ProjectMonitor 启动失败', String((e && e.stack) || e));
+    dialog.showErrorBox('Projennial · 年轮 启动失败', String((e && e.stack) || e));
   } catch (e2) { }
   app.exit(1);
 }

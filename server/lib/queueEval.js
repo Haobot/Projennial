@@ -11,7 +11,7 @@
  *                      同名项（规范化后重复）不自动匹配，连同原因记入 unmatched；
  *                      AI 给出非法 priority/complexity 时保留队列项原有值
  *
- * 定位：ProjectMonitor 只做编排、上下文组装与提示词生成，评估本身复用现有派发通道执行。
+ * 定位：Projennial 只做编排、上下文组装与提示词生成，评估本身复用现有派发通道执行。
  */
 
 const { nowStr, toInt, trunc } = require('./util');

@@ -63,7 +63,7 @@ const SEED_FALLBACK_BODY = [
   '',
   '# 用户全局指令（跨工具个人规则，所有项目共用）',
   '',
-  '> 本文件由 ProjectMonitor 规则同步（rule-sync）分发，单一可信源在 ProjectMonitor 的 data/rules/。',
+    '> 本文件由 Projennial（年轮）规则同步（rule-sync）分发，单一可信源在 Projennial 的 data/rules/。',
   '',
   '## ' + SEED_RULE.name,
   '',

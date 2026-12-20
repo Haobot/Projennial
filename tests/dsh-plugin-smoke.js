@@ -23,7 +23,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 const ROOT = path.resolve(__dirname, '..');
-const PLUGIN_DIR = path.join(ROOT, 'dsh-plugin-projectmonitor');
+const PLUGIN_DIR = path.join(ROOT, 'dsh-plugin-projennial');
 
 let pass = 0, fail = 0;
 
@@ -60,9 +60,12 @@ function req(url, opts = {}) {
   return new Promise((resolve) => {
     let u;
     try { u = new URL(url); } catch (e) { return resolve({ error: 'bad url' }); }
+    const body = opts.body !== undefined ? JSON.stringify(opts.body) : null;
+    const headers = {};
+    if (body) { headers['Content-Type'] = 'application/json'; headers['Content-Length'] = Buffer.byteLength(body); }
     const r = http.request({
       hostname: u.hostname, port: u.port, path: u.pathname + u.search,
-      method: opts.method || 'GET'
+      method: opts.method || 'GET', headers
     }, (res) => {
       let buf = '';
       res.on('data', (c) => buf += c);
@@ -74,6 +77,7 @@ function req(url, opts = {}) {
     });
     r.on('error', (e) => resolve({ error: e.code || e.message }));
     r.setTimeout(8000, () => { r.destroy(); resolve({ error: 'timeout' }); });
+    if (body) r.write(body);
     r.end();
   });
 }
@@ -85,6 +89,27 @@ function makeCtx() {
     _registered: null,
     _routeDisposed: false,
     _logs: [],
+    _aiCalls: [],
+    _aiSelection: { provider: 'fake-provider', model: 'fake-model' },
+    get(name) {
+      if (name === 'llm') return {
+        stream(options) {
+          ctx._aiCalls.push(options);
+          return (async function* () {
+            const txt = options.messages && options.messages[0] && options.messages[0].content && options.messages[0].content[0]
+              ? String(options.messages[0].content[0].text || '') : '';
+            const m = txt.match(/project_id=([0-9a-f]{32})/);
+            const payload = { summary: '插件桥接测试', items: [
+              { project_id: m ? m[1] : '', kind: 'note', title: '插件桥接备注', detail: '来自假 DSH LLM', priority: '', task_type: '', acceptance: '', reason: '桥接验证' }
+            ] };
+            yield { type: 'text-delta', text: '```json\n' + JSON.stringify(payload) + '\n```' };
+            yield { type: 'finish', reason: { kind: 'stop' } };
+          })();
+        }
+      };
+      if (name === 'agentDefaultModel') return { currentSelection: () => ctx._aiSelection };
+      return undefined;
+    },
     effect(fn, label) {
       this._effectLabel = label;
       this._effectDispose = fn();
@@ -121,7 +146,7 @@ function callRoute(ctx, pathname, extraReq) {
 }
 
 async function main() {
-  console.log('ProjectMonitor dsh 插件契约冒烟测试');
+  console.log('Projennial dsh 插件契约冒烟测试');
 
   // ============================================================
   section('1. vendor 一致性（插件副本 vs 仓库源头）');
@@ -152,7 +177,7 @@ async function main() {
   ok('导出 apply 函数', typeof plugin.apply === 'function');
 
   const baseDir = mkTmp('a');
-  process.env.DSH_PM_DATA_DIR = baseDir;
+  process.env.DSH_PROJENNIAL_DATA_DIR = baseDir;
   const ctx = makeCtx();
   let applyThrew = null;
   try { plugin.apply(ctx); } catch (e) { applyThrew = e; }
@@ -169,14 +194,34 @@ async function main() {
   ok('/pm/info 返回 200 JSON', info.status === 200 && info.body.includes('"url"'));
   const innerUrl = info.json && info.json.url;
   ok('info.url 是 127.0.0.1 真实地址', /^http:\/\/127\.0\.0\.1:\d+$/.test(innerUrl || ''), innerUrl);
-  ok('数据目录为注入的 DSH_PM_DATA_DIR', info.json && info.json.baseDir === baseDir);
+  ok('数据目录为注入的 DSH_PROJENNIAL_DATA_DIR', info.json && info.json.baseDir === baseDir);
 
   const wrap = await callRoute(ctx, '/pm/');
   ok('/pm/ 包装页含指向内嵌服务的 iframe', wrap.status === 200 && wrap.body.includes('iframe src="' + innerUrl + '"'));
+  // 内嵌服务与 DSH 跨源：iframe 必须显式委托 clipboard-write，否则「复制提示词」会被 Permissions Policy 拒绝
+  ok('/pm/ 包装页的 iframe 委托 clipboard-write', /<iframe\b[^>]*\ballow="clipboard-write"/.test(wrap.body));
 
   const health = await req(innerUrl + '/api/health');
   ok('内嵌服务 /api/health 可达', health.status === 200);
   ok('CSV 落在注入数据目录', fs.existsSync(path.join(baseDir, 'data', 'projects.csv')));
+
+  // 插件入口 → createServer({ inspirationAi }) → 当前 DSH 默认模型（假 ctx 的 llm/defaultModel）
+  const aiInfo = await req(innerUrl + '/api/inspirations');
+  ok('灵感 AI 状态来自 DSH 当前默认模型',
+    aiInfo.status === 200 && aiInfo.json && aiInfo.json.data.ai.available === true
+    && aiInfo.json.data.ai.channel === 'dsh' && aiInfo.json.data.ai.provider === 'fake-provider' && aiInfo.json.data.ai.model === 'fake-model',
+    JSON.stringify((aiInfo.json && aiInfo.json.data && aiInfo.json.data.ai) || aiInfo));
+  const aiRes = await req(innerUrl + '/api/inspirations', { method: 'POST', body: { text: '插件桥接测试：记录一条备注' } });
+  ok('经插件桥提交灵感并解析归档成功',
+    aiRes.status === 200 && aiRes.json && aiRes.json.ok && aiRes.json.data.record.status === 'done'
+    && aiRes.json.data.record.channel === 'dsh' && aiRes.json.data.record.model === 'fake-model' && aiRes.json.data.items.length === 1,
+    JSON.stringify(aiRes.json).slice(0, 220));
+  ok('插件桥请求使用当前选择、不传 tools 且只带文本消息',
+    ctx._aiCalls.length === 1 && ctx._aiCalls[0].provider === 'fake-provider' && ctx._aiCalls[0].model === 'fake-model'
+    && !('tools' in ctx._aiCalls[0]) && ctx._aiCalls[0].messages[0].content[0].type === 'text');
+  const aiNotes = await req(innerUrl + '/api/notes');
+  ok('插件桥提交的备注已写入项目备注列表',
+    aiNotes.status === 200 && aiNotes.json && aiNotes.json.ok && aiNotes.json.data.some(n => n.title === '插件桥接备注'));
 
   // ============================================================
   section('3. dispose：路由注销 + 服务关闭');
@@ -192,7 +237,7 @@ async function main() {
   // ============================================================
   section('4. 无 webServer 服务时优雅降级');
   const baseDir2 = mkTmp('b');
-  process.env.DSH_PM_DATA_DIR = baseDir2;
+  process.env.DSH_PROJENNIAL_DATA_DIR = baseDir2;
   const ctx2 = makeCtx();
   ctx2.webServer = undefined;
   let apply2Threw = null;
@@ -215,7 +260,7 @@ async function main() {
   const blockRoot = mkTmp('block');
   const blocker = path.join(blockRoot, 'iam-a-file');
   fs.writeFileSync(blocker, 'x');
-  process.env.DSH_PM_DATA_DIR = path.join(blocker, 'data');
+  process.env.DSH_PROJENNIAL_DATA_DIR = path.join(blocker, 'data');
   const ctx3 = makeCtx();
   let apply3Threw = null;
   try { plugin.apply(ctx3); } catch (e) { apply3Threw = e; }
@@ -282,7 +327,7 @@ async function main() {
   // 内嵌服务只监听宿主回环地址。远程浏览器的 127.0.0.1 指的是它自己，
   // 而服务端健康探测却一定是好的 —— 只看探测结果就会渲染一个坏掉的 iframe。
   const baseDir3 = mkTmp('c');
-  process.env.DSH_PM_DATA_DIR = baseDir3;
+  process.env.DSH_PROJENNIAL_DATA_DIR = baseDir3;
   const ctx4 = makeCtx();
   plugin.apply(ctx4);
   let waited4 = 0;
@@ -335,7 +380,7 @@ async function main() {
 
   // 配置要真的被 apply 用上，并且压过环境变量（此处 env 仍指向上面的 baseDir）
   const baseDir5 = mkTmp('cfg');
-  process.env.DSH_PM_DATA_DIR = baseDir;
+  process.env.DSH_PROJENNIAL_DATA_DIR = baseDir;
   const ctx5 = makeCtx();
   plugin.apply(ctx5, { dataDir: baseDir5, port: 0 });
   let w5 = 0, info5 = null;
@@ -346,7 +391,7 @@ async function main() {
     if (info5.json && info5.json.phase === 'ready') break;
     await new Promise(r => setTimeout(r, 100)); w5b += 100;
   }
-  ok('配置里的 dataDir 生效（压过 DSH_PM_DATA_DIR）',
+  ok('配置里的 dataDir 生效（压过 DSH_PROJENNIAL_DATA_DIR）',
     !!info5.json && info5.json.baseDir === baseDir5, info5.json && info5.json.baseDir);
   ok('回传数据目录来源为「插件配置」', !!info5.json && info5.json.dataDirSource === '插件配置',
     info5.json && info5.json.dataDirSource);
@@ -354,20 +399,48 @@ async function main() {
   await ctx5._effectDispose();
   rmrf(baseDir5);
 
+  // 从旧版 ProjectMonitor 升级：旧的 DSH_PM_DATA_DIR 仍应被接受（优先级低于新变量）
+  {
+    const legacyEnvDir = mkTmp('legacyenv');
+    const savedNew = process.env.DSH_PROJENNIAL_DATA_DIR;
+    const savedOld = process.env.DSH_PM_DATA_DIR;
+    delete process.env.DSH_PROJENNIAL_DATA_DIR;
+    process.env.DSH_PM_DATA_DIR = legacyEnvDir;
+    const ctx6 = makeCtx();
+    plugin.apply(ctx6);
+    let w6 = 0, info6 = null;
+    while (!ctx6._registered && w6 < 5000) { await new Promise(r => setTimeout(r, 50)); w6 += 50; }
+    let w6b = 0;
+    while (w6b < 8000) {
+      info6 = await callRoute(ctx6, '/pm/info');
+      if (info6.json && info6.json.phase === 'ready') break;
+      await new Promise(r => setTimeout(r, 100)); w6b += 100;
+    }
+    ok('旧环境变量 DSH_PM_DATA_DIR 仍兼容', !!info6.json && info6.json.baseDir === legacyEnvDir, info6.json && info6.json.baseDir);
+    ok('旧环境变量来源标注「旧版兼容」', !!info6.json && /旧版兼容/.test(info6.json.dataDirSource || ''), info6.json && info6.json.dataDirSource);
+    await ctx6._effectDispose();
+    rmrf(legacyEnvDir);
+    if (savedNew === undefined) delete process.env.DSH_PROJENNIAL_DATA_DIR; else process.env.DSH_PROJENNIAL_DATA_DIR = savedNew;
+    if (savedOld === undefined) delete process.env.DSH_PM_DATA_DIR; else process.env.DSH_PM_DATA_DIR = savedOld;
+  }
+
   // ============================================================
   section('9. 客户端半侧（侧栏入口 + 滑出抽屉）的静态契约');
   // 这一段钉的是「手写客户端 bundle」最容易踩死、又最难在服务端发现的三件事：
   //   ① package.json 没声明 exports["./client"] → DSH 根本发现不了它；
-  //   ② dsh.client.inject 写了**包名**而不是**服务名** → 插件永远卡在 pending
-  //      （实测报 "pending (waiting for services: @deepseek-ai/...)"）；
+  //   ② dsh.client.inject（DSH 0.3）是客户端**包依赖边**，只能写真实包名；
+  //      Cordis 的**服务注入**写在客户端模块导出的 inject（这里必须是 'slots'）——
+  //      两者写反的表现是 pending / 不激活（0.1.x 实测踩过）；
   //   ③ bundle 里 require 了外壳没播种的模块 → 加载即崩。
   const pkg = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'package.json'), 'utf8'));
   const clientRel = pkg.exports && pkg.exports['./client'];
   ok('package.json 声明 exports["./client"]', typeof clientRel === 'string', String(clientRel));
   ok('dsh.client.platform 为 web', pkg.dsh && pkg.dsh.client && pkg.dsh.client.platform === 'web');
-  ok('dsh.client.inject 用服务名 slots（不是包名）',
+  ok('dsh.client.inject 声明插槽所属客户端包（DSH 0.3 的包依赖边语义）',
     !!(pkg.dsh && pkg.dsh.client && Array.isArray(pkg.dsh.client.inject)
-      && pkg.dsh.client.inject.length === 1 && pkg.dsh.client.inject[0] === 'slots'),
+      && pkg.dsh.client.inject.indexOf('@deepseek-ai/dsh-client-ui-sidebar') >= 0
+      && pkg.dsh.client.inject.indexOf('@deepseek-ai/dsh-client-ui-layout') >= 0
+      && pkg.dsh.client.inject.indexOf('slots') < 0),
     JSON.stringify(pkg.dsh && pkg.dsh.client && pkg.dsh.client.inject));
   ok('files 白名单包含 lib/（漏了就不进包）',
     Array.isArray(pkg.files) && pkg.files.indexOf('lib/') >= 0, JSON.stringify(pkg.files));
@@ -379,7 +452,9 @@ async function main() {
   ok('bundle 走惰性 CJS factory 契约（window.__ModuleLoader__.load）',
     clientSrc.indexOf('window.__ModuleLoader__.load(') >= 0 && clientSrc.indexOf('factory:') >= 0);
   ok('bundle 注册的 id 与包名一致',
-    clientSrc.indexOf("id: 'dsh-plugin-projectmonitor'") >= 0);
+    clientSrc.indexOf("id: 'dsh-plugin-projennial'") >= 0);
+  ok('客户端模块导出的 inject 用服务名 slots（Cordis 服务注入仍走这里）',
+    clientSrc.indexOf("const inject = ['slots']") >= 0);
 
   // 只允许 base 里播种的模块；多 require 一个就可能在浏览器里直接崩
   const ALLOWED = ['react', 'react/jsx-runtime'];
@@ -418,9 +493,35 @@ async function main() {
   ok('拉杆自己声明 pointer-events:auto（shell.overlay 默认点击穿透）',
     clientSrc.indexOf('.pm-handle{') >= 0 && clientSrc.indexOf('pointer-events:auto') >= 0);
 
+  // Windows 桌面版的标题栏是 .frame::before 上一条 -webkit-app-region:drag 的几何区域，
+  // Electron 不看 z-index：悬浮抽屉若从 top:0 起，顶栏「锁定」等按钮的点击会被拖动区吞掉。
+  ok('悬浮抽屉从标题栏下方开始（top 用 --dsh-frame-top-clearance，普通网页为 0）',
+    flatCss.indexOf('.pm-drawer{position:fixed;top:var(--dsh-frame-top-clearance,0px);') >= 0);
+  ok('抽屉/嵌顶面板都声明 -webkit-app-region:no-drag（顶栏按钮可点）',
+    /\.pm-drawer\{[^}]*-webkit-app-region:no-drag/.test(flatCss)
+      && /\.pm-dock\{[^}]*-webkit-app-region:no-drag/.test(flatCss));
+
+  // 拖动左缘调宽：必须用 pointer capture。只用 document 的 mousemove/mouseup 时，
+  // 指针滑进抽屉里的 iframe 后事件被 iframe 的文档吃掉，收不到 mouseup 的拖拽会话
+  // 结束不了 —— 松开按键后再往左移，抽屉会继续变宽。
+  ok('调宽手柄走 pointer capture（不再挂 document 的 mousemove/mouseup）',
+    clientSrc.indexOf('setPointerCapture(e.pointerId)') >= 0
+      && clientSrc.indexOf('releasePointerCapture(d.pointerId)') >= 0
+      && clientSrc.indexOf("document.addEventListener('mousemove'") < 0
+      && clientSrc.indexOf("document.addEventListener('mouseup'") < 0);
+  ok('调宽手柄绑定 pointerdown/move/up/cancel/lostpointercapture',
+    ['onPointerDown: onGripDown', 'onPointerMove: onGripMove', 'onPointerUp: onGripUp',
+      'onPointerCancel: onGripUp', 'onLostPointerCapture: onGripUp']
+      .every((x) => clientSrc.indexOf(x) >= 0));
+  ok('关抽屉/卸载时清理拖拽会话（endDrag 幂等收尾）',
+    clientSrc.indexOf('if (!s.open) endDrag();') >= 0
+      && clientSrc.indexOf('() => () => endDrag()') >= 0);
+  ok('抽屉内嵌 iframe 也声明 allow="clipboard-write"（否则跨源 iframe 写不了剪贴板）',
+    clientSrc.indexOf("allow: 'clipboard-write'") >= 0 && clientSrc.indexOf("className: 'pm-frame'") >= 0);
+
   // 抽屉内嵌用 ?embed=1：宿主侧必须真的省掉那条顶栏，否则抽屉里会有两条杠
   const ctx6 = makeCtx();
-  process.env.DSH_PM_DATA_DIR = mkTmp('emb');
+  process.env.DSH_PROJENNIAL_DATA_DIR = mkTmp('emb');
   plugin.apply(ctx6);
   let w6 = 0;
   while (!ctx6._registered && w6 < 5000) { await new Promise(r => setTimeout(r, 50)); w6 += 50; }
@@ -435,6 +536,7 @@ async function main() {
   ok('普通 /pm/ 带顶栏', plain.body.indexOf('class="bar"') >= 0 && plain.body.indexOf('在新标签页打开') >= 0);
   ok('?embed=1 省掉顶栏但仍嵌 iframe',
     embed.body.indexOf('class="bar"') < 0 && embed.body.indexOf('iframe src=') >= 0);
+  ok('?embed=1 时 iframe 仍带 allow="clipboard-write"', /<iframe\b[^>]*\ballow="clipboard-write"/.test(embed.body));
   ok('?embed=1 时 iframe 撑满高度',
     embed.body.indexOf('iframe{height:100vh') >= 0);
   await ctx6._effectDispose();

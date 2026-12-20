@@ -64,7 +64,7 @@ function req(url, opts = {}) {
 }
 
 async function main() {
-  console.log('ProjectMonitor 桌面嵌入契约测试');
+  console.log('Projennial 桌面嵌入契约测试');
 
   // ============================================================
   section('1. 冷启动（模拟打包后的只读代码目录）');

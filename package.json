@@ -1,8 +1,8 @@
 {
-  "name": "project-monitor",
-  "productName": "ProjectMonitor",
+  "name": "projennial",
+  "productName": "Projennial",
   "version": "2.0.0",
-  "description": "本地多项目管理控制台 —— 集中追踪 AI 编码项目的进展",
+  "description": "Projennial（年轮）—— 给 AI 时代写出来的项目做长期照料的平台：一瞬间写出来，一年年养下去。",
   "author": "Harry",
   "license": "MIT",
   "private": true,
@@ -14,6 +14,9 @@
     "test:dsh-plugin": "node tests/dsh-plugin-smoke.js",
     "test:web": "node tests/web-smoke.js",
     "test:memory": "node tests/memory-smoke.js",
+    "test:inspiration": "node tests/inspiration-unit.js",
+    "test:copy-prompt": "node tests/copy-prompt-e2e.js",
+    "test:brand": "node tests/brand-check.js",
     "dsh:sync": "node tools/sync-dsh-plugin.js",
     "desktop": "electron .",
     "dist": "electron-builder --win nsis --x64"
@@ -25,8 +28,8 @@
     "electron-builder": "26.15.3"
   },
   "build": {
-    "appId": "com.haobot.projectmonitor",
-    "productName": "ProjectMonitor",
+    "appId": "com.haobot.projennial",
+    "productName": "Projennial",
     "copyright": "Copyright © 2026 Harry",
     "directories": {
       "output": "dist",
@@ -58,7 +61,7 @@
         }
       ],
       "icon": "desktop/build/icon.ico",
-      "artifactName": "ProjectMonitor-Setup-${version}.${ext}"
+      "artifactName": "Projennial-Setup-${version}.${ext}"
     },
     "extraResources": [
       {
@@ -76,7 +79,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "ProjectMonitor",
+      "shortcutName": "Projennial 年轮",
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false,
       "allowElevation": true

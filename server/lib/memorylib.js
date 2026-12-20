@@ -82,10 +82,27 @@ function backupDirOf(dataDir) {
 }
 function atomicWrite(file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = file + '.tmp.' + process.pid;
+  const tmp = file + '.tmp.' + process.pid + '.' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
   fs.writeFileSync(tmp, text, 'utf8');
-  try { fs.fsyncSync(fs.openSync(tmp, 'r')); } catch (e) { }
-  fs.renameSync(tmp, file);
+  let fd = null;
+  try { fd = fs.openSync(tmp, 'r'); fs.fsyncSync(fd); } catch (e) { }
+  finally { if (fd !== null) { try { fs.closeSync(fd); } catch (e) { } } }
+  try {
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    // Windows 上覆盖已存在的目标时，杀软 / 索引器短暂占用会抛 EPERM；重试，仍不行退回复制覆盖。
+    if (process.platform === 'win32' && (e.code === 'EPERM' || e.code === 'EBUSY' || e.code === 'EACCES')) {
+      let done = false;
+      for (let i = 0; i < 5 && !done; i++) {
+        try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40 * (i + 1)); } catch (e2) { }
+        try { fs.renameSync(tmp, file); done = true; } catch (e2) { }
+      }
+      if (!done) { fs.copyFileSync(tmp, file); try { fs.unlinkSync(tmp); } catch (e2) { } }
+    } else {
+      try { fs.unlinkSync(tmp); } catch (e2) { }
+      throw e;
+    }
+  }
 }
 function oneLine(s, max) {
   return String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, max || 400);

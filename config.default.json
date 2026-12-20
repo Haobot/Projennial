@@ -29,7 +29,7 @@
     "apiModel": ""
   },
   "ui": {
-    "theme": "oled",
+    "theme": "perennial",
     "density": "normal"
   },
   "note": "本文件为默认配置，入库。敏感项（API Key 等）请写入 config.local.json，该文件已被 .gitignore 忽略。"

@@ -1,17 +1,20 @@
-# dsh-plugin-projectmonitor
+# dsh-plugin-projennial · Projennial（年轮）DSH 插件
 
-把 ProjectMonitor 多项目管理控制台作为插件嵌入 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（dsh）的 Web UI。
+把 **Projennial · 年轮** 作为插件嵌入 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（dsh）的 Web UI。
+
+> 一瞬间写出来，一年年养下去。Built in a flash. Kept for years.
+> Projennial（年轮）是给 AI 时代写出来的项目，做长期照料的平台。插件里的界面、入口与外壳页都沿用 [品牌手册](../brand/projennial/BRAND-BOOK.md) 的年轮 p 图标、深松绿 / 燕麦纸 / 赭金配色与克制的语气。
 
 ## 它做什么
 
 **浏览器侧（一键入口 + 滑出抽屉）** —— 不用记 URL、不用敲地址栏：
 
-- 在**侧栏底部、设置按钮上方**加一个 ProjectMonitor 入口（侧栏收起成 56px 轨道时自动变图标按钮，
-  宽栏时显示图标 + 名字 + 内嵌服务健康点）
+- 在**侧栏底部、设置按钮上方**加一个 **Projennial 年轮** 入口（年轮 p 图标；侧栏收起成 56px 轨道时只显示图标，
+  宽栏时显示图标 + 「Projennial 年轮」+ 内嵌服务健康点）
 - 点开后从**右缘滑出抽屉**，里面就是完整界面；抽屉是浮层，不挤压会话区
 - 抽屉顶栏是**四个图标按钮**（不占文字宽度）：刷新（重建 iframe）/ 在新标签打开 / 全屏（再点还原）/ 关闭。
   悬停有中文说明，`aria-label` 保留，读屏认得出
-- **点抽屉以外的任何地方就自动折叠**（左侧会话区、侧栏都算）；在 PM 界面里操作**不会**误关 ——
+- **点抽屉以外的任何地方就自动折叠**（左侧会话区、侧栏都算）；在年轮界面里操作**不会**误关 ——
   iframe 里的点击不冒泡到外层文档
 - 折叠后**右缘正中留一个拉杆**（15×66，半透明，悬停变亮），点它就能把抽屉拉回来，
   不必绕回左下角的侧栏入口
@@ -20,53 +23,75 @@
 
 **服务端侧（内嵌服务 + 兜底）**：
 
-- 插件加载时在 dsh 进程内启动完整的 ProjectMonitor 服务（`127.0.0.1:<系统分配端口>`，`port:0` 永不冲突）
+- 插件加载时在 dsh 进程内启动完整的 Projennial 服务（`127.0.0.1:<系统分配端口>`，`port:0` 永不冲突）
 - 在 dsh Web UI 同域注册 `/pm` 路由：iframe 包装页 + 一条 30px 顶栏（状态点 / 版本 / 「在新标签页打开」），
-  直接承载 ProjectMonitor 完整界面（前端跑在独立源上，零改动）
+  直接承载 Projennial 完整界面（前端跑在独立源上，零改动）
+- 两层 iframe（抽屉里的 `/pm/?embed=1` 与 `/pm/` 包装页的内层）都声明 `allow="clipboard-write"`：
+  跨源 iframe 里点击「复制提示词」也能用 Clipboard API 直接写系统剪贴板；被权限策略拒绝时前端 `copyText()`
+  还会用隐藏 textarea + `execCommand('copy')` 回退（无需按 Ctrl+C）
 - `GET /pm/info` 返回插件与内嵌服务的实时状态 JSON（`phase` / `healthy` / `version` / `url` / `baseDir`）
 - **不会白屏**：`/pm/` 每次渲染前探测内嵌服务的 `/api/health`，健康才嵌 iframe；
   启动中显示「正在启动…」并自动重试，失败/无响应显示兜底页（原因 + 直连地址 + 重试按钮）
 - **远程访问不糊弄**：内嵌服务只监听宿主回环地址。若你从另一台设备打开 DSH，`/pm/` 会明确告诉你
   「只能在 DSH 所在的那台电脑上打开」，而不是给你一个注定连不上的 iframe（服务端探测此时是好的，
   只看探测结果会误判）
+- 给内嵌的「灵感」页注入 **当前 DSH 默认模型**：通过 `ctx.llm.stream` 做纯文本归类，实时读取
+  `agentDefaultModel.currentSelection()`；不需要在年轮里另配 API Key，不启动 Agent、不调用工具
 - 插件卸载（dispose）时优雅关闭内嵌服务、注销路由
 
 **路由先注册、服务后启动**：注册不依赖启动结果，所以「内嵌服务起不来」也能在 `/pm/` 上看到说明原因的页面，
 而不是 dsh 的 404 或一页空白 iframe。请求打到 `/pm` 时若服务仍在启动，会先等最多 4 秒再决定渲染什么。
 
+### 灵感页的当前模型桥接
+
+- `lib/inspireAi.js` 的 `createInspirationAi(ctx)` 在每次请求时读取 `ctx.get('llm')` 与
+  `ctx.get('agentDefaultModel').currentSelection()`，把 `{ provider, model, reasoningEffort? }` 传给 `llm.stream`。
+  只拼接正文 `text-delta`（忽略 reasoning），`finish.kind=error/aborted` 或异常转成 `{ ok:false, error }`。
+- `index.js` 启动内嵌服务时通过 `createServer({ inspirationAi })` 注入桥；服务端在 DSH 内优先用它，只有独立运行
+  （桌面 / CLI）才回退到 PM 设置里的 `api` / `cli` 通道。
+- 归类请求**不传 tools**、不创建会话；只把现有项目 id/名称/目标和用户原文交给模型，要求返回 JSON。
+- 修改了 `index.js` / `lib/inspireAi.js` 或 `pm/` 副本后需 **重启 DSH** 才会加载新代码；模型切换本身不需要重启
+  （实时读取当前选择）。
+
 ### 排查
 
 | 现象 | 先看 |
 |---|---|
-| `/pm/` 显示「内嵌服务无响应」 | 点兜底页的「直接打开内嵌服务」确认端口是否可连；看 dsh 日志里 `[projectmonitor]` 行 |
+| `/pm/` 显示「内嵌服务无响应」 | 点兜底页的「直接打开内嵌服务」确认端口是否可连；看 dsh 日志里 `[projennial]` 行 |
 | `/pm/` 界面正常但样式/脚本 404 | 插件副本缺失或过期 → `node tools/sync-dsh-plugin.js` 后重启 dsh |
-| 插件整个没加载 | `dsh --profile web --dump-config` 看有没有 `id: projectmonitor`；确认 profile 的 link 路径真实存在 |
+| 插件整个没加载 | `dsh --profile web --dump-config` 看有没有 `id: projennial`；确认 profile 的 link 路径真实存在（更名后旧路径 `dsh-plugin-projectmonitor` 需重新安装） |
 | 从手机/另一台电脑打开 `/pm/` 提示「只能在宿主机打开」 | 预期行为：内嵌服务只监听 `127.0.0.1`，且**没有访问口令**。请在宿主电脑上打开，或用桌面版 / 局域网版 |
-| 侧栏底部没有 ProjectMonitor 入口 | 客户端 bundle 没加载：先看 `/plugins/dsh-plugin-projectmonitor/client.js` 是否 200；再看 dsh 启动日志有没有 `did not activate`（多半是 `dsh.client.inject` 写了包名而不是服务名 `slots`） |
+| 侧栏底部没有 Projennial 入口 | 客户端 bundle 没加载：先看 `/plugins/dsh-plugin-projennial/client.js` 是否 200；再看 dsh 启动日志有没有 `did not activate`。DSH 0.3 起 `dsh.client.inject` 是客户端包依赖边（写真实包名），服务注入写在客户端模块导出的 `inject: ['slots']` |
 | 抽屉打开了但里面空白 | 这是内嵌服务的问题、不是抽屉的问题：点抽屉里的「新标签打开」看 `/pm/` 是否正常，再按上一行的办法查 |
 | 插件改了代码但 dsh 里没变化 | 插件代码在 dsh 启动时 require 进内存，**必须重启 dsh**；只有 `pm/web/` 下的静态前端是每次请求现读盘、不用重启。**「半新半旧」判据**：磁盘副本 grep 是新的 ✅、静态 `app.js` 是新的 ✅、但 `/api/bootstrap` 下发的 cap 还是旧的 ❌ → 就是宿主进程里的 Node 模块缓存，刷新无效，⌘Q 重启 DSH 才生效（复盘详见 `docs/05-经验与教训.md`） |
 
 ## 安装
 
-前置：Node ≥ 22、pnpm ≥ 10、已 `npm install -g @deepseek-ai/dsh`。
+前置：DSH Desktop 或 DSH CLI、可用的 pnpm。已在 DSH **0.3.0-rc.4**（Desktop，`desktop` profile）验证。
+
+> **装到正在运行的那个 profile**：桌面版用的是自己的 `desktop` profile，和旧的 CLI `web` profile 是两套独立配置。
+> 在桌面版里装进 `web` profile，侧栏里不会出现入口。桌面版可在 **设置 → 插件 → 添加插件 → 安装第三方插件**
+> 选择「本地目录」指向本目录；
+> 或在会话里用插件管理器的 `install_bundle` 指向本目录。CLI 则用 `dsh plugin --profile <web|desktop> add <目录>`。
 
 ```bash
 # 1. 先生成/刷新内嵌副本（必须；改了 server/、web/、config.default.json 后都要重跑）
 node tools/sync-dsh-plugin.js
 
-# 2. 安装到 web profile（本地目录安装为 pnpm link，插件目录的改动重启即生效）
+# 2. 安装到正在使用的 profile（本地目录安装为 pnpm link，插件目录的改动重启/重载即生效）
+#    Web CLI 用 web；Desktop 用 desktop（或直接在插件页添加本地目录）
 dsh plugin --profile web add <本目录绝对路径>
 
 # 3. 验证插件树与文件落盘
 dsh --profile web --dump-config
-dir %USERPROFILE%\.dsh\profiles\web\node_modules\dsh-plugin-projectmonitor
+dir %USERPROFILE%\.dsh\profiles\web\node_modules\dsh-plugin-projennial
 
 # 4. 重启 dsh web 后访问 http://localhost:<port>/pm/
 dsh web
 ```
 
-冒烟测试（无需安装 dsh，75 项：vendor 一致性、启动、路由、dispose、降级、兜底页真失败、
-远程访问、渲染转义、配置 schema 与优先级、客户端半侧静态契约）：
+冒烟测试（无需安装 dsh：vendor 一致性、启动、当前 DSH 模型桥接、路由、dispose、降级、兜底页真失败、
+远程访问、渲染转义、配置 schema 与优先级、客户端半侧静态契约（含 iframe 的 clipboard-write 委托））：
 
 ```bash
 node tests/dsh-plugin-smoke.js
@@ -78,9 +103,9 @@ node tests/dsh-plugin-smoke.js
 
 ```yaml
 # ~/.dsh/profiles/web/cordis.patch.yml
-- id: projectmonitor
+- id: projennial
   config:
-    dataDir: 'D:\pm-data'   # CSV 数据目录；留空则按下方的优先级回退
+    dataDir: 'D:\projennial-data'   # CSV 数据目录；留空则按下方的优先级回退
     port: 8790               # 内嵌服务端口；0（默认）= 由系统分配
 ```
 
@@ -99,12 +124,16 @@ node tests/dsh-plugin-smoke.js
 
 ### 数据目录的优先级
 
-`插件配置 dataDir` → `环境变量 DSH_PM_DATA_DIR` → `默认 %USERPROFILE%\.dsh\projectmonitor-data\`
+`插件配置 dataDir` → `环境变量 DSH_PROJENNIAL_DATA_DIR` → `旧变量 DSH_PM_DATA_DIR（兼容）` → `默认 %USERPROFILE%\.dsh\projennial-data\`
 
 当前生效的是哪一级、以及实际落在哪，直接看 `GET /pm/info` 的 `baseDir` 与 `dataDirSource`
-（`插件配置` / `环境变量 DSH_PM_DATA_DIR` / `默认位置`）—— 数据目录找错地方时一眼看出是谁定的。
+（`插件配置` / `环境变量 DSH_PROJENNIAL_DATA_DIR` / `环境变量 DSH_PM_DATA_DIR（旧版兼容）` / `默认位置`）—— 数据目录找错地方时一眼看出是谁定的。
 
-与桌面版 `%APPDATA%\ProjectMonitor\` **相互独立**（CSV 存储只有进程内锁，两个进程同时写同一份数据会丢更新）。
+首次使用默认目录且 `%USERPROFILE%\.dsh\projennial-data\` 为空时，会自动把旧版 `%USERPROFILE%\.dsh\projectmonitor-data\` 复制过来（旧目录保留）；自定义 `dataDir` 或环境变量指向的目录不会被自动迁移。
+
+> **从旧版 ProjectMonitor 插件升级**：目录 / 包名 `dsh-plugin-projectmonitor` → `dsh-plugin-projennial`，loader 条目 id `projectmonitor` → `projennial`，客户端 bundle id、slot id、vendor 同步更新。请先在所用 profile 中移除旧包，再按上方「安装」重新 add 本目录；旧 profile 里的 `id: projectmonitor` 配置需改为 `id: projennial`。
+
+与桌面版 `%APPDATA%\Projennial\` **相互独立**（CSV 存储只有进程内锁，两个进程同时写同一份数据会丢更新）。
 想共享就显式指向同一目录，但必须保证同一时刻只有一个实例在写。
 
 ### 这个配置会出现在 dsh 的哪个界面里？
@@ -132,10 +161,12 @@ React 由外壳统一播种。所以它**不写 JSX**（那需要构建），一
 
 1. **`package.json` 必须声明 `exports["./client"]`** —— 否则 DSH 根本发现不了这个 bundle
    （Host 侧扫已启用的 Loader 条目、解析 `exports["./client"]`、再从 `/plugins/<包名>/client.js` 提供）。
-2. **`dsh.client.inject` 里要写「服务名」，不是包名。** 插槽注册表就叫 `'slots'`。
-   写成 `@deepseek-ai/dsh-client-runtime` 这种包名，插件会永远停在
-   `pending (waiting for services: ...)`，而且整个 web 启动会因此报
-   「N entry did not activate」—— 实测踩过。
+2. **两个 `inject` 不是一回事（DSH 0.3 起）。**
+   - `package.json` 的 `dsh.client.inject` 是**客户端包依赖边**：写两个插槽的宿主包
+     `@deepseek-ai/dsh-client-ui-sidebar`、`@deepseek-ai/dsh-client-ui-layout`，让它们的模块先到；
+   - 真正的 **Cordis 服务注入**写在客户端模块导出的 `inject: ['slots']`（插槽注册表服务名）。
+   早先把 `dsh.client.inject` 写成服务名 `'slots'` 是旧语义，在 0.3.0-rc.4 下虽然被容忍，
+   但它不是合法包名，已纠正；反过来把模块的 `inject` 写成包名会一直 pending。
 3. **bundle 里只能 `require` 外壳统一播种的模块**（React 与 `react/jsx-runtime`）。
    多 require 一个，浏览器里直接崩；构建期有纯度门禁，手写没有，只能靠这条测试兜。
 
@@ -148,19 +179,20 @@ React 由外壳统一播种。所以它**不写 JSX**（那需要构建），一
 ```
 index.js            插件入口：createRequire 加载 pm/server/server.js（CJS），
                     createServer({ port: 0, ... }) 内嵌启动，注册 /pm 路由
+lib/inspireAi.js    当前 DSH 默认模型的灵感归类桥（llm.stream，仅文本，不传 tools）
 cordis.patch.yml    bundle 声明（把插件注册进 profile 插件树）
-pm/                 生成物：ProjectMonitor 的 server/ + web/ + config.default.json 副本
+pm/                 生成物：Projennial 的 server/ + web/ + config.default.json 副本
                     （server.js 按 __dirname 定位它们；pm/package.json 标记 {"type":"commonjs"}
                       确保 ESM 插件包内的 require 按 CJS 加载）
 ```
 
 与桌面壳同思路（见主 README「桌面壳架构」）：baseDir 注入 + port:0 系统分配 + 前端独立源承载。
-路由用 iframe 而非路径反代，因为 ProjectMonitor 前端使用根绝对路径 `fetch('/api/...')`。
+路由用 iframe 而非路径反代，因为 Projennial 前端使用根绝对路径 `fetch('/api/...')`。
 
 ## 卸载
 
 ```bash
-dsh plugin --profile web remove dsh-plugin-projectmonitor
+dsh plugin --profile web remove dsh-plugin-projennial
 ```
 
-卸载后内嵌服务随 dispose 关闭、端口释放。
+旧版包名仍为 `dsh-plugin-projectmonitor` 时，可先用旧名卸载。卸载后内嵌服务随 dispose 关闭、端口释放。

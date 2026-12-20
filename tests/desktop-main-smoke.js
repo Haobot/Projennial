@@ -62,6 +62,14 @@ const LOG_FILE = path.join(USER_DATA, 'logs', 'desktop.log');
 fs.mkdirSync(USER_DATA, { recursive: true });
 fs.mkdirSync(DOCS, { recursive: true });
 
+// 更名回归：旧版 ProjectMonitor 的 userData 位于 %APPDATA%\ProjectMonitor，
+// 现在产品名是 Projennial —— 首次启动应把旧数据复制到新 userData（旧目录保留）。
+// fakeApp 的 appData 返回 TMP，legacy 就是 TMP\ProjectMonitor，正好落在沙箱里。
+const LEGACY_USERDATA = path.join(TMP, 'ProjectMonitor');
+fs.mkdirSync(path.join(LEGACY_USERDATA, 'data'), { recursive: true });
+fs.writeFileSync(path.join(LEGACY_USERDATA, 'data', 'legacy-probe.csv'), 'id,name\n1,旧数据\n', 'utf8');
+fs.writeFileSync(path.join(LEGACY_USERDATA, 'legacy-config.json'), '{"from":"ProjectMonitor"}', 'utf8');
+
 const captured = {
   fatal: [],          // onFatal 触发的 dialog.showErrorBox
   windows: [],
@@ -240,7 +248,7 @@ require.cache[MOCK_ID] = {
 (async () => {
   if (SECONDARY) return secondaryFlow();
 
-  console.log('\nProjectMonitor 桌面主进程冒烟测试（无 GUI）');
+  console.log('\nProjennial 桌面主进程冒烟测试（无 GUI）');
   console.log('沙箱目录：' + TMP);
 
   section('1. 加载 desktop/main.js');
@@ -275,6 +283,13 @@ require.cache[MOCK_ID] = {
   ok('bootstrap 期间没有触发 onFatal 弹框', captured.fatal.length === 0,
     captured.fatal.map(f => f.content.split('\n')[0]).join(' ; '));
   ok('日志没有「未捕获异常」', !/未捕获异常|未处理拒绝/.test(logText));
+  ok('首次启动从旧版 userData 复制 CSV 到新目录（不丢升级前数据）',
+    fs.existsSync(path.join(USER_DATA, 'data', 'legacy-probe.csv'))
+    && fs.readFileSync(path.join(USER_DATA, 'data', 'legacy-probe.csv'), 'utf8').includes('旧数据'),
+    path.join(USER_DATA, 'data', 'legacy-probe.csv'));
+  ok('旧版其他配置也随目录复制（legacy-config.json）', fs.existsSync(path.join(USER_DATA, 'legacy-config.json')));
+  ok('迁移完成后写入一次性标记，旧目录保留可回退',
+    fs.existsSync(path.join(USER_DATA, '.legacy-userdata-migrated')) && fs.existsSync(LEGACY_USERDATA));
 
   section('3. 窗口与图标');
   const win = FakeBrowserWindow.instances[0];

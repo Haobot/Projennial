@@ -1,0 +1,49 @@
+{
+  "label": "tall",
+  "width": 1440,
+  "height": 1400,
+  "checks": [
+    {
+      "name": "timeline",
+      "title": "还能跑，但已经不太敢动。",
+      "pressed": 1,
+      "tags": 3
+    },
+    {
+      "name": "rings-stage-2",
+      "range": "2",
+      "visibleStage": 2,
+      "inner": true,
+      "mid": true,
+      "outer": false,
+      "stem": false,
+      "readout": "第 2 圈 · 照料"
+    },
+    {
+      "name": "rings-stage-3",
+      "outer": true,
+      "stem": true,
+      "visibleStage": 3
+    },
+    {
+      "name": "capture-feature",
+      "title": "为项目增加 PDF 导出",
+      "kind": "feature",
+      "busy": "false",
+      "processing": false
+    },
+    {
+      "name": "future-tomorrow",
+      "todayHidden": true,
+      "tomorrowHidden": false,
+      "activeTabs": 1
+    },
+    {
+      "name": "gallery-en",
+      "src": "assets/lockup-en.jpg",
+      "caption": "Projennial · Built in a flash. Kept for years.",
+      "loaded": true
+    }
+  ],
+  "consoleErrors": []
+}

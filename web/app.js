@@ -1,15 +1,25 @@
 /* ============================================================
-   app.js —— ProjectMonitor 前端
+   app.js —— Projennial（年轮）前端
+   品牌：brand/projennial/BRAND-BOOK.md —— 一瞬间写出来，一年年养下去。
    架构：数据层(api) → 计算层(selectors) → 渲染层(renderX)
    铁律：渲染函数之间严禁互调，统一由 refreshAll() 单向调度
    ============================================================ */
 (function () {
   'use strict';
 
+  // 导航标签：顺序可在「调整标签顺序」中修改，持久化到 settings.nav_order
+  const DEFAULT_NAV_ORDER = ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'settings'];
+  const NAV_LABELS = { dashboard: '总览', projects: '项目', commits: '提交', tasks: '任务', inspiration: '灵感', queue: '目标队列', architecture: '架构', analysis: '分析', rules: '规则', memory: '记忆', settings: '设置' };
+  // 首屏加载期间用户是否已手动点过导航：是则 bootstrap 返回后不再用默认落地页覆盖
+  let userPickedView = false;
+
   // ---------------- 状态 ----------------
   const state = {
     view: 'dashboard',
-    theme: 'oled',
+    theme: 'perennial',
+    navOrder: DEFAULT_NAV_ORDER.slice(),
+    navOrderEditing: false,
+    navOrderSaving: false,
     settings: {},
     cap: {},          // 服务端能力（bootstrap 下发），如 pickFolder 能否唤起系统选择窗口
     themes: [],
@@ -42,6 +52,17 @@
     memory: { data: null, tab: 'overview', toolTab: '', q: '', filterTool: 'all', filterKind: 'all', filterScope: 'all',
       library: { items: [], stats: null, targets: { types: [], labels: {} } },
       projects: { items: [], tools: [], targets: { types: [], labels: {} } }, showIgnored: false, libQ: '' }, // 记忆中心（M12.1 盘点 + M12.2 记忆库 + M12.3 分发 + M12.4 建议执行）；toolTab 为空时从 localStorage 恢复
+    inspiration: {
+      projectId: '',      // 项目归档区当前项目
+      tab: 'bug',         // bug | todo | note
+      ai: null,           // 当前灵感 AI 后端信息
+      records: [],        // 最近的灵感捕捉记录（含归类条目）
+      notes: [],          // 全部项目备注
+      draft: '',          // 输入框草稿：刷新/切换项目归档不丢
+      hint: '',           // 下一次提交的归属项目（空 = 自动识别）
+      submitting: false,
+      openId: ''          // 展开的捕捉记录
+    },
     loading: false,
     online: true
   };
@@ -108,6 +129,55 @@
     }
   }
 
+  // ---------------- DSH 任务窗口桥（内嵌年轮 ↔ 原 DSH 窗口） ----------------
+  // 内嵌 PM 跑在独立源上；DSH 插件的客户端半侧在原 DSH 窗口里监听消息，并用它的
+  // uiWorkspace / workspaces / sessions 定位工作区、创建/唤醒会话、切换并提交提示词。
+  // 只有 PM 被嵌进 DSH 窗口的 /pm/ 抽屉时（两层 iframe）才能用：此时 window.top !== window.parent。
+  // 跨窗口消息协议标识沿用历史值，保证桌面版 / 已安装插件之间的兼容性（不对用户展示）
+  const DSH_BRIDGE_SOURCE = 'projectmonitor';
+  const dshPending = new Map();
+  let dshSeq = 0;
+  let dshStatusTimer = null;
+  function stopDshStatusPolling() { if (dshStatusTimer) { clearInterval(dshStatusTimer); dshStatusTimer = null; } }
+  function dshBridgeNested() {
+    try { return window.top !== window.parent && window.top !== window; } catch (e) { return false; }
+  }
+  window.addEventListener('message', (e) => {
+    const d = e.data;
+    if (!d || d.source !== DSH_BRIDGE_SOURCE || !d.requestId) return;
+    if (e.source !== window.top) return; // 回包只来自原 DSH 窗口
+    const p = dshPending.get(d.requestId);
+    if (!p || d.type !== p.replyType) return;
+    clearTimeout(p.timer);
+    dshPending.delete(d.requestId);
+    p.resolve(d);
+  });
+  /** 向原 DSH 窗口发一条桥请求并等回包；不在 DSH 抽屉里 / 超时会 reject。 */
+  function dshBridgeRequest(type, payload, replyType, timeoutMs) {
+    return new Promise((resolve, reject) => {
+      if (!dshBridgeNested() || !window.top || typeof window.top.postMessage !== 'function') {
+        reject(new Error('请从 DSH 窗口右侧的 Projennial 年轮抽屉中点击「执行」（当前页面不是从 DSH 内嵌打开的）'));
+        return;
+      }
+      const requestId = 'pm-' + Date.now().toString(36) + '-' + (++dshSeq);
+      const timer = setTimeout(() => {
+        dshPending.delete(requestId);
+        reject(new Error('等待 DSH 窗口响应超时：请确认 DSH 插件已加载，并从侧栏 Projennial 年轮抽屉中操作'));
+      }, timeoutMs || 30000);
+      dshPending.set(requestId, { resolve, timer, replyType: replyType || (type + '-result') });
+      try {
+        window.top.postMessage(Object.assign({ source: DSH_BRIDGE_SOURCE, type, requestId }, payload || {}), '*');
+      } catch (e) {
+        clearTimeout(timer); dshPending.delete(requestId);
+        reject(new Error('无法向 DSH 窗口发送请求：' + (e && e.message ? e.message : e)));
+      }
+    });
+  }
+  function dshNowStr() {
+    const d = new Date(), p = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  }
+
   /** 局域网访问口令：弹窗输入 → POST /api/lan-login → 服务端下发 HttpOnly cookie */
   let lanTokenPromise = null;
   function requestLanToken() {
@@ -155,6 +225,36 @@
       el.style.opacity = '0'; el.style.transform = 'translateX(24px)';
       setTimeout(() => el.remove(), 260);
     }, 2800);
+  }
+
+  /**
+   * 把文本写入系统剪贴板，返回是否成功。
+   * 优先用 Clipboard API；局域网 http 或跨源 iframe 中被禁用时，
+   * 退回隐藏 textarea + execCommand('copy')（两者都必须在用户点击的调用栈里发起）。
+   */
+  async function copyText(text) {
+    const value = String(text === null || text === undefined ? '' : text);
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try { await navigator.clipboard.writeText(value); return true; } catch (e) { /* 继续走降级 */ }
+    }
+    const prev = document.activeElement;
+    let ta = null;
+    try {
+      ta = document.createElement('textarea');
+      ta.value = value;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;top:0;left:-9999px;width:1px;height:1px;opacity:0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      ta.setSelectionRange(0, value.length);
+      return document.execCommand('copy');
+    } catch (e) {
+      return false;
+    } finally {
+      if (ta && ta.parentNode) ta.parentNode.removeChild(ta);
+      if (prev && typeof prev.focus === 'function') prev.focus();
+    }
   }
 
   // ---------------- SVG 图表 ----------------
@@ -239,9 +339,32 @@
       flag: '<path d="M6 21V4"/><path d="M6 4h12.5l-2.6 3.5L18.5 11H6"/>',
       gauge: '<path d="M4 15a8 8 0 0 1 16 0"/><path d="M12 15l3.5-3.5"/><circle cx="12" cy="15" r="1.5"/>',
       cube: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>',
-      brain: '<path d="M9 4.5a3 3 0 0 0-3 3V9a3 3 0 0 0-1 5.4V16a3 3 0 0 0 3 3h1V4.5H9z"/><path d="M15 4.5a3 3 0 0 1 3 3V9a3 3 0 0 1 1 5.4V16a3 3 0 0 1-3 3h-1V4.5h0z"/><path d="M12 4.5v15"/>'
+      brain: '<path d="M9 4.5a3 3 0 0 0-3 3V9a3 3 0 0 0-1 5.4V16a3 3 0 0 0 3 3h1V4.5H9z"/><path d="M15 4.5a3 3 0 0 1 3 3V9a3 3 0 0 1 1 5.4V16a3 3 0 0 1-3 3h-1V4.5h0z"/><path d="M12 4.5v15"/>',
+      bulb: '<path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.4 1 1.1 1 1.8V17h6v-.5c0-.7.4-1.4 1-1.8A7 7 0 0 0 12 2z"/>'
     };
     return P + (M[name] || '') + '</svg>';
+  }
+
+  /**
+   * Projennial（年轮）品牌标记：一枚由年轮长成的字母 p。
+   * 几何取自 brand/projennial/BRAND-BOOK.md 的标识规范，与 web/icon.svg、桌面图标同源。
+   * 小尺寸下由 favicon.ico 的加粗简化版承担；界面内用原比例矢量。
+   */
+  function brandMarkSvg(size) {
+    const s = size || 48;
+    return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 512 512" aria-hidden="true" focusable="false">' +
+      '<defs><radialGradient id="pmBrandBg" cx="26%" cy="18%" r="105%">' +
+      '<stop offset="0" stop-color="#184A3C"/><stop offset="0.58" stop-color="#123C32"/><stop offset="1" stop-color="#0E2A24"/>' +
+      '</radialGradient></defs>' +
+      '<rect width="512" height="512" rx="116" fill="url(#pmBrandBg)"/>' +
+      '<g fill="none">' +
+      '<circle cx="264.4" cy="249" r="128.3" stroke="#F4ECD8" stroke-width="23.5"/>' +
+      '<circle cx="264.4" cy="249" r="83.3" stroke="#A9C685" stroke-width="19.7"/>' +
+      '<circle cx="264.4" cy="249" r="44.9" stroke="#D9A953" stroke-width="16.5"/>' +
+      '</g>' +
+      '<circle cx="264.4" cy="249" r="16.5" fill="#F4ECD8"/>' +
+      '<path d="M128.5 122V398" fill="none" stroke="#F4ECD8" stroke-width="41" stroke-linecap="round"/>' +
+      '</svg>';
   }
 
   function emptyState(text, btnHtml) {
@@ -290,6 +413,18 @@
         if (stale()) return;
         state.tasks = t; state.projects = p;
         renderTasks();
+      } else if (v === 'inspiration') {
+        const [p, t, n, ins] = await Promise.all([
+          api('/api/projects'), api('/api/tasks'), api('/api/notes'), api('/api/inspirations?limit=200')
+        ]);
+        state.projects = p; state.tasks = t;
+        state.inspiration.notes = n || [];
+        state.inspiration.records = (ins && ins.records) || [];
+        state.inspiration.ai = (ins && ins.ai) || null;
+        if (!state.inspiration.projectId || !p.some(x => x.id === state.inspiration.projectId)) {
+          state.inspiration.projectId = p.length ? p[0].id : '';
+        }
+        renderInspiration();
       } else if (v === 'queue') {
         const p = await api('/api/projects');
         if (stale()) return;
@@ -376,14 +511,227 @@
   }
 
   // ---------------- 视图切换 ----------------
-  function switchView(v) {
-    state.view = v;
+  /** 只接受已知视图 id，去重并补齐缺失项（新增视图自动排到末尾） */
+  function normalizeNavOrder(raw) {
+    const parts = Array.isArray(raw) ? raw : String(raw || '').split(',');
+    const out = [];
+    parts.forEach(p => {
+      const id = String(p || '').trim();
+      if (DEFAULT_NAV_ORDER.indexOf(id) >= 0 && out.indexOf(id) < 0) out.push(id);
+    });
+    DEFAULT_NAV_ORDER.forEach(id => { if (out.indexOf(id) < 0) out.push(id); });
+    return out;
+  }
+  /** 默认落地页：已保存的导航顺序取第 1 位；未设置顺序（空）时回退总览 */
+  function landingViewFor(navOrder) {
+    const raw = String(navOrder || '').trim();
+    return raw ? normalizeNavOrder(raw)[0] : 'dashboard';
+  }
+  /** 侧边栏与移动端底部 Tab 共用同一顺序（移动节点本身，保留已绑定的事件） */
+  function applyNavOrder(order) {
+    const list = normalizeNavOrder(order);
+    state.navOrder = list;
+    ['#navList', '#tabList'].forEach(sel => {
+      const host = $(sel);
+      if (!host) return;
+      const byView = {};
+      $$('[data-view]', host).forEach(n => { byView[n.dataset.view] = n; });
+      list.forEach(id => { if (byView[id]) host.appendChild(byView[id]); });
+    });
+  }
+  function cacheNavOrder() {
+    try { localStorage.setItem('pm_nav_order', state.navOrder.join(',')); } catch (e) { }
+  }
+  function clearCachedNavOrder() {
+    try { localStorage.removeItem('pm_nav_order'); } catch (e) { }
+  }
+
+  // ---------------- 导航标签排序模式（原界面内拖动把手） ----------------
+  const NAV_GRIP_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' +
+    '<circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/>' +
+    '<circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></svg>';
+  let navDrag = null;
+
+  function navOrderFromHost(host) {
+    return normalizeNavOrder($$('[data-view]', host || $('#navList')).map(n => n.dataset.view));
+  }
+
+  /** 进入 / 退出排序模式：把手只在排序模式显示，平时导航保持锁定 */
+  function syncNavOrderUi() {
+    document.body.classList.toggle('nav-ordering', !!state.navOrderEditing);
+    const b2 = $('#btnNavOrder2');
+    if (b2) b2.innerHTML = icon(state.navOrderEditing ? 'check' : 'list', 15) + (state.navOrderEditing ? ' 完成排序' : ' 调整标签顺序');
+  }
+  function setNavOrderEditing(on) {
+    on = !!on;
+    if (state.navOrderEditing === on) return;
+    if (!on && navDrag) endNavDrag(false);
+    state.navOrderEditing = on;
+    syncNavOrderUi();
+    if (on) toast('按住标签上的把手拖动排序，调整完成后点「完成」', 'info');
+  }
+
+  /** 给每个导航标签加一个拖动把手（平时隐藏，进入排序模式才显示） */
+  function initNavGrips() {
+    const add = (item, asButton) => {
+      if (item.querySelector('.nav-grip')) return;
+      const label = NAV_LABELS[item.dataset.view] || item.dataset.view;
+      const g = document.createElement(asButton ? 'button' : 'span');
+      if (asButton) g.type = 'button';
+      else { g.setAttribute('role', 'button'); g.tabIndex = 0; }
+      g.className = 'nav-grip';
+      g.title = '按住拖动排序（聚焦后也可用方向键）';
+      g.setAttribute('aria-label', '拖动排序：' + label);
+      g.innerHTML = NAV_GRIP_SVG;
+      g.addEventListener('pointerdown', onNavGripDown);
+      g.addEventListener('keydown', onNavGripKey);
+      item.appendChild(g);
+    };
+    $$('#navList .nav-item').forEach(n => add(n, true));
+    $$('#tabList .tab-item').forEach(n => add(n, false));
+  }
+
+  /** 拖动后落盘；失败则回退到拖动前顺序 */
+  async function commitNavOrder(prevOrder, host) {
+    const next = navOrderFromHost(host);
+    if (next.join(',') === (prevOrder || []).join(',')) return;
+    applyNavOrder(next);
+    cacheNavOrder();
+    state.navOrderSaving = true;
+    document.body.classList.add('nav-order-saving');
+    try {
+      const s = await api('/api/settings', { method: 'POST', body: { nav_order: next.join(',') } });
+      state.settings = s;
+      toast('标签顺序已保存', 'ok');
+    } catch (e) {
+      applyNavOrder(prevOrder || DEFAULT_NAV_ORDER);
+      cacheNavOrder();
+      toast('保存标签顺序失败：' + e.message, 'err');
+    } finally {
+      state.navOrderSaving = false;
+      document.body.classList.remove('nav-order-saving');
+    }
+  }
+
+  async function resetNavOrder() {
+    if (state.navOrderSaving) return;
+    state.navOrderSaving = true;
+    document.body.classList.add('nav-order-saving');
+    try {
+      const value = DEFAULT_NAV_ORDER.join(',');
+      const s = await api('/api/settings', { method: 'POST', body: { nav_order: value } });
+      state.settings = s;
+      applyNavOrder(DEFAULT_NAV_ORDER);
+      cacheNavOrder();
+      toast('已恢复默认标签顺序', 'ok');
+    } catch (e) {
+      toast('恢复默认失败：' + e.message, 'err');
+    } finally {
+      state.navOrderSaving = false;
+      document.body.classList.remove('nav-order-saving');
+    }
+  }
+
+  function onNavGripDown(e) {
+    if (!state.navOrderEditing || state.navOrderSaving) return;
+    if (e.button !== undefined && e.button !== 0) return;
+    const grip = e.currentTarget;
+    const item = grip.closest('.nav-item, .tab-item');
+    const host = item && item.parentElement;
+    if (!item || !host) return;
+    e.preventDefault();
+    navDrag = {
+      grip, item, host, axis: host.id === 'navList' ? 'y' : 'x', pointerId: e.pointerId,
+      startX: e.clientX, startY: e.clientY, prevOrder: state.navOrder.slice(), moved: false
+    };
+    item.classList.add('nav-ord-dragging');
+    document.body.classList.add('nav-ord-dragging');
+    try { grip.setPointerCapture(e.pointerId); } catch (err) { }
+    window.addEventListener('pointermove', onNavGripMove, { passive: false });
+    window.addEventListener('pointerup', onNavGripUp);
+    window.addEventListener('pointercancel', onNavGripCancel);
+  }
+
+  function onNavGripMove(e) {
+    const d = navDrag;
+    if (!d) return;
+    e.preventDefault();
+    const delta = d.axis === 'y' ? e.clientY - d.startY : e.clientX - d.startX;
+    if (!d.moved && Math.abs(delta) < 4) return;
+    d.moved = true;
+    const p = d.axis === 'y' ? e.clientY : e.clientX;
+    const items = Array.prototype.slice.call(d.host.children).filter(el =>
+      el === d.item || el.classList.contains('nav-item') || el.classList.contains('tab-item'));
+    for (let i = 0; i < items.length; i++) {
+      const s = items[i];
+      if (s === d.item) continue;
+      const r = s.getBoundingClientRect();
+      const mid = d.axis === 'y' ? r.top + r.height / 2 : r.left + r.width / 2;
+      if (p < mid) {
+        // 指针越过某一项的中线就把它插到该项前面（实时跟手排序）
+        if (d.item.nextElementSibling !== s) d.host.insertBefore(d.item, s);
+        return;
+      }
+    }
+    if (d.host.lastElementChild !== d.item) d.host.appendChild(d.item);
+  }
+
+  function onNavGripUp() { endNavDrag(true); }
+  function onNavGripCancel() { endNavDrag(false); }
+
+  function endNavDrag(dropped) {
+    const d = navDrag;
+    if (!d) return;
+    navDrag = null;
+    window.removeEventListener('pointermove', onNavGripMove);
+    window.removeEventListener('pointerup', onNavGripUp);
+    window.removeEventListener('pointercancel', onNavGripCancel);
+    d.item.classList.remove('nav-ord-dragging');
+    document.body.classList.remove('nav-ord-dragging');
+    try { d.grip.releasePointerCapture(d.pointerId); } catch (err) { }
+    if (dropped && d.moved) {
+      if (navOrderFromHost(d.host).join(',') !== d.prevOrder.join(',')) commitNavOrder(d.prevOrder, d.host);
+      else applyNavOrder(navOrderFromHost(d.host));
+    } else {
+      applyNavOrder(d.prevOrder);
+    }
+  }
+
+  /** 把手聚焦时可用方向键微调（键盘可达） */
+  function onNavGripKey(e) {
+    if (!state.navOrderEditing || state.navOrderSaving) return;
+    const dir = (e.key === 'ArrowUp' || e.key === 'ArrowLeft') ? -1 : (e.key === 'ArrowDown' || e.key === 'ArrowRight') ? 1 : 0;
+    if (!dir) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const grip = e.currentTarget;
+    const item = grip.closest('.nav-item, .tab-item');
+    const host = item && item.parentElement;
+    if (!item || !host) return;
+    if (dir < 0) {
+      if (!item.previousElementSibling) return;
+      host.insertBefore(item, item.previousElementSibling);
+    } else {
+      if (!item.nextElementSibling) return;
+      host.insertBefore(item.nextElementSibling, item);
+    }
+    commitNavOrder(state.navOrder.slice(), host);
+    try { grip.focus(); } catch (err) { }
+  }
+
+  /** 只切换导航高亮与视图显隐（不拉数据）：首屏先按缓存定位，避免闪一下总览 */
+  function applyViewChrome(v) {
     $$('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === v));
     $$('.tab-item').forEach(n => n.classList.toggle('active', n.dataset.view === v));
-    ['dashboard', 'projects', 'commits', 'tasks', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'settings'].forEach(k => {
+    ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'settings'].forEach(k => {
       const el = $('#view-' + k);
       if (el) el.classList.toggle('hide', k !== v);
     });
+  }
+
+  function switchView(v) {
+    state.view = v;
+    applyViewChrome(v);
     const main = $('#mainScroll');
     if (main) main.scrollTop = 0;
     refreshAll(v);
@@ -432,6 +780,21 @@
     const st = d.stats || {};
 
     let html = '';
+    // 品牌主视觉：主 Slogan 两行排版，第一行深/浅主题正文色、第二行赭金（BRAND-BOOK §05）
+    html += '<section class="brand-hero" aria-label="Projennial 年轮 — 品牌标语">' +
+      '<div class="brand-hero-art">' + brandMarkSvg(108) + '</div>' +
+      '<div class="brand-hero-copy">' +
+      '<div class="brand-eyebrow"><span class="brand-eyebrow-dot"></span>Projennial · 年轮 <span class="brand-eyebrow-sep">/</span> 项目的长期照料者</div>' +
+      '<h1 class="brand-slogan">一瞬间写出来，<br><em>一年年养下去。</em></h1>' +
+      '<p class="brand-lead"><strong>Projennial（年轮）是给 AI 时代写出来的项目，做长期照料的平台。</strong>把「记住 — 看清 — 照料 — 接力」变成可以持续发生的日常，让每次小改进都长成看得见的年轮。</p>' +
+      '<div class="brand-pillars">' +
+      '<span class="brand-pillar"><i></i>记住</span>' +
+      '<span class="brand-pillar"><i></i>看清</span>' +
+      '<span class="brand-pillar"><i></i>照料</span>' +
+      '<span class="brand-pillar"><i></i>接力</span>' +
+      '</div>' +
+      '</div></section>';
+
     // 页面头
     html += '<div class="page-head"><div>' +
       '<div class="page-title">总览</div>' +
@@ -676,7 +1039,7 @@
       '<div class="page-title">任务调度</div>' +
       '<div class="page-sub">共 ' + list.length + ' 个任务 · 点击任务卡片生成提示词并派发</div>' +
       '</div><div class="head-actions">' +
-      '<button class="btn btn-sm" id="btnNightRun">' + icon('clock', 15) + ' 立即模拟夜间执行</button>' +
+      '<button class="btn btn-sm" id="btnNightRun">' + icon('clock', 15) + ' 立即执行</button>' +
       '<button class="btn btn-primary btn-sm" id="btnNewTask">' + icon('plus', 15) + ' 新建任务</button>' +
       '</div></div>';
 
@@ -724,6 +1087,260 @@
     });
     html += '</div>';
     renderInto(host, html);
+  }
+
+  // ---------------- 渲染：灵感捕捉 ----------------
+  const INSP_KIND = {
+    bug: { label: 'Bug', icon: 'alert' },
+    todo: { label: 'ToDo', icon: 'list' },
+    note: { label: '备注', icon: 'edit' }
+  };
+  const INSP_TASK_TYPE = { bug: '缺陷', requirement: '需求', refactor: '重构 / 架构', research: '调研', other: '其他' };
+
+  function renderInspiration() {
+    const host = $('#view-inspiration');
+    if (!host) return;
+    const ins = state.inspiration || {};
+    const projects = state.projects || [];
+    const ai = ins.ai || { available: false, label: 'AI 状态未知', reason: '尚未读取到 AI 后端信息' };
+    const draft = String(ins.draft || '');
+    const canSubmit = ai.available && projects.length > 0 && !ins.submitting;
+
+    let html = '<div class="page-head"><div>' +
+      '<div class="page-title">灵感捕捉</div>' +
+      '<div class="page-sub">把 bug、功能想法、架构优化或零散备注交给 AI，自动归入对应项目的执行清单</div>' +
+      '</div><div class="head-actions">' +
+      '<span class="insp-ai-pill ' + (ai.available ? 'is-ok' : 'is-bad') + '" title="' + esc(ai.reason || ai.label || '') + '">' +
+      '<i></i>' + esc(ai.label || 'AI 状态未知') + '</span>' +
+      '</div></div>';
+
+    html += '<div class="insp-guide">' +
+      '<span class="insp-guide-item insp-guide-bug">' + icon('alert', 15) + '<b>缺陷</b> → Bug 追踪</span>' +
+      '<span class="insp-guide-item insp-guide-todo">' + icon('list', 15) + '<b>功能 / 架构想法</b> → ToDo 执行</span>' +
+      '<span class="insp-guide-item insp-guide-note">' + icon('edit', 15) + '<b>零散信息</b> → 备注</span>' +
+      '</div>';
+
+    html += '<div class="glass insp-capture">' +
+      '<div class="insp-capture-head"><div class="insp-capture-title">' + icon('bulb', 19) + ' 想到什么就写什么</div>' +
+      '<span class="insp-count" id="insCount">' + draft.length + ' / 8000</span></div>' +
+      '<textarea class="textarea insp-textarea" id="insText" maxlength="8000" spellcheck="false" aria-label="灵感内容" ' +
+      'placeholder="例如：任务页切换筛选后列表会闪一下；另外，希望目标队列支持导出；记得下周补移动端截图。\n不用分类，直接写。">' + esc(draft) + '</textarea>' +
+      '<div class="insp-capture-foot">' +
+      '<div class="insp-hint-field"><label class="field-label" for="insHint">归属项目</label>' +
+      '<select class="select" id="insHint">' +
+      '<option value="">自动识别（按项目名称与内容匹配）</option>' +
+      projects.map(p => '<option value="' + esc(p.id) + '"' + (ins.hint === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') +
+      '</select></div>' +
+      '<button type="button" class="btn btn-primary insp-submit" id="btnInsSubmit"' + (canSubmit ? '' : ' disabled') + '>' +
+      icon('wand', 16) + (ins.submitting ? ' AI 解析中…' : ' 解析并归档') + '</button>' +
+      '</div>' +
+      '<div class="insp-capture-meta"><span><kbd>Enter</kbd> 提交 · <kbd>Shift</kbd> / <kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>Enter</kbd> 换行</span><span>当前模型只负责归类，不会修改项目代码</span></div>' +
+      (!ai.available
+        ? '<div class="insp-warning">' + icon('alert', 16) + '<span><b>AI 暂不可用：</b>' + esc(ai.reason || '未配置可用模型') + '</span></div>'
+        : (!projects.length ? '<div class="insp-warning">' + icon('alert', 16) + '<span><b>还没有项目：</b>先在「项目」页创建项目，AI 才有可归档的位置。</span></div>' : '')) +
+      '</div>';
+
+    // 项目归档：复用 tasks / project_notes，按项目与三个分类展示
+    const pid = ins.projectId || '';
+    const project = projects.find(p => p.id === pid) || null;
+    const newest = (a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''));
+    const projectTasks = (state.tasks || []).filter(t => t.project_id === pid);
+    const bugTasks = projectTasks.filter(t => t.type === 'bug').slice().sort(newest);
+    const todoTasks = projectTasks.filter(t => t.type !== 'bug').slice().sort(newest);
+    const projectNotes = (ins.notes || []).filter(n => n.project_id === pid).slice().sort(newest);
+    const tab = ['bug', 'todo', 'note'].includes(ins.tab) ? ins.tab : 'bug';
+    const fromInsp = {};
+    (ins.records || []).forEach(rec => (rec.items || []).forEach(it => {
+      if (it.target_id) fromInsp[String(it.target_id)] = true;
+    }));
+
+    html += '<div class="glass insp-archive">' +
+      '<div class="insp-section-head"><div><div class="insp-section-title">' + icon('target', 17) + ' 项目归档</div>' +
+      '<div class="hint">AI 自动写入的清单 · Bug / ToDo 可直接打开任务执行面板</div></div>' +
+      (projects.length ? '<select class="select insp-project-select" id="insProject" aria-label="选择归档项目">' +
+        projects.map(p => '<option value="' + esc(p.id) + '"' + (p.id === pid ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') +
+        '</select>' : '') +
+      '</div>';
+
+    if (!projects.length || !project) {
+      html += emptyState('还没有项目。先在「项目」页创建项目，AI 才能把灵感归档到 Bug、ToDo 与备注列表。');
+    } else {
+      const tabs = [
+        ['bug', 'Bug 追踪', bugTasks.length],
+        ['todo', 'ToDo 执行', todoTasks.length],
+        ['note', '备注信息', projectNotes.length]
+      ];
+      html += '<div class="insp-tabs" role="tablist" aria-label="项目归档分类">' + tabs.map(x =>
+        '<button type="button" role="tab" aria-selected="' + (tab === x[0]) + '" class="insp-tab' + (tab === x[0] ? ' active' : '') + '" data-ins-tab="' + x[0] + '">' +
+        esc(x[1]) + '<span>' + x[2] + '</span></button>').join('') + '</div>';
+
+      const taskCard = (t, isBug) => {
+        const pr = ['P0', 'P1', 'P2'].includes(t.priority) ? t.priority : 'P2';
+        return '<button type="button" class="insp-card insp-card-task" data-open-task="' + esc(t.id) + '" title="打开任务执行面板">' +
+          '<div class="insp-card-top"><span class="insp-card-title">' + esc(t.title) + '</span><span class="spacer"></span>' +
+          '<span class="pill pill-' + pr.toLowerCase() + '">' + esc(pr) + '</span></div>' +
+          (t.goal ? '<div class="insp-card-detail clamp2">' + esc(t.goal) + '</div>' : '') +
+          '<div class="insp-card-foot">' +
+          '<span class="insp-status insp-status-' + esc(t.status || 'todo') + '">' + esc(statusLabel(t.status)) + '</span>' +
+          '<span class="pill">' + esc(isBug ? 'Bug' : (INSP_TASK_TYPE[t.type] || t.type || '任务')) + '</span>' +
+          (fromInsp[String(t.id)] ? '<span class="pill pill-accent">来自灵感</span>' : '') +
+          '<span class="spacer"></span><span class="muted">' + esc(relTime(t.created_at || '')) + '</span>' +
+          '</div></button>';
+      };
+
+      let listHtml = '';
+      if (tab === 'bug') {
+        listHtml = bugTasks.map(t => taskCard(t, true)).join('') ||
+          emptyState('这个项目还没有 Bug。在输入框描述你遇到的问题，AI 会归入这里。');
+      } else if (tab === 'todo') {
+        listHtml = todoTasks.map(t => taskCard(t, false)).join('') ||
+          emptyState('这个项目还没有 ToDo。写下希望增加的功能或架构优化方向，AI 会归入这里。');
+      } else {
+        listHtml = projectNotes.map(n => {
+          const content = String(n.content || '');
+          const long = content.length > 180;
+          return '<div class="insp-card insp-card-note">' +
+            '<div class="insp-card-top"><span class="insp-card-title">' + esc(n.title) + '</span><span class="spacer"></span>' +
+            '<button type="button" class="btn btn-icon btn-sm btn-danger" data-ins-delnote="' + esc(n.id) + '" title="删除备注" aria-label="删除备注">' + icon('trash', 14) + '</button></div>' +
+            '<div class="insp-card-detail' + (long ? ' clamp2' : ' insp-pre-wrap') + '">' + esc(long ? content.slice(0, 180) + '…' : content) + '</div>' +
+            (long ? '<details class="insp-note-details"><summary>展开完整备注</summary><div class="insp-note-full">' + esc(content) + '</div></details>' : '') +
+            '<div class="insp-card-foot"><span class="pill">备注</span>' +
+            (n.source_inspiration_id ? '<span class="pill pill-accent">来自灵感</span>' : '') +
+            '<span class="spacer"></span><span class="muted">' + esc(relTime(n.created_at || '')) + '</span></div>' +
+            '</div>';
+        }).join('') || emptyState('这个项目还没有备注。背景、约束或零散念头可以交给 AI，它会记在这里。');
+      }
+      html += '<div class="insp-archive-list" role="tabpanel">' + listHtml + '</div>';
+    }
+    html += '</div>';
+
+    // 捕捉记录：原文、模型、结果和错误都可追溯
+    const records = (ins.records || []).slice(0, 30);
+    html += '<div class="insp-history"><div class="insp-section-head"><div>' +
+      '<div class="insp-section-title">' + icon('clock', 17) + ' 捕捉记录</div>' +
+      '<div class="hint">保留原文、模型与归类结果；失败的记录可直接重试</div></div>' +
+      (records.length ? '<span class="muted" style="font-size:12px">最近 ' + records.length + ' 条</span>' : '') +
+      '</div>';
+    if (!records.length) {
+      html += '<div class="glass card">' + emptyState('还没有捕捉记录。写下第一条灵感，AI 会把它送回正确的项目清单。') + '</div>';
+    } else {
+      records.forEach((rec, idx) => {
+        const status = rec.status || 'failed';
+        const stMeta = status === 'done' ? { label: '已归档', cls: 'pill-ok' }
+          : status === 'analyzing' ? { label: '解析中', cls: 'pill-info' }
+            : { label: '失败', cls: 'pill-danger' };
+        const isOpen = (ins.openId && ins.openId === rec.id) || (!ins.openId && idx === 0);
+        const raw = String(rec.raw_text || '');
+        let body = '<div class="insp-history-block"><div class="insp-history-label">原文</div><div class="insp-history-raw">' + esc(raw) + '</div></div>';
+        if (status === 'done') {
+          const items = rec.items || [];
+          body += '<div class="insp-history-block"><div class="insp-history-label">AI 总览</div>' +
+            '<div class="insp-history-overview">' + esc(rec.summary || '（未提供总览）') + '</div></div>';
+          if (items.length) {
+            body += '<div class="insp-result-list">' + items.map(it => {
+              const k = INSP_KIND[it.kind] || { label: it.kind || '未知', icon: 'list' };
+              return '<div class="insp-result-row">' +
+                '<span class="insp-kind insp-kind-' + esc(it.kind || '') + '">' + icon(k.icon, 13) + ' ' + esc(k.label) + '</span>' +
+                '<div class="insp-result-main"><div class="insp-result-title">' + esc(it.title) +
+                ' <span class="muted" style="font-weight:400">· ' + esc(it.project_name || '') + '</span></div>' +
+                (it.reason ? '<div class="insp-result-reason">' + esc(it.reason) + '</div>' : '') +
+                '<div class="insp-result-meta">' +
+                (it.kind !== 'note' && it.priority ? '<span class="pill pill-' + it.priority.toLowerCase() + '">' + esc(it.priority) + '</span>' : '') +
+                (it.task_type ? '<span class="pill">' + esc(INSP_TASK_TYPE[it.task_type] || it.task_type) + '</span>' : '') +
+                (it.target_exists === false
+                  ? '<span class="pill pill-danger">目标已删除</span>'
+                  : (it.kind !== 'note' && it.target_id ? '<button type="button" class="insp-linkbtn" data-ins-gotask="' + esc(it.target_id) + '">打开任务 →</button>' : '')) +
+                '</div></div></div>';
+            }).join('') + '</div>';
+          } else {
+            body += '<div class="insp-empty-note">这次归档的条目已随项目删除；原始捕捉记录仍然保留。</div>';
+          }
+          const meta = [rec.channel, rec.provider, rec.model].filter(Boolean).join(' · ');
+          if (meta) body += '<div class="insp-history-meta">' + esc(meta) + '</div>';
+        } else if (status === 'failed') {
+          body += '<div class="insp-history-error">' + icon('alert', 15) + '<span>' + esc(rec.error || '解析失败') + '</span></div>' +
+            '<div class="insp-history-actions"><button type="button" class="btn btn-sm" data-ins-retry="' + esc(rec.id) + '"' +
+            (ai.available ? '' : ' disabled title="AI 当前不可用"') + '>' + icon('refresh', 14) + ' 重试解析</button></div>';
+        } else {
+          body += '<div class="insp-history-pending">' + icon('clock', 15) + ' AI 正在解析这条灵感…</div>';
+        }
+        html += '<details class="glass insp-history-item"' + (isOpen ? ' open' : '') + '>' +
+          '<summary class="insp-history-summary"><span class="pill ' + stMeta.cls + '">' + stMeta.label + '</span>' +
+          '<span class="insp-history-text">' + esc(raw.replace(/\s+/g, ' ').slice(0, 160)) + '</span>' +
+          '<span class="muted insp-history-time">' + esc(relTime(rec.created_at || '') || rec.created_at || '') + '</span></summary>' +
+          '<div class="insp-history-body">' + body + '</div></details>';
+      });
+    }
+    html += '</div>';
+
+    host.innerHTML = html;
+  }
+
+  async function submitInspiration() {
+    const ins = state.inspiration;
+    if (ins.submitting) return;
+    const text = String(ins.draft || '').trim();
+    if (!text) return toast('先写下一条灵感', 'err');
+    if (text.length > 8000) return toast('灵感内容不能超过 8000 个字符', 'err');
+    if (!state.projects || !state.projects.length) return toast('请先创建至少一个项目', 'err');
+    if (!ins.ai || !ins.ai.available) return toast('AI 暂不可用：' + ((ins.ai && ins.ai.reason) || '未配置可用模型'), 'err');
+
+    ins.submitting = true;
+    const btn = $('#btnInsSubmit');
+    if (btn) { btn.disabled = true; btn.innerHTML = icon('clock', 16) + ' AI 解析中…'; }
+    let r = null, err = null;
+    try {
+      r = await api('/api/inspirations', { method: 'POST', body: { text, project_id: ins.hint || '' } });
+    } catch (e) { err = e; }
+    ins.submitting = false;
+
+    if (r) {
+      ins.draft = '';
+      ins.openId = (r.record && r.record.id) || '';
+      if (ins.hint && (state.projects || []).some(p => p.id === ins.hint)) ins.projectId = ins.hint;
+      ins.hint = '';
+      const c = { bug: 0, todo: 0, note: 0 };
+      (r.items || []).forEach(it => { if (c[it.kind] !== undefined) c[it.kind]++; });
+      const parts = [];
+      if (c.bug) parts.push(c.bug + ' 个 Bug');
+      if (c.todo) parts.push(c.todo + ' 条 ToDo');
+      if (c.note) parts.push(c.note + ' 条备注');
+      toast('已归档：' + (parts.join('、') || '归类完成'), 'ok');
+    } else {
+      ins.openId = '';
+      toast('解析失败：' + ((err && err.message) || '未知错误'), 'err');
+    }
+    await refreshAll('inspiration');
+  }
+
+  async function retryInspiration(id, btn) {
+    const ins = state.inspiration;
+    if (!ins.ai || !ins.ai.available) return toast('AI 暂不可用：' + ((ins.ai && ins.ai.reason) || '未配置可用模型'), 'err');
+    if (btn) { btn.disabled = true; btn.innerHTML = icon('clock', 14) + ' 重试中…'; }
+    let r = null, err = null;
+    try { r = await api('/api/inspirations/' + id + '/retry', { method: 'POST', body: {} }); }
+    catch (e) { err = e; }
+    if (r) {
+      ins.openId = id;
+      toast('重试成功：已归档 ' + ((r.items || []).length) + ' 条', 'ok');
+    } else {
+      toast('重试失败：' + ((err && err.message) || '未知错误'), 'err');
+    }
+    await refreshAll('inspiration');
+  }
+
+  /** 在灵感输入框光标/选区处插入换行（Chromium 对 Ctrl/Cmd+Enter 不产生原生换行，需手动插入并同步草稿） */
+  function insertInspirationNewline(ta) {
+    if (!ta) return;
+    if (ta.value.length - (ta.selectionEnd - ta.selectionStart) >= 8000) return; // 不越过输入框上限
+    // 优先走编辑命令：能进入浏览器撤销栈，并自动触发 input 事件同步草稿与字数
+    let inserted = false;
+    try { inserted = document.execCommand('insertText', false, '\n'); } catch (e) { inserted = false; }
+    if (inserted) return;
+    // 兜底：老浏览器不支持 insertText 时直接改值并补发 input
+    const start = ta.selectionStart, end = ta.selectionEnd;
+    ta.setRangeText('\n', start, end, 'end');
+    ta.dispatchEvent(new Event('input', { bubbles: true })); // 让草稿与字数计数同步
   }
 
   // ---------------- 渲染：目标队列 ----------------
@@ -924,8 +1541,8 @@
     $('#qeCancel').onclick = close;
     $('#scrim').onclick = (e) => { if (e.target.id === 'scrim') close(); };
     $('#qeCopy').onclick = async () => {
-      try { await navigator.clipboard.writeText($('#qePrompt').value); toast('提示词已复制到剪贴板', 'ok'); }
-      catch (e) { $('#qePrompt').select(); toast('请按 Ctrl+C 复制', 'info'); }
+      if (await copyText($('#qePrompt').value)) toast('提示词已复制到剪贴板', 'ok');
+      else toast('复制失败，请手动选择提示词复制', 'err');
     };
     $('#qeApply').onclick = async () => {
       const text = ($('#qePaste').value || '').trim();
@@ -2199,22 +2816,29 @@
 
     // 外观
     html += '<div class="glass set-group"><div class="set-title">' + icon('wand', 17) + '外观</div>' +
-      '<div class="set-desc">液态玻璃风格，切换即时生效并自动保存。默认纯黑主题。</div>' +
+      '<div class="set-desc">共 ' + ths.length + ' 套主题，切换即时生效并自动保存。默认「年轮」—— 深松绿、燕麦纸与赭金；其余主题保留给不同场景。</div>' +
       '<div class="theme-grid">';
     const tpv = {
+      perennial: ['#D9A953', '#123C32'],
       oled: ['#7C5CFF', '#2d0a3d'], eyecare: ['#6FB98F', '#2a3020'], cyber: ['#FF2E88', '#00E5FF'],
       midnight: ['#3B82F6', '#1c2a4d'], light: ['#2563EB', '#E8DEFF'], sepia: ['#A16207', '#F2E4D0']
     };
     ths.forEach(t => {
       const c = tpv[t.id] || [t.color, t.color];
+      const previewBg = t.id === 'perennial' ? '#102E27' : (t.id === 'sepia' ? '#F5EFE6' : (t.dark ? '#0d0d12' : '#F2F4F8'));
       html += '<div class="theme-card' + (state.theme === t.id ? ' active' : '') + '" data-theme-pick="' + esc(t.id) + '">' +
-        '<div class="theme-preview" style="background:' + (t.dark ? '#0d0d12' : '#F2F4F8') + ';--tp1:' + c[0] + ';--tp2:' + c[1] + '"></div>' +
+        '<div class="theme-preview" style="background:' + previewBg + ';--tp1:' + c[0] + ';--tp2:' + c[1] + '"></div>' +
         '<div class="theme-name">' + esc(t.name) + (t.dark ? '' : '') + '</div>' +
         '<div class="theme-desc">' + esc(t.desc) + '</div>' +
         (state.theme === t.id ? '<div class="theme-check"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></div>' : '') +
         '</div>';
     });
     html += '</div></div>';
+
+    // 导航标签
+    html += '<div class="glass set-group"><div class="set-title">' + icon('list', 17) + '导航标签</div>' +
+      '<div class="set-desc">开启排序模式后，按住标签上的把手拖动即可调整顺序，点「完成」回到锁定状态。顺序自动保存在服务端设置中，刷新或重新打开控制台后保持。第 1 位栏目是打开控制台时的默认首页，未保存过顺序时默认打开总览。</div>' +
+      '<div class="row-wrap"><button class="btn btn-sm" id="btnNavOrder2" type="button">' + icon(state.navOrderEditing ? 'check' : 'list', 15) + (state.navOrderEditing ? ' 完成排序' : ' 调整标签顺序') + '</button></div></div>';
 
     // 扫描
     html += '<div class="glass set-group"><div class="set-title">' + icon('scan', 17) + '自动扫描</div>' +
@@ -2248,7 +2872,7 @@
       '</div>' +
       '<div class="row mt8" style="flex-wrap:wrap">' +
       '<button class="btn btn-primary btn-sm" id="btnSaveNight">' + icon('save', 15) + ' 保存夜间设置</button>' +
-      '<button class="btn btn-sm" id="btnNightRun2">' + icon('play', 15) + ' 立即模拟夜间执行</button>' +
+      '<button class="btn btn-sm" id="btnNightRun2">' + icon('play', 15) + ' 立即执行</button>' +
       '</div>';
 
     if (state.nightRuns && state.nightRuns.length) {
@@ -2256,7 +2880,7 @@
       state.nightRuns.slice(0, 5).forEach(r => {
         html += '<div class="today-item" style="margin-top:6px">' +
           '<span class="today-dot" style="background:' + (num(r.failed) > 0 ? 'var(--warn)' : 'var(--ok)') + '"></span>' +
-          '<div class="today-main"><div class="today-title">' + esc(r.trigger === 'night' ? '夜间自动' : '手动模拟') + ' · ' + esc(r.started_at) + '</div>' +
+          '<div class="today-main"><div class="today-title">' + esc(r.trigger === 'night' ? '夜间自动' : '立即执行') + ' · ' + esc(r.started_at) + '</div>' +
           '<div class="today-meta"><span>扫描 ' + num(r.scanned_projects) + ' 个项目</span><span>派发 ' + num(r.executed_tasks) + ' 个任务</span>' +
           '<span style="color:var(--ok)">成功 ' + num(r.succeeded) + '</span>' +
           (num(r.failed) > 0 ? '<span style="color:var(--danger)">失败 ' + num(r.failed) + '</span>' : '') +
@@ -2268,7 +2892,7 @@
 
     // AI Harness 探测器（异步填充）
     html += '<div class="glass set-group"><div class="set-title">' + icon('chip', 17) + 'AI Harness 探测器</div>' +
-      '<div class="set-desc"><b>ProjectMonitor 不自己写代码。</b>它负责决定做什么、组装上下文、生成提示词，然后把执行交给本机最强的 AI 编码 Harness —— 这些工具内置的 Agent 循环、上下文压缩、代码库索引与错误恢复远强于自建执行器。下面列出本机已探测到的 Harness，点「选用」即可一键接入。</div>' +
+      '<div class="set-desc"><b>Projennial 不替你写代码，也不替你做决定。</b>它负责记住上下文、把发现变成下一步、组装提示词，然后把执行交给你信赖的 AI 编码 Harness；写回与派发始终由你确认。下面列出本机已探测到的 Harness，点「选用」即可一键接入。</div>' +
       '<div id="harnessBox"><div class="empty">正在探测本机已安装的 AI 编码工具…</div></div>' +
       '</div>';
 
@@ -2313,6 +2937,21 @@
       '<div class="mt16"><div class="field-label">服务器信息</div>' +
       '<div class="muted" style="font-size:12.5px;line-height:1.7;margin-top:6px" id="svcInfo">加载中…</div></div>' +
       '<div class="hint mt8">提示：部署到公网后任何拿到链接的人都能打开页面，请勿在公开页面上填写真实隐私数据。</div>' +
+      '</div>';
+
+    // 关于年轮（品牌手册：根 · 轮 · 回）
+    html += '<div class="glass set-group brand-about">' +
+      '<div class="brand-about-head"><div class="brand-about-mark">' + brandMarkSvg(44) + '</div><div>' +
+      '<div class="brand-about-cn">年轮</div><div class="brand-about-en">PROJENNIAL · PROJECT + PERENNIAL</div></div></div>' +
+      '<div class="brand-about-lead"><b>Projennial（年轮）是给 AI 时代写出来的项目，做长期照料的平台。</b>Projennial = Project + Perennial（多年生）—— 让一个项目，穿过很多年。</div>' +
+      '<div class="brand-about-rings">' +
+      '<div class="brand-ring"><div class="brand-ring-name">根<small>Root</small></div><div class="brand-ring-desc">项目是一段被记住的关系。记住目标、决策与上下文，换模型、换工具、隔一段时间回来，仍能接上。</div></div>' +
+      '<div class="brand-ring"><div class="brand-ring-name">轮<small>Ring</small></div><div class="brand-ring-desc">真正的优化会长成年轮。每次扫描、分析、修复与重构，都是一层积累，而不是一次大爆发。</div></div>' +
+      '<div class="brand-ring"><div class="brand-ring-name">回<small>Return</small></div><div class="brand-ring-desc">可持续的维护是有节律地回来。允许低谷，拒绝内疚；不制造焦虑，不拿打卡催你回来。</div></div>' +
+      '</div>' +
+      '<div class="brand-about-slogan">一瞬间写出来，<br><em>一年年养下去。</em></div>' +
+      '<div class="brand-about-en-slogan">Built in a flash. Kept for years.</div>' +
+      '<div class="brand-about-boundary">AI 提出建议，由你保有决定权。当前版本是本地优先、单操作者使用的项目长期维护控制台：派发默认手动，不保证 AI 建议正确；「社区接力」是未来愿景，尚未上线。</div>' +
       '</div>';
 
     renderInto(host, html);
@@ -2863,12 +3502,15 @@
 
   // ---------------- 抽屉：任务执行面板 ----------------
   async function openTaskDrawer(taskId) {
+    stopDshStatusPolling();
     const t = (state.tasks || []).find(x => x.id === taskId) ||
       ((await api('/api/tasks').catch(() => [])) || []).find(x => x.id === taskId);
     if (!t) return toast('任务不存在', 'err');
     const proj = (state.projects || []).find(p => p.id === t.project_id) || {};
     state.detail = t;
     state.promptState = { style: 'continue', prompt: '', result: null };
+    // DSH 抽屉内走「原窗口任务」；独立桌面 / 命令行版继续使用原有派发通道（manual / cli / api）。
+    const inDsh = dshBridgeNested();
 
     const html = '<div class="scrim" id="dscrim" style="justify-content:flex-end;padding:0">' +
       '<div class="drawer" id="drawer">' +
@@ -2891,17 +3533,18 @@
       '<textarea class="prompt-box" id="promptBox" readonly>正在生成…</textarea>' +
       '<div class="row mt8" style="flex-wrap:wrap">' +
       '<button class="btn btn-sm" id="btnCopyPrompt">' + icon('copy', 15) + ' 复制提示词</button>' +
-      '<select class="select" id="chSelect" style="width:auto;font-size:14px">' + chanOpts(state.settings.dispatch_channel || 'manual') + '</select>' +
-      '<button class="btn btn-primary btn-sm" id="btnDispatch">' + icon('play', 15) + ' 执行</button>' +
+      (inDsh
+        ? '<span class="pill pill-accent" title="在 DSH 原窗口里执行，不在 Projennial 内直接运行">' + icon('chip', 15) + ' DSH 任务窗口</span>' +
+          '<button class="btn btn-primary btn-sm" id="btnDispatch">' + icon('play', 15) + ' 在 DSH 中执行</button>'
+        : '<select class="select" id="chSelect" style="width:auto;font-size:14px">' + chanOpts((state.settings || {}).dispatch_channel || 'manual') + '</select>' +
+          '<button class="btn btn-primary btn-sm" id="btnDispatch">' + icon('play', 15) + ' 执行</button>') +
       '</div>' +
-      '<div class="hint mt8">「执行」会按所选通道真正派发。默认「仅生成提示词」不做任何外部调用；命令行与 API 通道需在设置中配置后才会真正执行。</div>' +
+      (inDsh
+        ? '<div class="hint mt8">「执行」会在本项目对应的 DSH 工作区中新建/唤醒任务窗口并发送提示词；Projennial 只记录和展示状态，不在插件内直接执行。</div>'
+        : '<div class="hint mt8">「执行」会按所选通道真正派发。默认「仅生成提示词」不做任何外部调用；命令行与 API 通道需在设置中配置后才会真正执行。</div>') +
 
       '<div id="resultArea"></div>' +
-
-      (t.session_id ? '<div class="card-head mt16">' + icon('chip', 17) + '<span class="card-title">Harness 会话</span><span class="spacer"></span>' +
-        '<button class="btn btn-sm" id="btnCopySession">' + icon('copy', 15) + ' 复制会话 ID</button></div>' +
-        '<div class="result-box">' + esc(t.session_id) + '</div>' +
-        '<div class="hint mt8">这是 Harness 侧的会话 ID。Zcode 的任务列表按项目目录归类，可在对应工作区下找到本次执行；需要接着上次继续时，把它作为 --resume 的参数即可。</div>' : '') +
+      '<div id="dshTaskBlock"></div>' +
 
       (t.last_result ? '<div class="card-head mt16">' + icon('clock', 17) + '<span class="card-title">上次执行结果</span><span class="spacer"></span>' +
         '<button class="btn btn-sm" id="btnWriteBack">' + icon('save', 15) + ' 写回下一步计划</button></div>' +
@@ -2915,7 +3558,7 @@
       '</div></div>';
     $('#drawerHost').innerHTML = html;
 
-    const close = () => { $('#drawerHost').innerHTML = ''; };
+    const close = () => { stopDshStatusPolling(); $('#drawerHost').innerHTML = ''; };
     $('#dClose').onclick = close;
     $('#dscrim').onclick = (e) => { if (e.target.id === 'dscrim') close(); };
 
@@ -2941,63 +3584,152 @@
 
     $('#btnCopyPrompt').onclick = async () => {
       const txt = $('#promptBox').value;
-      try {
-        await navigator.clipboard.writeText(txt);
-        toast('提示词已复制到剪贴板', 'ok');
-      } catch (e) {
-        $('#promptBox').removeAttribute('readonly');
+      if (await copyText(txt)) {
+        toast('已复制到剪贴板', 'ok');
+      } else {
+        $('#promptBox').focus();
         $('#promptBox').select();
-        toast('请按 Ctrl+C 复制', 'info');
+        toast('复制失败，请手动选择提示词复制', 'err');
       }
     };
 
-    const btnCopySession = $('#btnCopySession');
-    if (btnCopySession) btnCopySession.onclick = async () => {
+    function paintDshStatus(st) {
+      const el = $('#dshSessionStatus');
+      if (!el) return;
+      if (!st || !st.ok) { el.innerHTML = '状态查询失败：' + esc((st && st.error) || '未知错误'); return; }
+      if (!st.exists) { el.innerHTML = '<span class="pill pill-danger">未找到</span> DSH 中已没有这个会话（可能已被移除）'; return; }
+      if (st.running) { el.innerHTML = '<span class="pill pill-ok">运行中</span> DSH 任务窗口正在执行…'; return; }
+      if (st.blank) { el.innerHTML = '<span class="pill">已打开</span> 尚未开始执行'; return; }
+      if (st.lastAgentError) { el.innerHTML = '<span class="pill pill-danger">出错</span> ' + esc(st.lastAgentError) + '（当前空闲）'; return; }
+      if (st.promptError) { el.innerHTML = '<span class="pill pill-danger">提交出错</span> ' + esc(st.promptError); return; }
+      el.innerHTML = '<span class="pill pill-info">空闲</span> 本轮执行已结束（状态来自 DSH 任务窗口）';
+    }
+    async function refreshDshStatus() {
+      if (!t.session_id) return;
       try {
-        await navigator.clipboard.writeText(String(t.session_id || ''));
-        toast('会话 ID 已复制到剪贴板', 'ok');
-      } catch (e) {
-        toast('复制失败，请手动选中文本复制', 'info');
-      }
-    };
+        const st = await dshBridgeRequest('pm:session-status', { sessionId: t.session_id }, 'pm:session-status-result', 4000);
+        paintDshStatus(st);
+      } catch (e) { paintDshStatus({ ok: false, error: e.message || String(e) }); }
+    }
+    function renderDshTaskBlock() {
+      const host = $('#dshTaskBlock');
+      if (!host) return;
+      if (!t.session_id) { host.innerHTML = ''; return; }
+      const nested = dshBridgeNested();
+      host.innerHTML = '<div class="card-head mt16">' + icon('chip', 17) + '<span class="card-title">' + (nested ? 'DSH 任务窗口' : 'Harness 会话') + '</span><span class="spacer"></span>' +
+        (nested ? '<button class="btn btn-sm" id="btnGoTask">' + icon('play', 15) + ' 切回任务窗口</button>' : '') +
+        '<button class="btn btn-sm" id="btnCopySession">' + icon('copy', 15) + ' 复制会话 ID</button></div>' +
+        '<div class="result-box">' + esc(t.session_id) + '</div>' +
+        (nested ? '<div class="hint mt8" id="dshSessionStatus">正在查询 DSH 会话状态…</div>'
+          : '<div class="hint mt8">这是 Harness 侧的会话 ID。需要接着上次继续时，把它作为 --resume 的参数即可。</div>');
+      $('#btnCopySession').onclick = async () => {
+        if (await copyText(String(t.session_id || ''))) toast('会话 ID 已复制到剪贴板', 'ok');
+        else toast('复制失败，请手动选中文本复制', 'info');
+      };
+      if (!nested) return;
+      $('#btnGoTask').onclick = async () => {
+        try {
+          const r = await dshBridgeRequest('pm:open-session', { sessionId: t.session_id }, 'pm:open-session-result', 5000);
+          if (!r.ok) throw new Error(r.error || '切换失败');
+          try { window.top.postMessage({ source: DSH_BRIDGE_SOURCE, type: 'pm:collapse-drawer' }, '*'); } catch (e) { }
+        } catch (e) { toast('切换失败：' + e.message, 'err'); }
+      };
+      stopDshStatusPolling();
+      refreshDshStatus();
+      dshStatusTimer = setInterval(refreshDshStatus, 5000);
+    }
+    renderDshTaskBlock();
 
     $('#btnDispatch').onclick = async () => {
       const btn = $('#btnDispatch');
-      // 派发可能跑几十秒，期间抽屉可能被 ESC / 点遮罩关掉（close() 清空 #drawerHost）。
-      // 把要写的节点在 await 之前抓在手里：关掉后它们只是脱离文档，赋值安全且无副作用；
-      // 若用 $() 在 await 之后再取，拿到 null 会 TypeError，且异常会顺着 catch 再抛一次 ——
-      // 表现为「服务端其实执行成功，界面却零反馈、数据也不刷新」。
-      const ra = $('#resultArea');
-      btn.disabled = true; btn.textContent = '执行中…';
-      ra.innerHTML = '<div class="card-head mt16">' + icon('play', 17) + '<span class="card-title">执行结果</span></div>' +
-        '<div class="result-box">执行中，请稍候…</div>';
+      if (btn.disabled) return;
+      const area = $('#resultArea');
+
+      if (!inDsh) {
+        // 独立版（桌面 / 命令行 / 浏览器）：按设置的通道走服务端派发。
+        // 派发可能跑几十秒，期间抽屉可能被 ESC / 点遮罩关掉（close() 清空 #drawerHost）。
+        // 把要写的节点在 await 之前抓在手里：关掉后它们只是脱离文档，赋值安全且无副作用。
+        btn.disabled = true; btn.textContent = '执行中…';
+        area.innerHTML = '<div class="card-head mt16">' + icon('play', 17) + '<span class="card-title">执行结果</span></div>' +
+          '<div class="result-box">执行中，请稍候…</div>';
+        try {
+          const sel = $('#chSelect');
+          const channel = sel ? sel.value : ((state.settings || {}).dispatch_channel || 'manual');
+          const r = await api('/api/tasks/' + t.id + '/dispatch', {
+            method: 'POST', body: { style: state.promptState.style, channel }
+          });
+          state.promptState.result = r.result;
+          // 派发接口会回传更新后的任务，同步会话 ID 以便本次抽屉内直接可见
+          if (r.task && r.task.session_id) t.session_id = r.task.session_id;
+          const okk = r.result && r.result.ok;
+          area.innerHTML = '<div class="card-head mt16">' + icon(okk ? 'check' : 'alert', 17) +
+            '<span class="card-title">执行结果</span><span class="spacer"></span>' +
+            '<span class="pill ' + (okk ? 'pill-ok' : 'pill-danger') + '">' + (okk ? '成功' : '失败') + '</span>' +
+            '<span class="pill">' + esc(r.result.channel) + ' · ' + Math.round((r.result.durationMs || 0) / 1000) + 's</span>' +
+            (r.result.sessionId ? '<span class="pill pill-accent">会话 ' + esc(r.result.sessionId) + '</span>' : '') +
+            '</div>' +
+            '<div class="result-box">' + esc(okk ? (r.result.output || '（无输出）') : (r.result.error || '未知错误')) + '</div>' +
+            (okk ? '<div class="row mt8"><button class="btn btn-sm" id="btnWriteBack2">' + icon('save', 15) + ' 把结果写回下一步计划</button></div>' : '');
+          toast(okk ? '执行成功' : '执行失败', okk ? 'ok' : 'err');
+          const wb2 = $('#btnWriteBack2');
+          if (wb2) wb2.onclick = () => writeBack(r.result);
+          refreshAll();
+        } catch (e) {
+          area.innerHTML = '<div class="result-box" style="color:var(--danger)">派发失败：' + esc(e.message) + '</div>';
+          toast('派发失败：' + e.message, 'err');
+        } finally {
+          btn.disabled = false; btn.innerHTML = icon('play', 15) + ' 执行';
+        }
+        return;
+      }
+
+      // DSH 抽屉内：只唤醒原 DSH 窗口中的任务，不在内嵌页里直接执行。
+      btn.disabled = true; btn.textContent = '正在打开 DSH 任务窗口…';
+      const promptBox = $('#promptBox');
+      area.innerHTML = '<div class="card-head mt16">' + icon('play', 17) + '<span class="card-title">DSH 任务窗口</span></div>' +
+        '<div class="result-box">正在定位工作区并打开任务…</div>';
       try {
-        const r = await api('/api/tasks/' + t.id + '/dispatch', {
-          method: 'POST',
-          body: { style: state.promptState.style, channel: $('#chSelect').value }
+        // 1) 只读：服务端给出提示词、项目目录和能定位到的 DSH 工作区（不派发、不执行）
+        const target = await api('/api/tasks/' + t.id + '/dsh-target', {
+          method: 'POST', body: { style: state.promptState.style }
         });
-        state.promptState.result = r.result;
-        // 派发接口会回传更新后的任务，同步会话 ID 以便本次抽屉内直接可见
-        if (r.task && r.task.session_id) t.session_id = r.task.session_id;
-        const okk = r.result && r.result.ok;
-        ra.innerHTML = '<div class="card-head mt16">' + icon(okk ? 'check' : 'alert', 17) +
-          '<span class="card-title">执行结果</span><span class="spacer"></span>' +
-          '<span class="pill ' + (okk ? 'pill-ok' : 'pill-danger') + '">' + (okk ? '成功' : '失败') + '</span>' +
-          '<span class="pill">' + esc(r.result.channel) + ' · ' + Math.round((r.result.durationMs || 0) / 1000) + 's</span>' +
-          (r.result.sessionId ? '<span class="pill pill-accent">会话 ' + esc(r.result.sessionId) + '</span>' : '') +
-          '</div>' +
-          '<div class="result-box">' + esc(okk ? (r.result.output || '（无输出）') : (r.result.error || '未知错误')) + '</div>' +
-          (okk ? '<div class="row mt8"><button class="btn btn-sm" id="btnWriteBack2">' + icon('save', 15) + ' 把结果写回下一步计划</button></div>' : '');
-        toast(okk ? '执行成功' : '执行失败', okk ? 'ok' : 'err');
-        const wb2 = $('#btnWriteBack2');
-        if (wb2) wb2.onclick = () => writeBack(r.result);
+        if (!target.available) throw new Error(target.error || '当前不在 DSH 插件里运行，无法唤醒 DSH 任务窗口；请从 DSH 侧栏的 Projennial 年轮抽屉中执行');
+        if (target.error) throw new Error(target.error);
+        state.promptState.prompt = target.prompt || state.promptState.prompt;
+        if (promptBox) promptBox.value = state.promptState.prompt || '';
+        // 2) 让 DSH 窗口在正确工作区创建/唤醒任务、切过去并提交提示词
+        const res = await dshBridgeRequest('pm:wake-task', {
+          taskId: t.id, title: t.title || '', prompt: target.prompt || '',
+          folderPath: target.folderPath || (proj && proj.folder_path) || '',
+          projectName: (proj && proj.name) || '', sessionId: t.session_id || '',
+          workspace: target.workspace || null
+        }, 'pm:wake-result', 60000);
+        if (!res.ok) throw new Error(res.error || 'DSH 任务窗口没有接受这次执行');
+        // 3) Projennial 只回写状态与关联的 DSH 会话，不在这里执行任务
+        const patch = { session_id: res.sessionId, last_run_at: dshNowStr(), run_count: num(t.run_count) + 1 };
+        if (t.status === 'todo') patch.status = 'doing';
+        let fresh = null;
+        try { fresh = await api('/api/tasks/' + t.id, { method: 'PUT', body: patch }); }
+        catch (e) { throw new Error('DSH 任务窗口已启动（会话 ' + res.sessionId + '），但回写 Projennial 状态失败：' + e.message); }
+        Object.assign(t, fresh || patch);
+        const row = (state.tasks || []).find(x => x.id === t.id);
+        if (row) Object.assign(row, t);
+        const wsText = (res.workspaceTitle || 'DSH 工作区') + (res.workspacePath ? ' · ' + res.workspacePath : '');
+        area.innerHTML = '<div class="card-head mt16">' + icon('check', 17) +
+          '<span class="card-title">DSH 任务窗口</span><span class="spacer"></span>' +
+          '<span class="pill pill-ok">已打开</span>' +
+          (res.reusedSession ? '<span class="pill">唤醒已有任务</span>' : '') +
+          (res.alreadyRunning ? '<span class="pill pill-info">运行中</span>' : '') + '</div>' +
+        '<div class="result-box">' + esc(wsText + '\n会话 ' + res.sessionId + '\n任务已在原 DSH 窗口中运行；Projennial 只展示状态与结果。') + '</div>';
+        renderDshTaskBlock();
         refreshAll();
+        // 收起 PM 浮层，露出原 DSH 窗口里的任务对话；右缘拉杆可随时拉回查看状态
+        try { window.top.postMessage({ source: DSH_BRIDGE_SOURCE, type: 'pm:collapse-drawer' }, '*'); } catch (e) { }
       } catch (e) {
-        // 同样写回 await 前抓到的 ra：抽屉已关时它脱离文档，不会因 null 再抛一次
-        ra.innerHTML = '<div class="result-box" style="color:var(--danger)">派发失败：' + esc(e.message) + '</div>';
-        toast('派发失败：' + e.message, 'err');
+        area.innerHTML = '<div class="result-box" style="color:var(--danger)">未启动：' + esc(e.message || String(e)) + '</div>';
+        toast('执行失败：' + (e.message || String(e)), 'err');
       } finally {
-        btn.disabled = false; btn.innerHTML = icon('play', 15) + ' 执行';
+        btn.disabled = false; btn.innerHTML = icon('play', 15) + ' 在 DSH 中执行';
       }
     };
 
@@ -3046,8 +3778,8 @@
   // ---------------- 事件绑定（统一委托）----------------
   function bindEvents() {
     // 导航
-    $$('.nav-item').forEach(n => n.addEventListener('click', () => switchView(n.dataset.view)));
-    $$('.tab-item').forEach(n => n.addEventListener('click', () => switchView(n.dataset.view)));
+    $$('.nav-item').forEach(n => n.addEventListener('click', () => { if (!state.navOrderEditing) { userPickedView = true; switchView(n.dataset.view); } }));
+    $$('.tab-item').forEach(n => n.addEventListener('click', () => { if (!state.navOrderEditing) { userPickedView = true; switchView(n.dataset.view); } }));
 
     // 全局点击委托
     document.addEventListener('click', async (e) => {
@@ -3151,6 +3883,10 @@
       const memItem = el('[data-mem-item]');
       if (memItem) { openMemoryDrawer(memItem.getAttribute('data-mem-item')); return; }
 
+      // 调整导航标签顺序
+      if (el('#btnNavOrder') || el('#btnNavOrder2')) { setNavOrderEditing(!state.navOrderEditing); return; }
+      if (el('#btnNavOrderDone') || el('#btnNavOrderDone2')) { setNavOrderEditing(false); return; }
+      if (el('#btnNavOrderReset')) { resetNavOrder(); return; }
       // 扫描目录导入（指定总目录，发现旗下子项目）
       if (el('[data-discover]')) { openDiscoverModal(); return; }
       // 新增项目
@@ -3213,14 +3949,8 @@
       }
       // 架构分析：复制提示词
       if (el('#btnArchCopyPrompt')) {
-        try {
-          await navigator.clipboard.writeText(state.architecture.prompt || '');
-          toast('提示词已复制', 'ok');
-        } catch (err) {
-          const t = $('#archPromptText');
-          if (t) { const r = document.createRange(); r.selectNodeContents(t); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); }
-          toast('复制失败，请手动全选复制', 'err');
-        }
+        if (await copyText(state.architecture.prompt || '')) toast('提示词已复制到剪贴板', 'ok');
+        else toast('复制失败，请手动选择提示词复制', 'err');
         return;
       }
       // 架构分析：展开 / 收起 AI 原文
@@ -3261,14 +3991,8 @@
       }
       // 项目分析：复制提示词
       if (el('#btnAnCopyPrompt')) {
-        try {
-          await navigator.clipboard.writeText(state.analysis.prompt || '');
-          toast('提示词已复制', 'ok');
-        } catch (err) {
-          const t = $('#anPromptText');
-          if (t) { const r = document.createRange(); r.selectNodeContents(t); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); }
-          toast('复制失败，请手动全选复制', 'err');
-        }
+        if (await copyText(state.analysis.prompt || '')) toast('提示词已复制到剪贴板', 'ok');
+        else toast('复制失败，请手动选择提示词复制', 'err');
         return;
       }
       // 项目分析：展开 / 收起 AI 原文
@@ -3408,6 +4132,27 @@
       // 打开任务
       const ot = el('[data-open-task]');
       if (ot) { openTaskDrawer(ot.dataset.openTask); return; }
+      // 灵感捕捉：提交 / 分类切换 / 重试 / 打开任务 / 删除备注
+      if (el('#btnInsSubmit')) { submitInspiration(); return; }
+      const insTab = el('[data-ins-tab]');
+      if (insTab) { state.inspiration.tab = insTab.getAttribute('data-ins-tab'); renderInspiration(); return; }
+      const insRetry = el('[data-ins-retry]');
+      if (insRetry) { retryInspiration(insRetry.getAttribute('data-ins-retry'), insRetry); return; }
+      const insGo = el('[data-ins-gotask]');
+      if (insGo) { openTaskDrawer(insGo.getAttribute('data-ins-gotask')); return; }
+      const insDel = el('[data-ins-delnote]');
+      if (insDel) {
+        const note = (state.inspiration.notes || []).find(n => n.id === insDel.getAttribute('data-ins-delnote'));
+        if (!note) return;
+        confirmModal('删除备注', '确定删除备注「<b>' + esc(note.title) + '</b>」吗？<br><br>备注会从项目归档中移除；灵感捕捉记录仍保留，并标记目标已删除。', async () => {
+          try {
+            await api('/api/notes/' + note.id, { method: 'DELETE' });
+            toast('备注已删除', 'ok');
+            refreshAll('inspiration');
+          } catch (err) { toast('删除失败：' + err.message, 'err'); }
+        }, '确定删除');
+        return;
+      }
       // 目标队列：添加功能 / AI 评估 / 卡片操作 / 复制开发提示词
       if (el('#btnQueueAdd')) {
         const title = $('#qNewTitle') ? $('#qNewTitle').value : '';
@@ -3427,8 +4172,8 @@
       if (qcp) {
         const qit = (state.queue || []).find(q => q.id === qcp.getAttribute('data-qcopy'));
         if (qit) {
-          try { await navigator.clipboard.writeText(qit.dev_prompt || ''); toast('开发提示词已复制到剪贴板', 'ok'); }
-          catch (err) { toast('复制失败，请手动选择', 'err'); }
+          if (await copyText(qit.dev_prompt || '')) toast('开发提示词已复制到剪贴板', 'ok');
+          else toast('复制失败，请手动选择提示词复制', 'err');
         }
         return;
       }
@@ -3446,7 +4191,7 @@
         try {
           const r = await api('/api/night/run', { method: 'POST' });
           const rec = r.record || {};
-          toast('夜间轮次完成：扫描 ' + rec.scanned_projects + ' 个项目，成功 ' + rec.succeeded + '、失败 ' + rec.failed, 'ok');
+          toast('立即执行完成：扫描 ' + rec.scanned_projects + ' 个项目，执行 ' + rec.executed_tasks + ' 个任务，成功 ' + rec.succeeded + '、失败 ' + rec.failed, 'ok');
           refreshAll();
         } catch (err) { toast('执行失败：' + err.message, 'err'); }
         finally { btn.disabled = false; btn.innerHTML = old; }
@@ -3564,7 +4309,7 @@
           const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
           const a = document.createElement('a');
           a.href = URL.createObjectURL(blob);
-          a.download = 'ProjectMonitor-backup-' + todayStr() + '.json';
+          a.download = 'Projennial-backup-' + todayStr() + '.json';
           a.click();
           setTimeout(() => URL.revokeObjectURL(a.href), 1000);
           toast('备份已导出', 'ok');
@@ -3626,6 +4371,12 @@
         memTimer = setTimeout(() => { state.memory.libQ = val; renderMemory(); }, 250);
         return;
       }
+      if (id === 'insText') {
+        state.inspiration.draft = e.target.value;
+        const cnt = $('#insCount');
+        if (cnt) cnt.textContent = e.target.value.length + ' / 8000';
+        return;
+      }
       if (id === 'fProjectKw' || id === 'fCommitQ' || id === 'fCommitAuthor') {
         clearTimeout(timer);
         const val = e.target.value;
@@ -3667,11 +4418,26 @@
         state.analysis.prompt = '';
         refreshAll('analysis');
       }
+      if (id === 'insHint') state.inspiration.hint = e.target.value;
+      if (id === 'insProject') { state.inspiration.projectId = e.target.value; renderInspiration(); }
     });
 
-    // ESC 关闭
+    // 灵感输入框：Enter 提交，Ctrl/Cmd + Enter 插入换行；ESC 关闭
     document.addEventListener('keydown', (e) => {
+      if (e.target && e.target.id === 'insText' && e.key === 'Enter') {
+        if (e.isComposing || e.keyCode === 229) return; // 输入法选词中，回车只确认候选
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          insertInspirationNewline(e.target);
+          return;
+        }
+        if (e.shiftKey || e.altKey) return; // Shift/Alt + Enter 保留浏览器原生换行，不提交
+        e.preventDefault();
+        submitInspiration();
+        return;
+      }
       if (e.key === 'Escape') {
+        if (state.navOrderEditing) { setNavOrderEditing(false); return; }
         if ($('#drawerHost').innerHTML) $('#drawerHost').innerHTML = '';
         if ($('#modalHost').innerHTML) $('#modalHost').innerHTML = '';
       }
@@ -3679,12 +4445,16 @@
   }
 
   // ---------------- 主题 ----------------
+  const THEME_META_COLORS = {
+    perennial: '#102E27', oled: '#000000', eyecare: '#1A1F1C', cyber: '#0A0616',
+    midnight: '#0B1220', light: '#F2F4F8', sepia: '#F5EFE6'
+  };
   function applyTheme(id, persist) {
     state.theme = id;
     document.documentElement.setAttribute('data-theme', id);
     try { localStorage.setItem('pm_theme', id); } catch (e) { }
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', id === 'light' ? '#F2F4F8' : id === 'sepia' ? '#F5EFE6' : '#000000');
+    if (meta) meta.setAttribute('content', THEME_META_COLORS[id] || '#102E27');
     if (persist) {
       api('/api/settings', { method: 'POST', body: { theme: id } }).then(() => {
         toast('已切换到「' + themeName(id) + '」主题', 'ok');
@@ -3702,16 +4472,33 @@
     // 先应用本地缓存主题，避免闪烁
     let cached = null;
     try { cached = localStorage.getItem('pm_theme'); } catch (e) { }
-    if (cached) { state.theme = cached; document.documentElement.setAttribute('data-theme', cached); }
+    if (cached) {
+      state.theme = cached; document.documentElement.setAttribute('data-theme', cached);
+      const metaCached = document.querySelector('meta[name="theme-color"]');
+      if (metaCached) metaCached.setAttribute('content', THEME_META_COLORS[cached] || '#102E27');
+    }
+    // 导航顺序同样先用本地缓存，随后以服务端 settings.nav_order 为准
+    let cachedNav = null;
+    try { cachedNav = localStorage.getItem('pm_nav_order'); } catch (e) { }
+    if (cachedNav) applyNavOrder(cachedNav);
 
     // URL 参数：便于无交互场景定位视图与主题（不污染主流程）
     const qp = new URLSearchParams(location.search);
     const urlView = qp.get('view');
     const urlTheme = qp.get('theme');
-    if (urlView && ['dashboard', 'projects', 'commits', 'tasks', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'settings'].indexOf(urlView) >= 0) state.view = urlView;
-    if (urlTheme) { state.theme = urlTheme; document.documentElement.setAttribute('data-theme', urlTheme); }
+    const urlViewValid = !!urlView && DEFAULT_NAV_ORDER.indexOf(urlView) >= 0;
+    // 默认落地页跟随导航顺序的第 1 位（未保存顺序 → 总览）；显式 ?view= 优先
+    state.view = urlViewValid ? urlView : landingViewFor(cachedNav);
+    if (urlTheme) {
+      state.theme = urlTheme; document.documentElement.setAttribute('data-theme', urlTheme);
+      const metaUrl = document.querySelector('meta[name="theme-color"]');
+      if (metaUrl) metaUrl.setAttribute('content', THEME_META_COLORS[urlTheme] || '#102E27');
+    }
 
+    initNavGrips();
     bindEvents();
+    // 首屏先用缓存里的顺序定位视图（只切高亮与显隐，不拉数据），bootstrap 返回后再以服务端为准
+    applyViewChrome(state.view);
 
     try {
       const b = await api('/api/bootstrap');
@@ -3719,13 +4506,43 @@
       state.settings = b.settings || {};
       state.cap = b.cap || {};
       if (!cached && !urlTheme && state.settings.theme) applyTheme(state.settings.theme, false);
+      // 服务端值为准：有顺序用顺序；空 = 未设置（默认顺序，落地总览），同时清掉陈旧缓存
+      if (state.settings.nav_order) {
+        applyNavOrder(state.settings.nav_order);
+        cacheNavOrder();
+      } else {
+        applyNavOrder(DEFAULT_NAV_ORDER);
+        clearCachedNavOrder();
+      }
+      // 未显式指定 ?view=、且加载期间用户没手动切页时，首屏落在当前顺序的第 1 位
+      if (!urlViewValid && !userPickedView) state.view = landingViewFor(state.settings.nav_order);
     } catch (e) {
       setOnline(false);
       toast('无法连接本地服务，请确认已启动 node server/server.js', 'err');
     }
+    // 加载期间用户已经点过导航：那次点击已切换视图并拉取数据，不再重复切换
+    if (userPickedView) return;
     // 切到目标视图（触发 .hide 切换与 nav/tab active 状态）
     switchView(state.view);
   }
+
+  // 用户活动回传：DSH 悬浮窗据此重置「无操作自动隐藏」计时。
+  // 只在 PM 被嵌进 DSH 抽屉时（两层 iframe）启用；直接打开 / 桌面端不发任何广播。
+  (function reportActivityToDsh() {
+    if (!dshBridgeNested()) return;
+    let last = 0;
+    const report = () => {
+      const now = Date.now();
+      if (now - last < 300) return;
+      last = now;
+      try {
+        window.top.postMessage({ source: DSH_BRIDGE_SOURCE, type: 'pm:activity' }, '*');
+      } catch (e) { }
+    };
+    ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'scroll'].forEach((name) => {
+      window.addEventListener(name, report, { capture: true, passive: true });
+    });
+  })();
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
