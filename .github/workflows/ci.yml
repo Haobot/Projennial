@@ -25,6 +25,8 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: 26
+      - name: Sync embedded DSH plugin files
+        run: node tools/sync-dsh-plugin.js
       - name: Run brand check
         run: node tests/brand-check.js
       - name: Run DSH plugin smoke test
