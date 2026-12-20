@@ -18,6 +18,7 @@
     "test:inspiration": "node tests/inspiration-unit.js",
     "test:copy-prompt": "node tests/copy-prompt-e2e.js",
     "test:brand": "node tests/brand-check.js",
+    "test:site": "node tests/site-check.js",
     "dsh:sync": "node tools/sync-dsh-plugin.js",
     "desktop": "electron .",
     "dist": "electron-builder --win nsis --x64",

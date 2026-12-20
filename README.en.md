@@ -24,6 +24,8 @@ AI makes “writing it” faster and faster. Projennial cares about the many yea
 
 > **Rename note (2026-12)**: This project was originally named ProjectMonitor and is now officially renamed **Projennial · 年轮**. Interface copy, icons and themes, installers, the DeepSeek Harness plugin, and documentation have all been updated to match the brand. Some stable internal technical identifiers (the `/pm` route, `pm_*` local cache keys, `pm:*` IPC / postMessage channels, and `PM_*` test environment variables) are retained for compatibility with old bookmarks, old configurations, and existing tests; they are not shown to users.
 
+> 🌐 **Landing & downloads:** [dl.davenger.cloud/projennial/](https://dl.davenger.cloud/projennial/) — Windows / macOS desktop app and the DeepSeek Harness plugin. Served from Tencent Cloud COS in China, with GitHub Releases as the mirror.
+
 ---
 
 ## Quick Start

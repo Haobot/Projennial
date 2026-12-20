@@ -1,0 +1,821 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Projennial · 年轮 — 一瞬间写出来，一年年养下去</title>
+<meta name="description" content="Projennial · 年轮是给 AI 时代写出来的项目做长期照料的平台。下载 Windows / macOS 桌面版与 DeepSeek Harness 插件：国内腾讯云 COS 直出，GitHub 备源。">
+<link rel="canonical" href="https://dl.davenger.cloud/projennial/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://dl.davenger.cloud/projennial/">
+<meta property="og:title" content="Projennial · 年轮 — 一瞬间写出来，一年年养下去">
+<meta property="og:description" content="给 AI 时代写出来的项目，做长期照料的平台。Windows / macOS 桌面版、DeepSeek Harness 插件免费下载。">
+<meta property="og:image" content="https://dl.davenger.cloud/projennial/assets/og.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:site_name" content="Projennial · 年轮">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Projennial · 年轮 — 一瞬间写出来，一年年养下去">
+<meta name="twitter:description" content="给 AI 时代写出来的项目，做长期照料的平台。Windows / macOS 桌面版、DeepSeek Harness 插件免费下载。">
+<meta name="twitter:image" content="https://dl.davenger.cloud/projennial/assets/og.jpg">
+<meta name="theme-color" content="#0b221d">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="icon" href="assets/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="preload" as="image" href="assets/screen-dashboard.webp">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Projennial · 年轮",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Windows, macOS",
+  "softwareVersion": "2.0.1",
+  "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+  "url": "https://dl.davenger.cloud/projennial/",
+  "downloadUrl": "https://dl.davenger.cloud/projennial/",
+  "sameAs": "https://github.com/Haobot/Projennial",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "CNY" }
+}
+</script>
+<style>
+/* ══════════════════════════════════════════════════════════════
+   Projennial · 年轮 — 介绍与下载页
+   无外部字体、无 CDN、无框架。全文与样式同在一个文件里。
+   ══════════════════════════════════════════════════════════════ */
+:root {
+  --bg: #0b221d;
+  --bg-deep: #081a16;
+  --bg-soft: #102e27;
+  --surface: #123a31;
+  --line: rgba(244, 236, 216, .13);
+  --line-strong: rgba(244, 236, 216, .24);
+  --text: #f4eddc;
+  --muted: #a9bcb0;
+  --dim: #7d998a;
+  --ochre: #e2ae58;
+  --ochre-hi: #f5cd86;
+  --moss: #a9c685;
+  --clay: #d96f52;
+  --serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  --sans: "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Courier New", monospace;
+  --wrap: 1160px;
+  --radius: 20px;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 84px; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 16.5px;
+  line-height: 1.78;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow-x: hidden;
+}
+body::before {
+  content: "";
+  position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(1100px 600px at 88% -8%, rgba(226, 174, 88, .12), transparent 68%),
+    radial-gradient(1000px 700px at -8% 16%, rgba(169, 198, 133, .08), transparent 68%),
+    var(--bg);
+}
+::selection { background: var(--ochre); color: #10211b; }
+a { color: var(--moss); text-decoration: none; }
+a:hover { color: var(--ochre-hi); }
+img { max-width: 100%; height: auto; }
+h1, h2, h3 { margin: 0; line-height: 1.24; }
+p { margin: 0; }
+ul, ol { margin: 0; padding: 0; }
+code, pre { font-family: var(--mono); }
+:focus-visible { outline: 2px solid var(--ochre); outline-offset: 3px; border-radius: 4px; }
+
+.wrap { width: 100%; max-width: calc(var(--wrap) + 48px); margin-inline: auto; padding-inline: 24px; }
+.skip { position: absolute; left: 12px; top: -60px; background: var(--ochre); color: #10211b; padding: 8px 14px; border-radius: 8px; z-index: 100; font-weight: 700; }
+.skip:focus { top: 12px; }
+
+/* ── 顶栏 ─────────────────────────────────────────────────── */
+.topbar { position: sticky; top: 0; z-index: 60; background: rgba(11, 34, 29, .86); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-bottom: 1px solid rgba(244, 236, 216, .08); }
+.topbar-inner { display: flex; align-items: center; justify-content: space-between; gap: 20px; height: 66px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; color: var(--text); white-space: nowrap; }
+.brand:hover { color: var(--text); }
+.brand svg { width: 32px; height: 32px; flex: none; }
+.brand-word { font-family: var(--serif); font-size: 1.2rem; letter-spacing: .01em; }
+.brand-cn { font-family: var(--sans); font-size: .72rem; color: var(--moss); margin-left: 6px; letter-spacing: .14em; }
+.nav-links { display: flex; align-items: center; gap: 24px; font-size: .9rem; }
+.nav-links a { color: var(--muted); }
+.nav-links a:hover { color: var(--text); }
+.nav-cta { border: 1px solid rgba(226, 174, 88, .55); color: var(--ochre); border-radius: 999px; padding: 6px 15px; font-size: .82rem; font-weight: 600; white-space: nowrap; }
+.nav-cta:hover { background: var(--ochre); color: #12211b; }
+
+/* ── 按钮 ─────────────────────────────────────────────────── */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 50px; padding: 0 24px; border-radius: 999px; font-size: .97rem; font-weight: 650; text-align: center; transition: transform .18s ease, background-color .18s ease, border-color .18s ease; }
+.btn-primary { background: var(--ochre); color: #1a1a0c; box-shadow: 0 10px 30px rgba(226, 174, 88, .22); }
+.btn-primary:hover { background: var(--ochre-hi); color: #1a1a0c; transform: translateY(-2px); }
+.btn-ghost { border: 1px solid var(--line-strong); color: var(--text); }
+.btn-ghost:hover { border-color: var(--moss); color: var(--moss); }
+.btn-block { width: 100%; }
+.btn-sm { min-height: 38px; padding: 0 15px; font-size: .82rem; }
+.btn-note { font-family: var(--mono); font-size: .72rem; font-weight: 500; opacity: .75; }
+
+/* ── 首屏 ─────────────────────────────────────────────────── */
+.hero { position: relative; overflow: hidden; padding: clamp(46px, 7vw, 92px) 0 clamp(52px, 8vw, 104px); }
+.hero-rings { position: absolute; top: -260px; right: -240px; width: 760px; height: 760px; pointer-events: none; opacity: .8; }
+.hero-rings i { position: absolute; inset: 0; border-radius: 50%; border: 1px solid rgba(169, 198, 133, .13); }
+.hero-rings i:nth-child(2) { inset: 64px; border-color: rgba(226, 174, 88, .14); }
+.hero-rings i:nth-child(3) { inset: 140px; border-color: rgba(244, 236, 216, .09); }
+.hero-rings i:nth-child(4) { inset: 224px; border-color: rgba(169, 198, 133, .16); }
+.hero-rings i:nth-child(5) { inset: 306px; border: none; background: radial-gradient(circle, rgba(226, 174, 88, .28) 0 6px, transparent 7px); }
+.eyebrow { display: flex; align-items: center; gap: 11px; font-family: var(--mono); font-size: .76rem; letter-spacing: .16em; text-transform: uppercase; color: var(--moss); }
+.eyebrow::before { content: ""; width: 22px; height: 22px; flex: none; border-radius: 50%; background: radial-gradient(circle, var(--ochre) 0 3px, transparent 4px), repeating-radial-gradient(circle, rgba(169,198,133,.55) 0 1px, transparent 1px 5px); }
+h1 { margin-top: 26px; font-family: var(--serif); font-weight: 600; font-size: clamp(2.7rem, 7.6vw, 5.9rem); letter-spacing: .005em; line-height: 1.15; }
+h1 .gold { color: var(--ochre); }
+.hero-lede { max-width: 690px; margin-top: 26px; color: #cbdbd0; font-size: clamp(1.02rem, 1.6vw, 1.18rem); }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
+.hero-meta { margin-top: 22px; color: var(--dim); font-size: .84rem; letter-spacing: .01em; }
+.hero-meta .sep { margin: 0 .5em; opacity: .5; }
+.hero-en { margin-top: 8px; font-family: var(--serif); font-style: italic; color: var(--dim); font-size: .95rem; }
+
+.hero-shot { margin: clamp(40px, 6vw, 68px) 0 0; }
+.shot-frame { margin: 0; border: 1px solid var(--line-strong); border-radius: 20px; overflow: hidden; background: var(--bg-soft); box-shadow: 0 44px 110px rgba(0, 0, 0, .5), 0 0 0 1px rgba(0, 0, 0, .2); }
+.shot-chrome { display: flex; align-items: center; gap: 7px; padding: 10px 16px; background: #0d251f; border-bottom: 1px solid var(--line); }
+.shot-chrome i { width: 9px; height: 9px; border-radius: 50%; background: rgba(244, 236, 216, .2); }
+.shot-chrome .shot-title { margin-left: 10px; font-family: var(--mono); font-size: .68rem; letter-spacing: .08em; color: var(--dim); }
+.shot-frame img { display: block; width: 100%; height: auto; }
+.shot-caption { display: flex; flex-wrap: wrap; gap: 6px 16px; justify-content: space-between; padding: 14px 4px 0; color: var(--dim); font-size: .8rem; }
+
+/* ── 通用章节 ─────────────────────────────────────────────── */
+.section { padding-block: clamp(64px, 8vw, 112px); border-top: 1px solid rgba(244, 236, 216, .08); }
+.kicker { display: flex; align-items: center; gap: 12px; margin: 0 0 18px; font-family: var(--mono); font-size: .75rem; letter-spacing: .16em; text-transform: uppercase; color: var(--ochre); }
+.k-num { display: inline-grid; place-items: center; width: 30px; height: 22px; border: 1px solid rgba(226, 174, 88, .45); border-radius: 999px; font-size: .68rem; letter-spacing: .02em; }
+h2 { font-family: var(--serif); font-weight: 600; font-size: clamp(2rem, 4.6vw, 3.5rem); letter-spacing: .005em; max-width: 850px; }
+.lead { max-width: 720px; margin-top: 18px; color: var(--muted); font-size: clamp(1rem, 1.4vw, 1.09rem); }
+.lead strong { color: var(--text); font-weight: 650; }
+
+/* ── 01 为什么 ────────────────────────────────────────────── */
+.timeline { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 40px; list-style: none; }
+.timeline li { padding: 24px 22px 22px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, rgba(244, 236, 216, .04), rgba(244, 236, 216, .01)); }
+.timeline .when { font-family: var(--mono); font-size: .76rem; letter-spacing: .1em; color: var(--ochre); }
+.timeline h3 { margin: 10px 0 8px; font-family: var(--serif); font-size: 1.42rem; font-weight: 600; }
+.timeline li > p:last-child { color: var(--muted); font-size: .93rem; }
+.verbs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 28px; border-block: 1px solid var(--line); list-style: none; }
+.verbs li { padding: 24px 22px 26px; border-left: 1px solid var(--line); }
+.verbs li:first-child { border-left: 0; padding-left: 0; }
+.verb-cn { font-family: var(--serif); font-size: 1.8rem; line-height: 1.25; }
+.verb-en { margin: 3px 0 12px; font-family: var(--mono); font-size: .66rem; letter-spacing: .16em; color: var(--ochre); }
+.verbs li > p:last-child { color: var(--muted); font-size: .9rem; }
+.vision-note { margin-top: 22px; color: var(--dim); font-size: .82rem; }
+.vision-note strong { color: var(--moss); font-weight: 600; }
+
+/* ── 02 它做什么 ───────────────────────────────────────────── */
+.features { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-top: 40px; }
+.feature { position: relative; padding: 22px 20px 23px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, rgba(244, 236, 216, .05), rgba(244, 236, 216, .015)); transition: transform .18s ease, border-color .18s ease, background .18s ease; }
+.feature:hover { transform: translateY(-3px); border-color: rgba(226, 174, 88, .42); background: linear-gradient(180deg, rgba(244, 236, 216, .075), rgba(244, 236, 216, .02)); }
+.feature .num { display: block; font-family: var(--mono); font-size: .7rem; letter-spacing: .08em; color: var(--ochre); }
+.feature h3 { margin: 10px 0 7px; font-size: 1.08rem; font-weight: 650; }
+.feature p { color: var(--muted); font-size: .9rem; line-height: 1.72; }
+.fineprint { margin-top: 22px; color: var(--dim); font-size: .82rem; }
+
+/* ── 03 界面 ──────────────────────────────────────────────── */
+.view-row { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); align-items: center; gap: clamp(24px, 4vw, 54px); margin-top: 46px; }
+.view-row.reverse .view-shot { order: 2; }
+.view-shot { margin: 0; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--bg-soft); box-shadow: 0 24px 60px rgba(0, 0, 0, .35); }
+.view-shot img { display: block; width: 100%; height: auto; }
+.view-index { font-family: var(--mono); font-size: .72rem; letter-spacing: .14em; color: var(--ochre); }
+.view-copy h3 { margin: 10px 0 14px; font-family: var(--serif); font-size: clamp(1.6rem, 2.8vw, 2.3rem); font-weight: 600; }
+.view-copy > p { color: var(--muted); font-size: .97rem; }
+.chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 18px; list-style: none; }
+.chips li { border: 1px solid var(--line); border-radius: 999px; padding: 3px 11px; color: var(--moss); font-size: .76rem; }
+
+/* ── 04 下载 ──────────────────────────────────────────────── */
+.download { background: linear-gradient(180deg, transparent, rgba(226, 174, 88, .035) 42%, transparent); }
+.dl-head-note { display: inline-flex; align-items: center; gap: 8px; margin-top: 16px; padding: 5px 12px; border: 1px solid rgba(169, 198, 133, .3); border-radius: 999px; color: var(--moss); font-size: .76rem; }
+.dl-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 42px; align-items: stretch; }
+.dl-card { position: relative; display: flex; flex-direction: column; gap: 13px; padding: 25px 22px 22px; border: 1px solid var(--line); border-radius: 18px; background: linear-gradient(180deg, rgba(244, 236, 216, .055), rgba(244, 236, 216, .015)); }
+.dl-card.is-current { border-color: rgba(226, 174, 88, .7); box-shadow: 0 0 0 1px rgba(226, 174, 88, .22), 0 20px 50px rgba(0, 0, 0, .25); }
+.dl-head { display: flex; align-items: flex-start; gap: 12px; }
+.dl-icon { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 11px; background: rgba(244, 236, 216, .07); color: var(--moss); }
+.dl-icon svg { width: 20px; height: 20px; }
+.dl-head h3 { font-family: var(--serif); font-size: 1.32rem; font-weight: 600; }
+.dl-sub { margin-top: 2px; color: var(--dim); font-size: .76rem; }
+.os-hint { margin-left: auto; flex: none; border-radius: 999px; padding: 2px 8px; background: var(--ochre); color: #1a1a0c; font-size: .66rem; font-weight: 700; white-space: nowrap; }
+.dl-desc { color: var(--muted); font-size: .9rem; flex: 1 1 auto; }
+.dl-card .btn-primary { font-size: .9rem; }
+.dl-alt { display: flex; flex-wrap: wrap; gap: 5px 16px; font-size: .78rem; }
+.dl-alt a { color: var(--moss); border-bottom: 1px solid rgba(169, 198, 133, .35); }
+.dl-alt a:hover { color: var(--ochre-hi); border-color: var(--ochre-hi); }
+.dl-note { color: var(--dim); font-size: .74rem; line-height: 1.65; }
+.mac-option { border-top: 1px solid var(--line); padding-top: 12px; }
+.mac-option:first-of-type { border-top: 0; padding-top: 0; }
+.mac-option-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.mac-option-top strong { font-size: .9rem; font-weight: 650; }
+.mac-option-top span { font-family: var(--mono); color: var(--dim); font-size: .68rem; }
+.mac-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.mac-actions .txt { font-size: .76rem; border-bottom: 1px solid rgba(169, 198, 133, .35); }
+.cmd { position: relative; display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 10px; background: rgba(5, 19, 16, .7); padding: 10px 12px; }
+.cmd code { flex: 1; min-width: 0; font-size: .75rem; line-height: 1.55; color: #d9e5d9; overflow-wrap: anywhere; }
+.copy { flex: none; border: 1px solid var(--line-strong); border-radius: 7px; background: transparent; color: var(--muted); font: inherit; font-size: .68rem; padding: 3px 8px; cursor: pointer; }
+.copy:hover { color: var(--text); border-color: var(--moss); }
+.copy.done { color: var(--ochre); border-color: var(--ochre); }
+
+.dl-source { display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap; margin-top: 16px; padding: 22px 24px; border: 1px solid var(--line); border-radius: 16px; background: rgba(244, 236, 216, .025); }
+.dl-source > div:first-child { flex: 1 1 290px; min-width: 0; }
+.dl-source h3 { font-family: var(--serif); font-size: 1.28rem; font-weight: 600; }
+.dl-source p { margin-top: 4px; color: var(--muted); font-size: .87rem; }
+.dl-source .cmd { flex: 1 1 420px; }
+.dl-source .dl-alt { flex: 1 1 100%; margin-top: -8px; }
+
+.all-files { margin-top: 28px; border: 1px solid var(--line); border-radius: 16px; background: rgba(244, 236, 216, .018); }
+.all-files > summary { cursor: pointer; list-style: none; padding: 18px 22px; font-size: .94rem; font-weight: 600; }
+.all-files > summary::-webkit-details-marker { display: none; }
+.all-files > summary::after { content: "+"; float: right; color: var(--ochre); font-family: var(--mono); }
+.all-files[open] > summary::after { content: "−"; }
+.all-files-body { padding: 0 22px 22px; }
+.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.files-table { width: 100%; border-collapse: collapse; min-width: 720px; font-size: .82rem; }
+.files-table th { text-align: left; color: var(--dim); font-size: .72rem; font-weight: 500; letter-spacing: .04em; padding: 0 12px 8px 0; border-bottom: 1px solid var(--line); }
+.files-table td { padding: 11px 12px 11px 0; border-bottom: 1px solid rgba(244, 236, 216, .07); vertical-align: top; color: var(--muted); }
+.files-table td:first-child { color: var(--text); }
+.files-table code { font-size: .74rem; overflow-wrap: anywhere; }
+.files-table tr:last-child td { border-bottom: 0; }
+.files-table .links { display: flex; flex-wrap: wrap; gap: 4px 12px; white-space: nowrap; }
+.checksums { margin-top: 18px; }
+.checksums summary { cursor: pointer; color: var(--moss); font-size: .82rem; }
+.checksums pre { margin: 12px 0 0; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: rgba(5, 19, 16, .7); overflow-x: auto; font-size: .72rem; line-height: 1.8; color: #c6d8c9; }
+.verify { margin-top: 26px; padding: 22px 24px; border: 1px dashed var(--line-strong); border-radius: 14px; }
+.verify h3 { font-size: 1rem; font-weight: 650; }
+.verify p { margin: 5px 0 12px; color: var(--muted); font-size: .86rem; }
+.verify pre { margin: 0; padding: 14px 16px; border-radius: 10px; background: rgba(5, 19, 16, .7); border: 1px solid var(--line); overflow-x: auto; font-size: .76rem; line-height: 1.7; color: #c6d8c9; }
+
+/* ── 05 开始 ──────────────────────────────────────────────── */
+.guide-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; margin-top: 42px; }
+.guide { border-top: 1px solid var(--line-strong); padding-top: 20px; }
+.guide h3 { font-family: var(--serif); font-size: 1.3rem; font-weight: 600; }
+.guide h3 span { display: block; margin-bottom: 3px; font-family: var(--mono); font-size: .68rem; font-weight: 400; color: var(--ochre); letter-spacing: .1em; text-transform: uppercase; }
+.guide ol { list-style: none; counter-reset: step; display: flex; flex-direction: column; gap: 13px; margin-top: 15px; }
+.guide li { counter-increment: step; position: relative; padding-left: 31px; color: var(--muted); font-size: .89rem; }
+.guide li::before { content: counter(step); position: absolute; left: 0; top: .12em; display: grid; place-items: center; width: 21px; height: 21px; border-radius: 50%; background: rgba(226, 174, 88, .16); color: var(--ochre); font-family: var(--mono); font-size: .68rem; }
+.guide code, .faq code { font-size: .8em; padding: 1px 5px; border: 1px solid var(--line); border-radius: 5px; background: rgba(5, 19, 16, .5); color: #d6e3d7; overflow-wrap: anywhere; }
+.terminal-guide { margin-top: 30px; border: 1px solid var(--line); border-radius: 16px; padding: 0 22px; background: rgba(244, 236, 216, .02); }
+.terminal-guide summary { cursor: pointer; padding: 16px 0; font-size: .92rem; font-weight: 600; }
+.terminal-guide pre { margin: 0 0 16px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: rgba(5, 19, 16, .7); overflow-x: auto; color: #c6d8c9; font-size: .78rem; line-height: 1.7; }
+.terminal-guide p { color: var(--muted); font-size: .87rem; margin-bottom: 16px; }
+
+/* ── 06 常见问题 ──────────────────────────────────────────── */
+.faq { max-width: 900px; margin-top: 28px; }
+.faq details { border-top: 1px solid var(--line); }
+.faq details:last-child { border-bottom: 1px solid var(--line); }
+.faq summary { display: flex; justify-content: space-between; align-items: baseline; gap: 18px; cursor: pointer; list-style: none; padding: 19px 0; font-size: 1.02rem; font-weight: 600; }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::after { content: "+"; flex: none; color: var(--ochre); font-family: var(--mono); font-weight: 400; }
+.faq details[open] summary::after { content: "−"; }
+.faq .answer { padding: 0 0 22px; max-width: 780px; color: var(--muted); font-size: .93rem; }
+.faq .answer p + p { margin-top: .55em; }
+
+/* ── 07 边界 ──────────────────────────────────────────────── */
+.boundary-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 34px; }
+.boundary-col { padding: 24px; border: 1px solid var(--line); border-radius: 16px; }
+.boundary-col h3 { font-family: var(--serif); font-size: 1.45rem; font-weight: 600; }
+.boundary-col ul { list-style: none; margin-top: 12px; }
+.boundary-col li { position: relative; padding: 10px 0 10px 25px; border-top: 1px solid rgba(244, 236, 216, .08); color: var(--muted); font-size: .92rem; }
+.boundary-col li::before { content: "✓"; position: absolute; left: 0; color: var(--moss); }
+.boundary-col.no li::before { content: "—"; color: var(--dim); }
+.license-note { margin-top: 26px; color: var(--dim); font-size: .82rem; }
+.license-note a { border-bottom: 1px solid rgba(169, 198, 133, .35); }
+
+/* ── 页脚 ─────────────────────────────────────────────────── */
+.site-footer { background: var(--bg-deep); border-top: 1px solid var(--line); padding: 44px 0 30px; }
+.footer-top { display: flex; justify-content: space-between; gap: 30px; flex-wrap: wrap; }
+.footer-brand p { margin-top: 12px; color: var(--muted); font-size: .88rem; }
+.footer-brand .en { font-family: var(--serif); font-style: italic; color: var(--dim); }
+.footer-links { display: flex; flex-wrap: wrap; gap: 8px 22px; align-content: flex-start; font-size: .85rem; max-width: 420px; }
+.footer-links a { color: var(--muted); }
+.footer-links a:hover { color: var(--text); }
+.footer-bottom { display: flex; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; margin-top: 32px; padding-top: 18px; border-top: 1px solid rgba(244, 236, 216, .08); color: var(--dim); font-size: .76rem; }
+.footer-bottom a { color: var(--dim); }
+.footer-bottom a:hover { color: var(--text); }
+
+/* ── 响应式 ───────────────────────────────────────────────── */
+@media (max-width: 1024px) {
+  .features { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dl-grid { grid-template-columns: 1fr 1fr; }
+  .dl-card:last-child { grid-column: 1 / -1; }
+  .guide-grid { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 820px) {
+  .nav-links { display: none; }
+  .topbar-inner { height: 58px; }
+  .hero-rings { width: 520px; height: 520px; top: -180px; right: -210px; opacity: .55; }
+  .timeline { grid-template-columns: 1fr; }
+  .verbs { grid-template-columns: 1fr 1fr; }
+  .verbs li { border-left: 0; border-top: 1px solid var(--line); padding-left: 0; }
+  .verbs li:nth-child(1) { border-top: 0; }
+  .verbs li:nth-child(2) { border-top: 0; }
+  .verbs li:nth-child(odd) { padding-right: 18px; }
+  .verbs li:nth-child(even) { border-left: 1px solid var(--line); padding-left: 18px; padding-right: 0; }
+  .view-row, .view-row.reverse { grid-template-columns: 1fr; gap: 22px; }
+  .view-row.reverse .view-shot { order: 0; }
+  .view-row.reverse .view-copy { order: 1; }
+  .boundary-cols { grid-template-columns: 1fr; }
+}
+@media (max-width: 680px) {
+  .features, .dl-grid, .guide-grid { grid-template-columns: 1fr; }
+  .dl-card:last-child { grid-column: auto; }
+  .hero-actions .btn { flex: 1 1 100%; }
+  .hero { padding-top: 38px; }
+  .eyebrow { font-size: .66rem; letter-spacing: .1em; }
+  .topbar .brand-word { font-size: 1.05rem; }
+  .brand-cn { display: none; }
+  .shot-chrome .shot-title { display: none; }
+  .footer-top { flex-direction: column; }
+  .dl-source { padding: 20px 18px; }
+  .dl-source .cmd { flex-basis: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">跳到主要内容</a>
+
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a class="brand" href="#top" aria-label="Projennial · 年轮，回到页首">
+      <svg viewBox="0 0 512 512" aria-hidden="true" focusable="false">
+        <rect width="512" height="512" rx="116" fill="#123C32"/>
+        <g fill="none" stroke-linecap="round">
+          <circle cx="264.4" cy="249" r="128.3" stroke="#F4ECD8" stroke-width="23.5"/>
+          <circle cx="264.4" cy="249" r="83.3" stroke="#A9C685" stroke-width="19.7"/>
+          <circle cx="264.4" cy="249" r="44.9" stroke="#D9A953" stroke-width="16.5"/>
+        </g>
+        <circle cx="264.4" cy="249" r="16.5" fill="#F4ECD8"/>
+        <path d="M128.5 122V398" fill="none" stroke="#F4ECD8" stroke-width="41" stroke-linecap="round"/>
+      </svg>
+      <span class="brand-word">Projennial<span class="brand-cn">年轮</span></span>
+    </a>
+    <nav class="nav-links" aria-label="页面导航">
+      <a href="#why">为什么</a>
+      <a href="#features">它做什么</a>
+      <a href="#views">界面</a>
+      <a href="#download">下载</a>
+      <a href="#faq">常见问题</a>
+    </nav>
+    <a class="nav-cta" href="#download">下载 v2.0.1</a>
+  </div>
+</header>
+
+<main id="main">
+<section class="hero" id="top" aria-labelledby="hero-title">
+  <div class="hero-rings" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+  <div class="wrap">
+    <p class="eyebrow">Projennial · 年轮 — 项目的长期照料台</p>
+    <h1 id="hero-title">一瞬间写出来，<br><span class="gold">一年年养下去。</span></h1>
+    <p class="hero-lede">Projennial 是给 AI 时代写出来的项目做长期照料的平台：记住来路，看清现在，按自己的节律继续照料。让每一次小改进，都长成项目的一道年轮。</p>
+    <div class="hero-actions">
+      <a class="btn btn-primary" href="#download">下载 v2.0.1 <span aria-hidden="true">↓</span></a>
+      <a class="btn btn-ghost" href="https://github.com/Haobot/Projennial" rel="noopener">在 GitHub 看源码</a>
+    </div>
+    <p class="hero-meta">Windows 10+<span class="sep">·</span>macOS 11+<span class="sep">·</span>DeepSeek Harness 插件<span class="sep">·</span>GPL-3.0-only<span class="sep">·</span>本地优先</p>
+    <p class="hero-en">Built in a flash. Kept for years.</p>
+
+    <figure class="hero-shot">
+      <div class="shot-frame">
+        <div class="shot-chrome" aria-hidden="true"><i></i><i></i><i></i><span class="shot-title">Projennial · 年轮 — 总览</span></div>
+        <img src="assets/screen-dashboard.webp" width="2880" height="2000" alt="Projennial 的总览界面：顶部是年轮标语，下面是「今天要处理」任务、项目总数、健康度与近 12 周提交趋势。">
+      </div>
+      <figcaption class="shot-caption"><span>总览 — 今天要处理什么、项目健康度、近 12 周提交趋势，一屏看清。</span><span>真实界面 · 演示数据</span></figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="section" id="why" aria-labelledby="why-title">
+  <div class="wrap">
+    <p class="kicker"><span class="k-num">01</span> 为什么是年轮</p>
+    <h2 id="why-title">写出来只是开始。</h2>
+    <p class="lead">AI 让「写出来」越来越快。Projennial 关心那之后的很多年：项目是否还被人理解、是否还敢被修改、是否有人愿意继续照料、是否一年比一年更好。</p>
+    <ol class="timeline">
+      <li>
+        <p class="when">第 1 天</p>
+        <h3>写完了，也跑起来了</h3>
+        <p>一口气做出一个能用的项目。它的目标、决定和下一步，还散在对话里与脑子里。</p>
+      </li>
+      <li>
+        <p class="when">第 90 天</p>
+        <h3>换了模型，也换了工具</h3>
+        <p>再打开时，要先花半天弄明白：这块为什么这么写？上次改到哪了？下一步是什么？</p>
+      </li>
+      <li>
+        <p class="when">一年后</p>
+        <h3>它还在，只是没人照料</h3>
+        <p>没有扫描，没有回顾，也没有人知道该从哪件事开始。慢慢不敢改，最后就放下了。</p>
+      </li>
+    </ol>
+    <ul class="verbs" aria-label="年轮的四个动作">
+      <li>
+        <p class="verb-cn">记住</p><p class="verb-en">ROOT</p>
+        <p>目标、决策、提交与上下文留在本地。换模型、换工具、隔一阵子回来，仍接得上。</p>
+      </li>
+      <li>
+        <p class="verb-cn">看清</p><p class="verb-en">RING</p>
+        <p>定时只读扫描每个项目：文件、代码行、提交、健康度，每次扫描写下一句人话结论。</p>
+      </li>
+      <li>
+        <p class="verb-cn">照料</p><p class="verb-en">CARE</p>
+        <p>把下一步放进任务、目标队列与夜间调度；把任务、上下文与验收标准拼成可用的提示词。</p>
+      </li>
+      <li>
+        <p class="verb-cn">接力</p><p class="verb-en">HAND ON</p>
+        <p>一份规则、一份记忆，经你确认后分发到多个 AI 工具；写前有备份，漂移有提醒。</p>
+      </li>
+    </ul>
+    <p class="vision-note"><strong>说明：</strong>「社区接力 / 开源维护的接力层」是未来愿景，尚未上线。这一版是本地优先、单操作者的长期维护控制台。</p>
+  </div>
+</section>
+
+<section class="section" id="features" aria-labelledby="features-title">
+  <div class="wrap">
+    <p class="kicker"><span class="k-num">02</span> 它做什么</p>
+    <h2 id="features-title">一套可持续的项目照料日常。</h2>
+    <p class="lead">从「今天这个项目怎么样」到「下一步交给谁」，Projennial 把长期维护拆成 12 个看得见、接得上的地方。</p>
+    <div class="features">
+      <article class="feature"><span class="num">01</span><h3>项目总览</h3><p>定时只读扫描文件数、代码行、提交与工作区状态，给出 0–100 健康度，还有每次扫描的一句人话结论。</p></article>
+      <article class="feature"><span class="num">02</span><h3>提交检索</h3><p>git 历史自动入库，按关键词 / 项目 / 作者 / 日期检索；近 12 个月提交量柱状图，看见项目的节奏。</p></article>
+      <article class="feature"><span class="num">03</span><h3>任务调度</h3><p>待办、进行中、已完成、阻塞四列看板。P0–P2 优先级、到期日、验收标准，一张卡片说清一件事。</p></article>
+      <article class="feature"><span class="num">04</span><h3>AI Harness 探测器</h3><p>自动发现本机 9 类 AI 编码 CLI：Claude Code、Codex、Gemini、DeepSeek Harness 等，并给出可用预设。</p></article>
+      <article class="feature"><span class="num">05</span><h3>提示词与派发</h3><p>把任务、项目上下文、验收标准拼成提示词。manual 只生成；cli / api 可派发；默认由你确认。</p></article>
+      <article class="feature"><span class="num">06</span><h3>目标队列与架构</h3><p>想做的功能先排队，AI 评估优先级、复杂度与依赖；读 README 和 docs，生成一份 Mermaid 架构图。</p></article>
+      <article class="feature"><span class="num">07</span><h3>项目分析</h3><p>从技术栈、功能、安全、效率四个维度评分，列出风险点与改进建议，让「敢不敢改」有依据。</p></article>
+      <article class="feature"><span class="num">08</span><h3>夜间调度</h3><p>设一个夜间窗口：自动扫描，按优先级派发任务；有并发上限与单任务超时保护。</p></article>
+      <article class="feature"><span class="num">09</span><h3>规则同步</h3><p>一份规则单一可信源，分发到多个 AI 工具；漂移就提醒，覆盖前先备份，重复同步零改动。</p></article>
+      <article class="feature"><span class="num">10</span><h3>统一记忆 <span aria-hidden="true">·</span> v2.0</h3><p>DSH / Kimi / ZCode / TRAE / CodeBuddy 的指令、技能与记忆，谁真正会读到什么，一屏看清。先预览 diff 再写。</p></article>
+      <article class="feature"><span class="num">11</span><h3>灵感捕捉</h3><p>随手写一段 Bug、想法或备注，AI 按内容归到项目和类型；在 DSH 插件里直接用当前模型，不用另配 Key。</p></article>
+      <article class="feature"><span class="num">12</span><h3>跨机协作</h3><p>两台电脑配对后，用收件箱、交接与回执同步进展；敏感操作仍要本机用户确认。</p></article>
+    </div>
+    <p class="fineprint">7 套主题 · 中文 / English · PWA · 手机局域网访问 · 全部数据留在本机 · 零第三方运行时依赖</p>
+  </div>
+</section>
+
+<section class="section" id="views" aria-labelledby="views-title">
+  <div class="wrap">
+    <p class="kicker"><span class="k-num">03</span> 它长什么样</p>
+    <h2 id="views-title">不是又一个聊天框，<br>是项目的长期照料台。</h2>
+    <p class="lead">本地优先、零 CDN、断网也能打开。7 套主题、中英双语、PWA；也可以从 DeepSeek Harness 侧栏滑出同一个界面。</p>
+
+    <article class="view-row">
+      <figure class="view-shot">
+        <img src="assets/screen-tasks.webp" width="2880" height="1280" loading="lazy" alt="Projennial 的任务调度界面：待办、进行中、已完成、阻塞四列看板，每张卡片有优先级、项目、到期日。">
+      </figure>
+      <div class="view-copy">
+        <p class="view-index">界面 01</p>
+        <h3>任务调度</h3>
+        <p>把「下一步」写到能开始：每张任务卡片都有优先级、到期日与验收标准。点开就能生成提示词，按你选的通道派发；夜间窗口到点，它会自己扫描并按优先级交接。</p>
+        <ul class="chips"><li>待办 / 进行中 / 已完成 / 阻塞</li><li>P0–P2</li><li>验收标准</li><li>夜间调度</li></ul>
+      </div>
+    </article>
+
+    <article class="view-row reverse">
+      <figure class="view-shot">
+        <img src="assets/screen-memory.webp" width="2880" height="2000" loading="lazy" alt="Projennial 的记忆中心：记忆体检评分、位置 × 工具矩阵，列出 DSH、Kimi Code、ZCode、TRAE、CodeBuddy 各自会读到的文件。">
+      </figure>
+      <div class="view-copy">
+        <p class="view-index">界面 02</p>
+        <h3>记忆中心 <span aria-hidden="true">·</span> v2.0</h3>
+        <p>五个 AI 工具到底在读哪份指令？把 DSH / Kimi Code / ZCode / TRAE / CodeBuddy 的全局指令、项目指令、技能与自动记忆摆到一张「位置 × 工具」表里，标出重复、缺口与孤立目录。扫描只读，分发前先预览 diff，写前备份。</p>
+        <ul class="chips"><li>只读盘点</li><li>位置 × 工具</li><li>预览 diff</li><li>写前备份</li></ul>
+      </div>
+    </article>
+  </div>
+</section>
+
+<section class="section download" id="download" aria-labelledby="download-title">
+  <div class="wrap">
+    <p class="kicker"><span class="k-num">04</span> 下载</p>
+    <h2 id="download-title">把年轮带回去，<br>开始照料第一个项目。</h2>
+    <p class="lead">当前版本 <strong>v2.0.1</strong>（2026-12-20）。国内下载走腾讯云 COS 直出，GitHub Releases 为备源；两处是同一份文件。</p>
+    <p class="dl-head-note">国内节点：dl.davenger.cloud（腾讯云 COS）<span aria-hidden="true">↔</span>备源：github.com/Haobot/Projennial</p>
+
+    <div class="dl-grid">
+      <article class="dl-card" data-os="windows">
+        <div class="dl-head">
+          <span class="dl-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5l7.4-1v7.1H3V5.5zm8.4-1.1L21 3v8.6h-9.6V4.4zM3 12.6h7.4v7.1L3 18.7v-6.1zm8.4 0H21V21l-9.6-1.3v-7.1z"/></svg></span>
+          <div><h3>Windows 桌面版</h3><p class="dl-sub">Windows 10 / 11 · x64</p></div>
+          <span class="os-hint" hidden>你的系统</span>
+        </div>
+        <p class="dl-desc">双击安装，目标电脑无需 Node。托盘常驻、关窗不退出，夜间调度照常跑；可自选安装目录。</p>
+        <a class="btn btn-primary btn-block" href="v2.0.1/Projennial-Setup-2.0.1.exe">下载安装包 <span class="btn-note">112.8 MB</span></a>
+        <div class="dl-alt"><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-Setup-2.0.1.exe" rel="noopener">GitHub 备源</a><a href="v2.0.1/Projennial-Setup-2.0.1.exe.sha256">SHA-256</a></div>
+        <p class="dl-note">未签名构建：若 SmartScreen 提示，选「更多信息 → 仍要运行」。</p>
+      </article>
+
+      <article class="dl-card" data-os="mac">
+        <div class="dl-head">
+          <span class="dl-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M16.4 12.7c0-2.5 2-3.7 2.1-3.8-1.1-1.7-2.9-1.9-3.5-1.9-1.5-.2-2.9.9-3.6.9-.7 0-1.9-.9-3.1-.9-1.6 0-3.1.9-3.9 2.4-1.7 2.9-.4 7.2 1.2 9.5.8 1.1 1.7 2.4 3 2.3 1.2 0 1.6-.8 3.1-.8 1.4 0 1.8.8 3 .8 1.3 0 2.1-1.1 2.9-2.2.9-1.3 1.3-2.6 1.3-2.7-.1 0-2.5-1-2.5-3.6zM14 4.4c.7-.8 1.1-2 1-3.1-1 0-2.2.7-2.9 1.5-.6.7-1.2 1.9-1 3 1.1.1 2.2-.6 2.9-1.4z"/></svg></span>
+          <div><h3>macOS 桌面版</h3><p class="dl-sub">macOS 11+ · Apple Silicon / Intel</p></div>
+          <span class="os-hint" hidden>你的系统</span>
+        </div>
+        <p class="dl-desc">打开 DMG，把 Projennial 拖进「应用程序」。关窗后驻留菜单栏，⌘Q 才退出；同样无需安装 Node。</p>
+        <div class="mac-option">
+          <div class="mac-option-top"><strong>Apple Silicon</strong><span>arm64 · 129.1 MB</span></div>
+          <div class="mac-actions">
+            <a class="btn btn-primary btn-sm" href="v2.0.1/Projennial-2.0.1-arm64.dmg" aria-label="下载 macOS Apple Silicon 安装镜像">下载 DMG</a>
+            <a class="txt" href="v2.0.1/Projennial-2.0.1-arm64.zip">ZIP</a>
+            <a class="txt" href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-2.0.1-arm64.dmg" rel="noopener">GitHub</a>
+          </div>
+        </div>
+        <div class="mac-option">
+          <div class="mac-option-top"><strong>Intel</strong><span>x64 · 133.3 MB</span></div>
+          <div class="mac-actions">
+            <a class="btn btn-primary btn-sm" href="v2.0.1/Projennial-2.0.1-x64.dmg" aria-label="下载 macOS Intel 安装镜像">下载 DMG</a>
+            <a class="txt" href="v2.0.1/Projennial-2.0.1-x64.zip">ZIP</a>
+            <a class="txt" href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-2.0.1-x64.dmg" rel="noopener">GitHub</a>
+          </div>
+        </div>
+        <p class="dl-note">未做 Developer ID 签名与公证：首次打开请右键 →「打开」，或运行 xattr -dr com.apple.quarantine /Applications/Projennial.app。</p>
+      </article>
+
+      <article class="dl-card">
+        <div class="dl-head">
+          <span class="dl-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 4h8a2 2 0 012 2v12a2 2 0 01-2 2H8a2 2 0 01-2-2V6a2 2 0 012-2z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg></span>
+          <div><h3>DeepSeek Harness 插件</h3><p class="dl-sub">dsh-projennial 2.0.1 · npm</p></div>
+        </div>
+        <p class="dl-desc">在 DSH 的 Web UI 里，从侧栏底部滑出完整的 Projennial 抽屉；全屏、拖宽、ESC 关闭。灵感归类直接使用当前 DSH 模型。</p>
+        <div class="cmd"><code>dsh plugin --profile web add dsh-projennial@2.0.1</code><button class="copy" type="button" data-copy="dsh plugin --profile web add dsh-projennial@2.0.1" aria-label="复制 DSH 插件安装命令">复制</button></div>
+        <div class="dl-alt"><a href="https://www.npmjs.com/package/dsh-projennial" rel="noopener">npm</a><a href="v2.0.1/dsh-projennial-2.0.1.tgz">国内镜像 .tgz</a><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/dsh-projennial-2.0.1.tgz" rel="noopener">GitHub</a></div>
+        <p class="dl-note">桌面版 DSH：设置 → 插件 → 添加插件 → 安装第三方插件。已在桌面版 DSH 0.3.0-rc.4 验证。</p>
+      </article>
+    </div>
+
+    <div class="dl-source">
+      <div>
+        <h3>命令行 / 从源码运行</h3>
+        <p>Node 18+ 即可，服务端零第三方依赖。克隆下来就能跑，也可以读着代码改成自己的。</p>
+      </div>
+      <div class="cmd"><code>git clone https://github.com/Haobot/Projennial.git &amp;&amp; cd Projennial &amp;&amp; node server/server.js</code><button class="copy" type="button" data-copy="git clone https://github.com/Haobot/Projennial.git &amp;&amp; cd Projennial &amp;&amp; node server/server.js" aria-label="复制命令行启动命令">复制</button></div>
+      <div class="dl-alt">
+        <a href="https://github.com/Haobot/Projennial" rel="noopener">GitHub 仓库</a>
+        <a href="https://gitee.com/haobot/Projennial" rel="noopener">Gitee 仓库</a>
+        <a href="v2.0.1/Projennial-2.0.1-source.zip">源码 ZIP · 34.3 MB</a>
+        <a href="https://github.com/Haobot/Projennial/blob/main/LICENSE" rel="noopener">GPL-3.0-only</a>
+      </div>
+    </div>
+
+    <details class="all-files" id="files">
+      <summary>全部文件、大小与 SHA-256 校验</summary>
+      <div class="all-files-body">
+        <div class="table-scroll">
+          <table class="files-table">
+            <thead><tr><th scope="col">文件</th><th scope="col">平台</th><th scope="col">大小</th><th scope="col">国内 COS</th><th scope="col">GitHub 备源</th><th scope="col">校验</th></tr></thead>
+            <tbody>
+              <tr><td><code>Projennial-Setup-2.0.1.exe</code></td><td>Windows x64</td><td>112.8 MB</td><td><a href="v2.0.1/Projennial-Setup-2.0.1.exe">下载</a></td><td><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-Setup-2.0.1.exe" rel="noopener">下载</a></td><td><a href="v2.0.1/Projennial-Setup-2.0.1.exe.sha256">SHA-256</a></td></tr>
+              <tr><td><code>Projennial-2.0.1-arm64.dmg</code></td><td>macOS Apple Silicon</td><td>129.1 MB</td><td><a href="v2.0.1/Projennial-2.0.1-arm64.dmg">下载</a></td><td><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-2.0.1-arm64.dmg" rel="noopener">下载</a></td><td><a href="v2.0.1/Projennial-2.0.1-arm64.dmg.sha256">SHA-256</a></td></tr>
+              <tr><td><code>Projennial-2.0.1-arm64.zip</code></td><td>macOS Apple Silicon · ZIP</td><td>129.0 MB</td><td><a href="v2.0.1/Projennial-2.0.1-arm64.zip">下载</a></td><td><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-2.0.1-arm64.zip" rel="noopener">下载</a></td><td><a href="v2.0.1/Projennial-2.0.1-arm64.zip.sha256">SHA-256</a></td></tr>
+              <tr><td><code>Projennial-2.0.1-x64.dmg</code></td><td>macOS Intel</td><td>133.3 MB</td><td><a href="v2.0.1/Projennial-2.0.1-x64.dmg">下载</a></td><td><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-2.0.1-x64.dmg" rel="noopener">下载</a></td><td><a href="v2.0.1/Projennial-2.0.1-x64.dmg.sha256">SHA-256</a></td></tr>
+              <tr><td><code>Projennial-2.0.1-x64.zip</code></td><td>macOS Intel · ZIP</td><td>133.3 MB</td><td><a href="v2.0.1/Projennial-2.0.1-x64.zip">下载</a></td><td><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-2.0.1-x64.zip" rel="noopener">下载</a></td><td><a href="v2.0.1/Projennial-2.0.1-x64.zip.sha256">SHA-256</a></td></tr>
+              <tr><td><code>dsh-projennial-2.0.1.tgz</code></td><td>DSH 插件</td><td>1.9 MB</td><td><a href="v2.0.1/dsh-projennial-2.0.1.tgz">下载</a></td><td><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/dsh-projennial-2.0.1.tgz" rel="noopener">下载</a></td><td><a href="v2.0.1/dsh-projennial-2.0.1.tgz.sha256">SHA-256</a></td></tr>
+              <tr><td><code>Projennial-2.0.1-source.zip</code></td><td>源码 · v2.0.1</td><td>34.3 MB</td><td><a href="v2.0.1/Projennial-2.0.1-source.zip">下载</a></td><td><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-2.0.1-source.zip" rel="noopener">下载</a></td><td><a href="v2.0.1/Projennial-2.0.1-source.zip.sha256">SHA-256</a></td></tr>
+              <tr><td><code>SHA256SUMS.txt</code></td><td>全部校验值</td><td>646 B</td><td><a href="v2.0.1/SHA256SUMS.txt">下载</a></td><td><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/SHA256SUMS.txt" rel="noopener">下载</a></td><td>—</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <details class="checksums">
+          <summary>展开完整的 SHA-256 校验值</summary>
+          <pre><code>808df9a710dbdfa1ad3f33ce1d8ebb2e74035a89d763feb920e486ac2606739a  Projennial-Setup-2.0.1.exe
+c591cbf6c46adcc1c5369a68ce420695be3a072686f2fb576761587e49efb515  Projennial-2.0.1-arm64.dmg
+8e197c5989d587faf1395aa4c06233729b9588c9228513ccad9e7cf91bff79a7  Projennial-2.0.1-arm64.zip
+b3703b82bf6d7cb8baa27eb8d766d0505e060a79a0ca400a941a3c3531979c0a  Projennial-2.0.1-x64.dmg
+66ddf684947f900fad19e44f3e29de8af90d7cb3ba8f8b2669b1ef6f0ea63efa  Projennial-2.0.1-x64.zip
+49d602ee46eda09782e2e1af9ea98b50b2620e30becc0689a719560ef3318b99  dsh-projennial-2.0.1.tgz
+3613c6271c3fd54371d189f4f30e16ca1c48af65806ee97fa0873f14dbbb4db1  Projennial-2.0.1-source.zip</code></pre>
+        </details>
+      </div>
+    </details>
+
+    <div class="verify">
+      <h3>下载后，花 10 秒校验</h3>
+      <p>把输出与上面的 SHA-256 或 <a href="v2.0.1/SHA256SUMS.txt">SHA256SUMS.txt</a> 比对；不一致就不要运行，回到本页重新下载。</p>
+      <pre><code># Windows PowerShell
+Get-FileHash .\Projennial-Setup-2.0.1.exe -Algorithm SHA256
+
+# macOS
+shasum -a 256 ~/Downloads/Projennial-2.0.1-arm64.dmg</code></pre>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="start" aria-labelledby="start-title">
+  <div class="wrap">
+    <p class="kicker"><span class="k-num">05</span> 开始使用</p>
+    <h2 id="start-title">下载，打开，写下第一件事。</h2>
+    <p class="lead">桌面版无需安装 Node；命令行版零第三方依赖，Node 18+ 就能跑。首次启动会写入示例数据，可以随时在设置里清空。</p>
+    <div class="guide-grid">
+      <article class="guide">
+        <h3><span>Windows</span>桌面版</h3>
+        <ol>
+          <li>下载并运行 <code>Projennial-Setup-2.0.1.exe</code>，按向导选择安装目录。若 SmartScreen 提示，点「更多信息 → 仍要运行」。</li>
+          <li>启动后点「扫描目录导入」，给一个总目录，让年轮只读地认识你的 git 仓库；也可以「新增项目」手动填写。</li>
+          <li>在「任务」里写下第一件事。默认 <code>manual</code> 通道只生成提示词，复制给常用的 AI 编码工具即可。</li>
+        </ol>
+      </article>
+      <article class="guide">
+        <h3><span>macOS</span>桌面版</h3>
+        <ol>
+          <li>下载对应架构的 <code>.dmg</code>，打开后把 Projennial 拖进「应用程序」。</li>
+          <li>首次打开请<strong>右键 →「打开」</strong>（未公证构建）；或在终端运行 <code>xattr -dr com.apple.quarantine /Applications/Projennial.app</code>。</li>
+          <li>关窗后应用驻留菜单栏，<code>⌘Q</code> 才退出。数据在 <code>~/Library/Application Support/Projennial/</code>。</li>
+        </ol>
+      </article>
+      <article class="guide">
+        <h3><span>DeepSeek Harness</span>插件</h3>
+        <ol>
+          <li>在终端执行 <code>dsh plugin --profile web add dsh-projennial@2.0.1</code>；桌面版 DSH 在设置 → 插件里添加这个包。</li>
+          <li>重启 <code>dsh web</code>。</li>
+          <li>侧栏底部会出现「Projennial · 年轮」入口，点击滑出抽屉；或者直接打开 <code>/pm/</code>。</li>
+        </ol>
+      </article>
+    </div>
+
+    <details class="terminal-guide">
+      <summary>命令行 / 从源码运行（Node 18+）</summary>
+      <pre><code>git clone https://github.com/Haobot/Projennial.git
+cd Projennial
+node server/server.js</code></pre>
+      <p>打开 <code>http://127.0.0.1:8787</code>。加 <code>--lan</code> 可让同一 WiFi 的手机 / 平板访问（首次要输入 8 位访问口令）；<code>--port 9000 --no-browser</code> 可以自定义端口并且不自动开浏览器。服务端零第三方依赖，无需 npm install。</p>
+    </details>
+  </div>
+</section>
+
+<section class="section" id="faq" aria-labelledby="faq-title">
+  <div class="wrap">
+    <p class="kicker"><span class="k-num">06</span> 常见问题</p>
+    <h2 id="faq-title">你可能想先知道的。</h2>
+    <div class="faq">
+      <details>
+        <summary>我的数据会上传吗？存在哪里？</summary>
+        <div class="answer"><p>不会上传。桌面版把 CSV 数据、备份、日志和本地密钥存在自己的电脑里：Windows 在 <code>%APPDATA%\Projennial\</code>，macOS 在 <code>~/Library/Application Support/Projennial/</code>。跨机身份与实例发现文件另在 <code>~/.projectmonitor/</code>。没有云端账号。</p></div>
+      </details>
+      <details>
+        <summary>它需要 API Key 吗？</summary>
+        <div class="answer"><p>默认的 <code>manual</code> 通道不需要：它只生成提示词，你复制给任意 AI 编码工具。用 <code>cli</code> 通道时调用本机已装的 AI 命令行工具；只有 <code>api</code> 通道才需要填 OpenAI 兼容地址与 Key（存本地 <code>config.local.json</code>）。DSH 插件里的灵感归类直接使用当前 DSH 默认模型。</p></div>
+      </details>
+      <details>
+        <summary>它会自动改我的项目文件吗？</summary>
+        <div class="answer"><p>扫描严格只读。派发是把你确认过的提示词交给外部 Harness 执行；写回与派发由你确认。规则与记忆的分发会先展示 diff，确认后才写，写前自动备份、可回滚。</p></div>
+      </details>
+      <details>
+        <summary>为什么 macOS 提示「已损坏」或打不开？</summary>
+        <div class="answer"><p>这一版没有做 Developer ID 签名与公证。首次请<strong>右键 →「打开」</strong>，或运行 <code>xattr -dr com.apple.quarantine /Applications/Projennial.app</code>。下载前建议先用 SHA-256 校验文件。</p></div>
+      </details>
+      <details>
+        <summary>为什么 Windows 出现 SmartScreen 提示？</summary>
+        <div class="answer"><p>安装包同样没有代码签名证书。确认 SHA-256 与下载页一致后，点「更多信息 → 仍要运行」。</p></div>
+      </details>
+      <details>
+        <summary>怎么升级？数据会被覆盖吗？</summary>
+        <div class="answer"><p>下载新版覆盖安装即可，数据目录独立于安装目录，会保留下来。目前还没接自动更新，升级需要手动下载。首次从旧名 ProjectMonitor 升级时，若新目录还没有数据、旧目录存在，会自动复制旧数据过来，旧目录不删。</p></div>
+      </details>
+      <details>
+        <summary>「社区接力」上线了吗？</summary>
+        <div class="answer"><p>还没有。它是品牌里的长期愿景，当前版本不含社区维护接力层。现在的 Projennial 是一个本地优先、单操作者使用的项目长期维护控制台。维护得更好，仍然需要人的用心与真实的验证。</p></div>
+      </details>
+      <details>
+        <summary>支持 Linux 吗？</summary>
+        <div class="answer"><p>没有 Linux 桌面安装包。服务端零依赖、Node 18+，可以用命令行方式在 macOS / Linux 上运行；桌面安装包覆盖 Windows 与 macOS。</p></div>
+      </details>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="boundary" aria-labelledby="boundary-title">
+  <div class="wrap">
+    <p class="kicker"><span class="k-num">07</span> 边界与开源</p>
+    <h2 id="boundary-title">克制，才敢说长期。</h2>
+    <p class="lead">AI 提出建议，由人保有决定权；不制造焦虑，也不做「全自动接管」的承诺。</p>
+    <div class="boundary-cols">
+      <div class="boundary-col">
+        <h3>它会</h3>
+        <ul>
+          <li>只读扫描，记住项目的变化、提交与上下文</li>
+          <li>把任务、上下文与验收标准拼成提示词</li>
+          <li>经你确认后派发；写前备份，可回滚</li>
+          <li>同步规则与记忆，并提示漂移</li>
+          <li>把所有业务数据留在本机，断网也能用</li>
+        </ul>
+      </div>
+      <div class="boundary-col no">
+        <h3>它不会</h3>
+        <ul>
+          <li>偷偷修改你的项目文件</li>
+          <li>替你决定项目该往哪走</li>
+          <li>承诺 AI 的建议总是正确</li>
+          <li>把自己宣传成「全自动编程器」</li>
+          <li>把「社区接力」说成已经上线的功能</li>
+        </ul>
+      </div>
+    </div>
+    <p class="license-note">Projennial · 年轮以 <a href="https://github.com/Haobot/Projennial/blob/main/LICENSE" rel="noopener">GPL-3.0-only</a> 开源。欢迎在 <a href="https://github.com/Haobot/Projennial/issues" rel="noopener">GitHub Issues</a> 反馈问题。品牌与设计口径见 <a href="https://github.com/Haobot/Projennial/tree/main/brand/projennial" rel="noopener">品牌手册</a>。</p>
+  </div>
+</section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="footer-top">
+      <div class="footer-brand">
+        <a class="brand" href="#top">
+          <svg viewBox="0 0 512 512" aria-hidden="true" focusable="false">
+            <rect width="512" height="512" rx="116" fill="#123C32"/>
+            <g fill="none" stroke-linecap="round">
+              <circle cx="264.4" cy="249" r="128.3" stroke="#F4ECD8" stroke-width="23.5"/>
+              <circle cx="264.4" cy="249" r="83.3" stroke="#A9C685" stroke-width="19.7"/>
+              <circle cx="264.4" cy="249" r="44.9" stroke="#D9A953" stroke-width="16.5"/>
+            </g>
+            <circle cx="264.4" cy="249" r="16.5" fill="#F4ECD8"/>
+            <path d="M128.5 122V398" fill="none" stroke="#F4ECD8" stroke-width="41" stroke-linecap="round"/>
+          </svg>
+          <span class="brand-word">Projennial<span class="brand-cn">年轮</span></span>
+        </a>
+        <p>写出来只是开始。<br><span class="en">Project care, year after year.</span></p>
+      </div>
+      <nav class="footer-links" aria-label="页脚链接">
+        <a href="https://github.com/Haobot/Projennial" rel="noopener">GitHub</a>
+        <a href="https://gitee.com/haobot/Projennial" rel="noopener">Gitee</a>
+        <a href="https://github.com/Haobot/Projennial/releases">Releases</a>
+        <a href="https://www.npmjs.com/package/dsh-projennial" rel="noopener">npm · dsh-projennial</a>
+        <a href="https://github.com/Haobot/Projennial/issues" rel="noopener">Issue 反馈</a>
+        <a href="https://github.com/Haobot/Projennial/blob/main/LICENSE" rel="noopener">GPL-3.0-only</a>
+        <a href="https://github.com/Haobot/Projennial/blob/main/README.en.md" rel="noopener">English README</a>
+      </nav>
+    </div>
+    <div class="footer-bottom">
+      <span>© <span data-year>2026</span> Harry · Projennial · 年轮 · 国内节点：腾讯云 COS</span>
+      <span><a href="#top">回到顶部 ↑</a></span>
+    </div>
+  </div>
+</footer>
+
+<script>
+(function () {
+  // 高亮当前系统对应的下载卡片；不改变内容与链接，关掉 JS 也完全可用。
+  try {
+    var ua = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || '';
+    var os = /Mac/i.test(ua) ? 'mac' : (/Win/i.test(ua) ? 'windows' : '');
+    if (os) {
+      var card = document.querySelector('.dl-card[data-os="' + os + '"]');
+      if (card) {
+        card.classList.add('is-current');
+        var hint = card.querySelector('.os-hint');
+        if (hint) hint.hidden = false;
+      }
+    }
+  } catch (e) { /* 静默降级 */ }
+
+  try {
+    document.querySelectorAll('[data-year]').forEach(function (el) {
+      el.textContent = String(new Date().getFullYear());
+    });
+  } catch (e) { /* 静默降级 */ }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text);
+    }
+    return new Promise(function (resolve, reject) {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        if (document.execCommand('copy')) resolve(); else reject(new Error('copy failed'));
+      } catch (err) { reject(err); }
+      document.body.removeChild(ta);
+    });
+  }
+
+  document.querySelectorAll('.copy').forEach(function (btn) {
+    var original = btn.textContent;
+    btn.addEventListener('click', function () {
+      copyText(btn.getAttribute('data-copy') || '').then(function () {
+        btn.textContent = '已复制';
+        btn.classList.add('done');
+        setTimeout(function () { btn.textContent = original; btn.classList.remove('done'); }, 1800);
+      }).catch(function () {
+        btn.textContent = '复制失败';
+        setTimeout(function () { btn.textContent = original; }, 1800);
+      });
+    });
+  });
+})();
+</script>
+</body>
+</html>

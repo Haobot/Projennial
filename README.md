@@ -26,6 +26,8 @@ AI 让「写出来」越来越快。Projennial 关心那之后的很多年：项
 
 > **更名说明（2026-12）**：本项目原名 ProjectMonitor，现正式更名为 **Projennial · 年轮**。界面文案、图标与主题、安装包、DeepSeek Harness 插件与文档均已同步品牌口径。部分稳定的内部技术标识（`/pm` 路由、`pm_*` 本地缓存键、`pm:*` IPC / postMessage 通道、`PM_*` 测试环境变量）为兼容旧书签、旧配置与既有测试而保留，不面向用户展示。
 
+> 🌐 **介绍与下载页**：[dl.davenger.cloud/projennial/](https://dl.davenger.cloud/projennial/) — Windows / macOS 桌面版与 DeepSeek Harness 插件。国内腾讯云 COS 直出，GitHub Releases 备源。
+
 ---
 
 ## 快速开始
@@ -344,6 +346,7 @@ Projennial/
 ├── brand/projennial/ 品牌资料：BRAND-BOOK.md（最终口径）、成图、叙事页与生成工具（只读依据，不参与运行时）
 ├── dsh-projennial/  DeepSeek Harness 插件（侧栏入口 + 滑出抽屉 + 内嵌 pm/ 生成副本）
 ├── tools/           构建辅助脚本（make-brand-icons.py 生成品牌图标；make-icons.py 生成桌面图标；make-mac-icons.py 生成 macOS 图标；sync-dsh-plugin.js 同步 dsh 插件内嵌副本）
+├── site/            介绍与下载页（index.html + assets；线上 https://dl.davenger.cloud/projennial/；发布工具 tools/publish_download_page.py）
 ├── docs/            方案与界面设计文档（MD）
 ├── tests/           测试（api-test.js 接口 / inspiration-unit.js 灵感逻辑与 DSH 桥 / desktop-embed.js 嵌入契约 / desktop-main-smoke.js 主进程无 GUI 冒烟 / copy-prompt-e2e.js 复制提示词端到端 / web-smoke.js 前端 DOM 仿真 / memory-smoke.js 记忆盘点 / brand-check.js 品牌口径）
 ├── data/            CSV 数据（默认不入库，见 .gitignore 说明）
