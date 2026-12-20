@@ -2,7 +2,7 @@
 /**
  * sync-dsh-plugin.js —— 把 Projennial 运行时产物同步进 dsh 插件包。
  *
- * 插件包（dsh-plugin-projennial/）内嵌 pm/server/、pm/web/、pm/config.default.json 的副本，
+ * 插件包（dsh-projennial/）内嵌 pm/server/、pm/web/、pm/config.default.json 的副本，
  * 因为 dsh 插件被安装到 profile 的 node_modules 后不再与仓库相邻，
  * 而 server.js 按 __dirname 定位 web/ 与 config.default.json（见 server/server.js:50-51,248）。
  *
@@ -20,7 +20,7 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
-const PLUGIN = path.join(ROOT, 'dsh-plugin-projennial');
+const PLUGIN = path.join(ROOT, 'dsh-projennial');
 
 // 同步清单：源目录/文件 → 插件包内相对路径
 const SOURCES = [
@@ -50,7 +50,7 @@ for (const s of SOURCES) {
   rmrf(dst);
   copyRecursive(src, dst);
   copied++;
-  console.log('✓ ' + s.from + '  →  dsh-plugin-projennial/' + s.to);
+  console.log('✓ ' + s.from + '  →  dsh-projennial/' + s.to);
 }
 
 // CJS 标记：插件包根是 ESM，pm/ 子树必须显式声明 CommonJS

@@ -138,7 +138,7 @@ New-NetFirewallRule -DisplayName "Projennial 8787" -Direction Inbound -LocalPort
 
 ```bash
 npm run dsh:sync      # 生成插件包内嵌副本（改了 server/、web/ 后必须重跑）
-dsh plugin --profile web add <仓库>\dsh-plugin-projennial
+dsh plugin --profile web add <仓库>\dsh-projennial
 dsh web               # 重启 dsh；重启后**侧栏底部**会出现 Projennial 入口，点它即可
 ```
 
@@ -175,13 +175,13 @@ dsh web               # 重启 dsh；重启后**侧栏底部**会出现 Projenni
 配置写错 dsh 会**拒绝启动并逐条报出原因**（含字段路径），不会带着错配置静默运行。
 注意 dsh 的「插件清单」页是**只读投影**，不显示也不编辑配置值；详见插件 README。
 
-> **从旧版插件升级**：插件目录与包名已由 `dsh-plugin-projectmonitor` 更名为 `dsh-plugin-projennial`，loader 条目 id 改为 `projennial`。请在所用 profile 里移除旧包并重新 add 新目录（`web` profile 例如 `dsh plugin --profile web remove dsh-plugin-projectmonitor`，再执行上面的 add 命令）；桌面版 DSH 在设置 → 插件里重新安装本地目录。旧数据默认会自动迁移。
+> **从旧插件升级**：当前包名是 `dsh-projennial`，loader 条目 id 仍是 `projennial`。若装过 `dsh-plugin-projennial`（或更早的 `dsh-plugin-projectmonitor`），请先在所用 profile 移除旧包，再按上面的 add 命令添加新目录（`web` profile 例如 `dsh plugin --profile web remove dsh-plugin-projennial`）；桌面版 DSH 在设置 → 插件里重新安装本地目录。旧数据默认会自动迁移。
 
-> **插件包是内嵌副本，不是引用**：`dsh-plugin-projennial/pm/` 由 `npm run dsh:sync` 从 `server/`、`web/` 复制而来。
+> **插件包是内嵌副本，不是引用**：`dsh-projennial/pm/` 由 `npm run dsh:sync` 从 `server/`、`web/` 复制而来。
 > 改了源头没重跑 sync，界面会静默用旧代码；`dsh-plugin-smoke` 会逐字节比对并在不一致时直接判失败。
 > 另外 profile 里记的是**仓库绝对路径**（`link:`），仓库搬家后要按所用 profile（`web` 或 `desktop`）重新 add `<新路径>`，否则插件加载不到。
 
-详见 `dsh-plugin-projennial/README.md`；契约测试：`npm run test:dsh-plugin`。
+详见 `dsh-projennial/README.md`；契约测试：`npm run test:dsh-plugin`。
 
 ---
 
@@ -339,7 +339,7 @@ Projennial/
 │   ├── icon.svg / icon-192.png / icon-512.png / icon-maskable-512.png / favicon.ico / apple-touch-icon.png
 │   └── theme.css    液态玻璃设计系统 + 7 套主题（含年轮品牌主题）
 ├── brand/projennial/ 品牌资料：BRAND-BOOK.md（最终口径）、成图、叙事页与生成工具（只读依据，不参与运行时）
-├── dsh-plugin-projennial/  DeepSeek Harness 插件（侧栏入口 + 滑出抽屉 + 内嵌 pm/ 生成副本）
+├── dsh-projennial/  DeepSeek Harness 插件（侧栏入口 + 滑出抽屉 + 内嵌 pm/ 生成副本）
 ├── tools/           构建辅助脚本（make-brand-icons.py 生成品牌图标；make-icons.py 生成桌面图标；make-mac-icons.py 生成 macOS 图标；sync-dsh-plugin.js 同步 dsh 插件内嵌副本）
 ├── docs/            方案与界面设计文档（MD）
 ├── tests/           测试（api-test.js 接口 / inspiration-unit.js 灵感逻辑与 DSH 桥 / desktop-embed.js 嵌入契约 / desktop-main-smoke.js 主进程无 GUI 冒烟 / copy-prompt-e2e.js 复制提示词端到端 / web-smoke.js 前端 DOM 仿真 / memory-smoke.js 记忆盘点 / brand-check.js 品牌口径）

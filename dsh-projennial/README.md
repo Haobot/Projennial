@@ -1,4 +1,4 @@
-# dsh-plugin-projennial · Projennial（年轮）DSH 插件
+# dsh-projennial · Projennial（年轮）DSH 插件
 
 **简体中文** | [English](README.en.md)
 
@@ -65,9 +65,9 @@
 |---|---|
 | `/pm/` 显示「内嵌服务无响应」 | 点兜底页的「直接打开内嵌服务」确认端口是否可连；看 dsh 日志里 `[projennial]` 行 |
 | `/pm/` 界面正常但样式/脚本 404 | 插件副本缺失或过期 → `node tools/sync-dsh-plugin.js` 后重启 dsh |
-| 插件整个没加载 | `dsh --profile web --dump-config` 看有没有 `id: projennial`；确认 profile 的 link 路径真实存在（更名后旧路径 `dsh-plugin-projectmonitor` 需重新安装） |
+| 插件整个没加载 | `dsh --profile web --dump-config` 看有没有 `id: projennial`；确认 profile 的 link 路径真实存在（旧包需按上方「从旧插件升级」重装） |
 | 从手机/另一台电脑打开 `/pm/` 提示「只能在宿主机打开」 | 预期行为：内嵌服务只监听 `127.0.0.1`，且**没有访问口令**。请在宿主电脑上打开，或用桌面版 / 局域网版 |
-| 侧栏底部没有 Projennial 入口 | 客户端 bundle 没加载：先看 `/plugins/dsh-plugin-projennial/client.js` 是否 200；再看 dsh 启动日志有没有 `did not activate`。DSH 0.3 起 `dsh.client.inject` 是客户端包依赖边（写真实包名），服务注入写在客户端模块导出的 `inject: ['slots']` |
+| 侧栏底部没有 Projennial 入口 | 客户端 bundle 没加载：先看 `/plugins/dsh-projennial/client.js` 是否 200；再看 dsh 启动日志有没有 `did not activate`。DSH 0.3 起 `dsh.client.inject` 是客户端包依赖边（写真实包名），服务注入写在客户端模块导出的 `inject: ['slots']` |
 | 抽屉打开了但里面空白 | 这是内嵌服务的问题、不是抽屉的问题：点抽屉里的「新标签打开」看 `/pm/` 是否正常，再按上一行的办法查 |
 | 插件改了代码但 dsh 里没变化 | 插件代码在 dsh 启动时 require 进内存，**必须重启 dsh**；只有 `pm/web/` 下的静态前端是每次请求现读盘、不用重启。**「半新半旧」判据**：磁盘副本 grep 是新的 ✅、静态 `app.js` 是新的 ✅、但 `/api/bootstrap` 下发的 cap 还是旧的 ❌ → 就是宿主进程里的 Node 模块缓存，刷新无效，⌘Q 重启 DSH 才生效（复盘详见 `docs/05-经验与教训.md`） |
 
@@ -90,7 +90,7 @@ dsh plugin --profile web add <本目录绝对路径>
 
 # 3. 验证插件树与文件落盘
 dsh --profile web --dump-config
-dir %USERPROFILE%\.dsh\profiles\web\node_modules\dsh-plugin-projennial
+dir %USERPROFILE%\.dsh\profiles\web\node_modules\dsh-projennial
 
 # 4. 重启 dsh web 后访问 http://localhost:<port>/pm/
 dsh web
@@ -137,7 +137,7 @@ node tests/dsh-plugin-smoke.js
 
 首次使用默认目录且 `%USERPROFILE%\.dsh\projennial-data\` 为空时，会自动把旧版 `%USERPROFILE%\.dsh\projectmonitor-data\` 复制过来（旧目录保留）；自定义 `dataDir` 或环境变量指向的目录不会被自动迁移。
 
-> **从旧版 ProjectMonitor 插件升级**：目录 / 包名 `dsh-plugin-projectmonitor` → `dsh-plugin-projennial`，loader 条目 id `projectmonitor` → `projennial`，客户端 bundle id、slot id、vendor 同步更新。请先在所用 profile 中移除旧包，再按上方「安装」重新 add 本目录；旧 profile 里的 `id: projectmonitor` 配置需改为 `id: projennial`。
+> **从旧插件升级**：当前包名是 `dsh-projennial`。`dsh-plugin-projennial`（v2.0 品牌升级后）与更早的 `dsh-plugin-projectmonitor` 均已停用；loader 条目 id / slot id 仍为 `projennial`（更早的旧配置 `id: projectmonitor` 需改为 `id: projennial`），客户端 bundle id 与 vendor 同步改为 `dsh-projennial`。请先在所用 profile 中按旧包名移除旧包，再按上方「安装」重新 add 本目录。
 
 与桌面版 `%APPDATA%\Projennial\` **相互独立**（CSV 存储只有进程内锁，两个进程同时写同一份数据会丢更新）。
 想共享就显式指向同一目录，但必须保证同一时刻只有一个实例在写。
@@ -198,7 +198,7 @@ pm/                 生成物：Projennial 的 server/ + web/ + config.default.j
 ## 卸载
 
 ```bash
-dsh plugin --profile web remove dsh-plugin-projennial
+dsh plugin --profile web remove dsh-projennial
 ```
 
-旧版包名仍为 `dsh-plugin-projectmonitor` 时，可先用旧名卸载。卸载后内嵌服务随 dispose 关闭、端口释放。
+曾用旧包名 `dsh-plugin-projennial` 或更早的 `dsh-plugin-projectmonitor` 时，先用旧名卸载，再按上方「安装」步骤添加新目录。卸载后内嵌服务随 dispose 关闭、端口释放。

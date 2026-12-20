@@ -164,7 +164,7 @@ async function runInElectron() {
     if (!patched.ok) throw new Error('写入队列项 dev_prompt 失败：' + JSON.stringify(patched).slice(0, 200));
 
     // ---------- 插件真实的 /pm 包装页（夹在 DSH 顶层页与内嵌服务之间的那一层） ----------
-    const plugin = await import(pathToFileURL(path.join(ROOT, 'dsh-plugin-projennial', 'index.js')).href);
+    const plugin = await import(pathToFileURL(path.join(ROOT, 'dsh-projennial', 'index.js')).href);
     const wrapHtml = plugin._internals && plugin._internals.wrapHtml;
     if (typeof wrapHtml !== 'function') throw new Error('插件未导出 _internals.wrapHtml');
     const wrapOut = wrapHtml(inst.url, pkg.version, true);

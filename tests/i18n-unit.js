@@ -71,11 +71,11 @@ function section(t) { console.log('\n── ' + t + ' ──'); }
   ok('切换语言走 /api/settings 保存', app.indexOf("if (id === 'set_ui_lang')") >= 0 && app.indexOf("ui_lang: v") >= 0);
   const api = fs.readFileSync(path.join(ROOT, 'server', 'routes', 'api.js'), 'utf8');
   ok('服务端默认设置含 ui_lang 且为 auto', /ui_lang:\s*'auto'/.test(api));
-  const sync = fs.existsSync(path.join(ROOT, 'dsh-plugin-projennial', 'pm', 'web', 'i18n-en.js'));
+  const sync = fs.existsSync(path.join(ROOT, 'dsh-projennial', 'pm', 'web', 'i18n-en.js'));
   ok('DSH 插件副本已同步 i18n-en.js', sync);
 
   section('4. DSH 抽屉顶栏与 README 双语链接');
-  const clientSrc = fs.readFileSync(path.join(ROOT, 'dsh-plugin-projennial', 'lib', 'client.js'), 'utf8');
+  const clientSrc = fs.readFileSync(path.join(ROOT, 'dsh-projennial', 'lib', 'client.js'), 'utf8');
   ok('DSH 抽屉顶栏有 systemWantsEn / L() 本地化骨架', clientSrc.indexOf('function systemWantsEn') >= 0 && clientSrc.indexOf('function L(zh, en)') >= 0);
   ok('抽屉监听内嵌应用的 pm:ui-lang 语言消息', clientSrc.indexOf("data.type === 'pm:ui-lang'") >= 0 && clientSrc.indexOf("lang: systemWantsEn() ? 'en' : 'zh'") >= 0);
   ok('内嵌应用把生效语言 postMessage 给外层抽屉', app.indexOf("type: 'pm:ui-lang'") >= 0);
@@ -86,8 +86,8 @@ function section(t) { console.log('\n── ' + t + ' ──'); }
   ok('中文 README 链接英文版', zhReadme.indexOf('[English](README.en.md)') >= 0);
   ok('英文 README 链接中文版', enReadme.indexOf('[简体中文](README.md)') >= 0);
   ok('英文 README 保留 10 个二级章节', (enReadme.match(/^## /gm) || []).length === 10, String((enReadme.match(/^## /gm) || []).length));
-  const pz = fs.readFileSync(path.join(ROOT, 'dsh-plugin-projennial', 'README.md'), 'utf8');
-  const pePath = path.join(ROOT, 'dsh-plugin-projennial', 'README.en.md');
+  const pz = fs.readFileSync(path.join(ROOT, 'dsh-projennial', 'README.md'), 'utf8');
+  const pePath = path.join(ROOT, 'dsh-projennial', 'README.en.md');
   const pe = fs.existsSync(pePath) ? fs.readFileSync(pePath, 'utf8') : '';
   ok('插件 README 中英文互相链接', pz.indexOf('[English](README.en.md)') >= 0 && pe.indexOf('[简体中文](README.md)') >= 0);
 

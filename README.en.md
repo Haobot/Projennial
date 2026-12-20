@@ -138,7 +138,7 @@ Embed Projennial as a plugin in the [DeepSeek Harness](https://github.com/deepse
 
 ```bash
 npm run dsh:sync      # 生成插件包内嵌副本（改了 server/、web/ 后必须重跑）
-dsh plugin --profile web add <仓库>\dsh-plugin-projennial
+dsh plugin --profile web add <仓库>\dsh-projennial
 dsh web               # 重启 dsh；重启后**侧栏底部**会出现 Projennial 入口，点它即可
 ```
 
@@ -175,13 +175,13 @@ Priority: `plugin config → environment variable DSH_PROJENNIAL_DATA_DIR → le
 If the config is wrong, dsh **refuses to start and reports each reason** (including the field path); it will not silently run with a bad config.
 Note that dsh's “Plugin list” page is a **read-only projection** and neither displays nor edits config values; see the plugin README for details.
 
-> **Upgrading from the old plugin**: the plugin directory and package name have been renamed from `dsh-plugin-projectmonitor` to `dsh-plugin-projennial`, and the loader entry id is now `projennial`. In the profile you use, remove the old package and add the new directory again (for the `web` profile, for example, `dsh plugin --profile web remove dsh-plugin-projectmonitor`, then run the add command above); for the desktop DSH, reinstall the local directory in Settings → Plugins. Old data is migrated automatically by default.
+> **Upgrading from an older plugin package**: the package name is now `dsh-projennial`, and the loader entry id remains `projennial`. If you installed `dsh-plugin-projennial` (or the older `dsh-plugin-projectmonitor`), first remove the old package from the profile in use, then add the new directory with the command above (for the `web` profile, for example, `dsh plugin --profile web remove dsh-plugin-projennial`); for the desktop DSH, reinstall the local directory in Settings → Plugins. Old data is migrated automatically by default.
 
-> **The plugin package is an embedded copy, not a reference**: `dsh-plugin-projennial/pm/` is copied from `server/` and `web/` by `npm run dsh:sync`.
+> **The plugin package is an embedded copy, not a reference**: `dsh-projennial/pm/` is copied from `server/` and `web/` by `npm run dsh:sync`.
 > If you change the source without rerunning sync, the interface silently uses old code; `dsh-plugin-smoke` compares byte by byte and fails outright on any mismatch.
 > Also, the profile records an **absolute repository path** (`link:`); after the repository moves, re-add `<new path>` for the profile in use (`web` or `desktop`), or the plugin cannot be loaded.
 
-See `dsh-plugin-projennial/README.md` for details; contract test: `npm run test:dsh-plugin`.
+See `dsh-projennial/README.md` for details; contract test: `npm run test:dsh-plugin`.
 
 ---
 
@@ -339,7 +339,7 @@ Projennial/
 │   ├── icon.svg / icon-192.png / icon-512.png / icon-maskable-512.png / favicon.ico / apple-touch-icon.png
 │   └── theme.css    液态玻璃设计系统 + 7 套主题（含年轮品牌主题）
 ├── brand/projennial/ 品牌资料：BRAND-BOOK.md（最终口径）、成图、叙事页与生成工具（只读依据，不参与运行时）
-├── dsh-plugin-projennial/  DeepSeek Harness 插件（侧栏入口 + 滑出抽屉 + 内嵌 pm/ 生成副本）
+├── dsh-projennial/  DeepSeek Harness 插件（侧栏入口 + 滑出抽屉 + 内嵌 pm/ 生成副本）
 ├── tools/           构建辅助脚本（make-brand-icons.py 生成品牌图标；make-icons.py 生成桌面图标；make-mac-icons.py 生成 macOS 图标；sync-dsh-plugin.js 同步 dsh 插件内嵌副本）
 ├── docs/            方案与界面设计文档（MD）
 ├── tests/           测试（api-test.js 接口 / inspiration-unit.js 灵感逻辑与 DSH 桥 / desktop-embed.js 嵌入契约 / desktop-main-smoke.js 主进程无 GUI 冒烟 / copy-prompt-e2e.js 复制提示词端到端 / web-smoke.js 前端 DOM 仿真 / memory-smoke.js 记忆盘点 / brand-check.js 品牌口径）

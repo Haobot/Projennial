@@ -1,4 +1,4 @@
-# dsh-plugin-projennial · Projennial (年轮) DSH plugin
+# dsh-projennial · Projennial (年轮) DSH plugin
 
 **English** | [简体中文](README.md)
 
@@ -63,9 +63,9 @@ not dsh's 404 or a blank iframe page. If a request hits `/pm` while the service 
 |---|---|
 | `/pm/` shows “Embedded service is not responding” | Click “Open the embedded service directly” on the fallback page to confirm the port is reachable; check the `[projennial]` lines in the dsh log |
 | `/pm/` page is fine but styles/scripts 404 | The plugin copy is missing or stale → run `node tools/sync-dsh-plugin.js`, then restart dsh |
-| The plugin does not load at all | Run `dsh --profile web --dump-config` and check for `id: projennial`; make sure the profile's link path actually exists (after the rename, the old path `dsh-plugin-projectmonitor` needs to be reinstalled) |
+| The plugin does not load at all | Run `dsh --profile web --dump-config` and check for `id: projennial`; make sure the profile's link path actually exists (reinstall old packages as described under “Upgrading from an older plugin package” above) |
 | Opening `/pm/` from a phone / another computer says “can only be opened on the host machine” | Expected behavior: the embedded service listens only on `127.0.0.1` and **has no access password**. Please open it on the host computer, or use the desktop / LAN edition |
-| No Projennial entry at the bottom of the sidebar | The client bundle did not load: first check whether `/plugins/dsh-plugin-projennial/client.js` returns 200; then check the dsh startup log for `did not activate`. Since DSH 0.3, `dsh.client.inject` is a client package dependency edge (write real package names), and service injection goes in the client module's exported `inject: ['slots']` |
+| No Projennial entry at the bottom of the sidebar | The client bundle did not load: first check whether `/plugins/dsh-projennial/client.js` returns 200; then check the dsh startup log for `did not activate`. Since DSH 0.3, `dsh.client.inject` is a client package dependency edge (write real package names), and service injection goes in the client module's exported `inject: ['slots']` |
 | The drawer opens but is blank inside | This is an embedded-service problem, not a drawer problem: click “Open in new tab” in the drawer to see whether `/pm/` works, then check using the method in the row above |
 | Plugin code changed but nothing changes in dsh | Plugin code is required into memory when dsh starts, so **you must restart dsh**; only the static frontend under `pm/web/` is read from disk on every request and needs no restart. **The “half-new, half-old” test**: grep of the on-disk copy shows new ✅, the static `app.js` is new ✅, but the cap served by `/api/bootstrap` is still old ❌ → that is the Node module cache in the host process: refreshing does not help, and only a ⌘Q restart of DSH takes effect (see `docs/05-经验与教训.md` for the full postmortem) |
 
@@ -88,7 +88,7 @@ dsh plugin --profile web add <本目录绝对路径>
 
 # 3. 验证插件树与文件落盘
 dsh --profile web --dump-config
-dir %USERPROFILE%\.dsh\profiles\web\node_modules\dsh-plugin-projennial
+dir %USERPROFILE%\.dsh\profiles\web\node_modules\dsh-projennial
 
 # 4. 重启 dsh web 后访问 http://localhost:<port>/pm/
 dsh web
@@ -135,7 +135,7 @@ To see which level is in effect and where it actually lands, look directly at `b
 
 On first use of the default directory, if `%USERPROFILE%\.dsh\projennial-data\` is empty, the legacy `%USERPROFILE%\.dsh\projectmonitor-data\` is copied over automatically (the old directory is kept); directories set by a custom `dataDir` or an environment variable are not migrated automatically.
 
-> **Upgrading from the legacy ProjectMonitor plugin**: directory / package name `dsh-plugin-projectmonitor` → `dsh-plugin-projennial`, loader entry id `projectmonitor` → `projennial`, and the client bundle id, slot id, and vendor are updated in sync. First remove the old package from the profile you use, then add this directory again as described under “Installation” above; an `id: projectmonitor` config in the old profile must be changed to `id: projennial`.
+> **Upgrading from an older plugin package**: the current package name is `dsh-projennial`. Both `dsh-plugin-projennial` (after the v2.0 brand upgrade) and the older `dsh-plugin-projectmonitor` are retired; the loader entry id and slot id remain `projennial` (an old `id: projectmonitor` config must become `id: projennial`), while the client bundle id and vendor are now `dsh-projennial`. First remove the old package by its old name from the profile in use, then add this directory again as described under “Installation” above.
 
 This is **independent of** the desktop app's `%APPDATA%\Projennial\` (CSV storage only has an in-process lock; two processes writing the same data at once will lose updates).
 To share, explicitly point both at the same directory, but make sure only one instance writes at a time.
@@ -196,7 +196,7 @@ The route uses an iframe rather than path reverse proxying, because the Projenni
 ## Uninstall
 
 ```bash
-dsh plugin --profile web remove dsh-plugin-projennial
+dsh plugin --profile web remove dsh-projennial
 ```
 
-If the package still has the legacy name `dsh-plugin-projectmonitor`, you can first uninstall it under the old name. After uninstalling, the embedded service shuts down on dispose and the port is released.
+If you used the old package name `dsh-plugin-projennial` or the older `dsh-plugin-projectmonitor`, uninstall it under that old name first and then add the new directory as described under “Installation” above. After uninstalling, the embedded service shuts down on dispose and the port is released.

@@ -99,7 +99,7 @@ async function main() {
   check('超长标题被截断', longTitle.ok && longTitle.items[0].title.length <= 81, String(longTitle.ok && longTitle.items[0].title.length));
 
   section('4. DSH AI 桥');
-  const bridge = await import(pathToFileURL(path.join(ROOT, 'dsh-plugin-projennial', 'lib', 'inspireAi.js')).href);
+  const bridge = await import(pathToFileURL(path.join(ROOT, 'dsh-projennial', 'lib', 'inspireAi.js')).href);
   let selection = { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' };
   const calls = [];
   let chunks = [];

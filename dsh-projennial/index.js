@@ -1,5 +1,5 @@
 /**
- * dsh-plugin-projennial —— DeepSeek Harness 插件入口（Node 侧）。
+ * dsh-projennial —— DeepSeek Harness 插件入口（Node 侧）。
  *
  * 做的事：
  *   1. 用 createRequire 加载内嵌的 Projennial 服务（CJS），在 dsh 进程内
@@ -29,7 +29,7 @@ import fs from 'node:fs';
 import { createInspirationAi } from './lib/inspireAi.js';
 import { createWorkspaceResolver } from './lib/dshWorkspace.js';
 
-export const name = 'dsh-plugin-projennial';
+export const name = 'dsh-projennial';
 // 声明依赖注入：Cordis 中未声明的服务在 ctx 上可能取不到（直接访问会抛错），
 // 参考 dsh 内置插件的写法（如 dsh-client-hmr: inject = ["clientModules", "webServer"]）。
 // webServer 是 web profile 的核心服务，声明它是安全的；运行时空值守卫仍保留。
@@ -52,7 +52,7 @@ export const inject = ['webServer'];
 export const Config = {
   '~standard': {
     version: 1,
-    vendor: 'dsh-plugin-projennial',
+    vendor: 'dsh-projennial',
     validate(value) {
       const input = (value && typeof value === 'object' && !Array.isArray(value)) ? value : {};
       const issues = [];

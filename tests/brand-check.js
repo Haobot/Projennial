@@ -138,27 +138,28 @@ ok('快捷方式名为 Projennial 年轮', pkg.build.nsis.shortcutName === 'Proj
 ok('桌面窗口标题 / 托盘提示含 Projennial · 年轮', mono.includes("title: 'Projennial · 年轮'") && mono.includes("tray.setToolTip('Projennial · 年轮')"));
 ok('桌面壳包含旧版 ProjectMonitor 数据目录迁移逻辑', mono.includes("LEGACY_USERDATA_NAME = 'ProjectMonitor'") && mono.includes('migrateLegacyUserData') && mono.includes("path.join(appData, LEGACY_USERDATA_NAME)"));
 ok('桌面壳同时接受 PROJENNIAL_DISABLE_GPU 与旧 PM_DISABLE_GPU', mono.includes('PROJENNIAL_DISABLE_GPU') && mono.includes('PM_DISABLE_GPU'));
-const pluginDir = 'dsh-plugin-projennial';
+const pluginDir = 'dsh-projennial';
 const pluginPkg = JSON.parse(READ(pluginDir + '/package.json'));
 const pluginIndex = READ(pluginDir + '/index.js');
 const pluginClient = READ(pluginDir + '/lib/client.js');
-ok('DSH 插件目录已更名为 dsh-plugin-projennial', EXISTS(pluginDir) && !EXISTS('dsh-plugin-projectmonitor'));
-ok('插件 package name 为 dsh-plugin-projennial', pluginPkg.name === 'dsh-plugin-projennial');
+ok('旧包目录 dsh-plugin-projennial 已移除', !EXISTS('dsh-plugin-projennial'));
+ok('DSH 插件目录已更名为 dsh-projennial', EXISTS(pluginDir) && !EXISTS('dsh-plugin-projectmonitor'));
+ok('插件 package name 为 dsh-projennial', pluginPkg.name === 'dsh-projennial');
 ok('插件 description 使用 Projennial（年轮）定位', String(pluginPkg.description).includes('Projennial（年轮）') && String(pluginPkg.description).includes('项目的长期照料者'));
 ok('cordis.patch.yml loader id 为 projennial', READ(pluginDir + '/cordis.patch.yml').includes('- id: projennial'));
-ok('index.js 导出 name / vendor 为 dsh-plugin-projennial', pluginIndex.includes("export const name = 'dsh-plugin-projennial'") && pluginIndex.includes("vendor: 'dsh-plugin-projennial'"));
+ok('index.js 导出 name / vendor 为 dsh-projennial', pluginIndex.includes("export const name = 'dsh-projennial'") && pluginIndex.includes("vendor: 'dsh-projennial'"));
 ok('插件默认数据目录为 .dsh/projennial-data 并支持旧目录迁移', pluginIndex.includes("'projennial-data'") && pluginIndex.includes("'projectmonitor-data'") && pluginIndex.includes('migrateLegacyDataDir'));
 ok('插件支持新环境变量并保留旧变量兼容', pluginIndex.includes('DSH_PROJENNIAL_DATA_DIR') && pluginIndex.includes('DSH_PM_DATA_DIR'));
 ok('插件外壳 / 兜底页标题与品牌字标更新', pluginIndex.includes('Projennial<span class="cn">年轮</span>') && pluginIndex.includes('<title>Projennial · 年轮') && pluginIndex.includes('Projennial · 年轮 正在启动…'));
 ok('插件外壳配色为深松绿 / 燕麦纸 / 赭金', pluginIndex.includes('background:#0c241e') && pluginIndex.includes('#d9a953') && pluginIndex.includes('#f4ecd8'));
-ok('客户端 bundle id 与包名一致', pluginClient.includes("id: 'dsh-plugin-projennial'"));
+ok('客户端 bundle id 与包名一致', pluginClient.includes("id: 'dsh-projennial'"));
 ok('侧栏入口使用年轮 p 图标与「Projennial 年轮」标签', pluginClient.includes('BrandGlyph') && pluginClient.includes("'Projennial 年轮'"));
 ok('抽屉标题与 aria-label 使用 Projennial · 年轮', pluginClient.includes("'Projennial · 年轮'") && pluginClient.includes("'Projennial · 年轮 完整界面'"));
 ok('客户端不再出现旧名 ProjectMonitor', !pluginClient.includes('ProjectMonitor') && !pluginIndex.includes('ProjectMonitor'));
 ok('抽屉配色为 brand 深松绿 / 赭金（不再用旧紫 #7C5CFF）', pluginClient.includes('background:#0c241e') && pluginClient.includes('#d9a953') && !pluginClient.includes('rgba(124,92,255'));
 
 section('6. docs 同步品牌口径');
-const docs = ['docs/00-需求与总体方案.md', 'docs/01-界面设计方案.md', 'docs/02-数据字典.md', 'docs/03-模块开发计划.md', 'docs/04-测试报告.md', 'docs/05-经验与教训.md', 'dsh-plugin-projennial/README.md'];
+const docs = ['docs/00-需求与总体方案.md', 'docs/01-界面设计方案.md', 'docs/02-数据字典.md', 'docs/03-模块开发计划.md', 'docs/04-测试报告.md', 'docs/05-经验与教训.md', 'dsh-projennial/README.md'];
 const legacyLine = (line) => line.includes('ProjectMonitor') && !/原名|旧|更名|升级|兼容|迁移|legacy/i.test(line);
 for (const f of docs) {
   const badLines = EXISTS(f) ? READ(f).split(/\r?\n/).filter(legacyLine) : ['缺失'];
@@ -175,7 +176,7 @@ ok('docs/02 settings.theme 默认值为 perennial', /\| theme \| `perennial` \|/
 ok('docs/04 记录品牌升级验证章节', READ('docs/04-测试报告.md').includes('品牌升级'));
 
 section('7. 英文 Slogan 精确性（产品全部交付物）');
-const productFiles = ['README.md', 'web/app.js', 'web/index.html', 'web/manifest.webmanifest', 'docs/00-需求与总体方案.md', 'docs/01-界面设计方案.md', 'dsh-plugin-projennial/README.md'];
+const productFiles = ['README.md', 'web/app.js', 'web/index.html', 'web/manifest.webmanifest', 'docs/00-需求与总体方案.md', 'docs/01-界面设计方案.md', 'dsh-projennial/README.md'];
 const wrongEN = /Built in flash[.!\s]/i;
 const wrongZh = /一阵子写出来/;
 // 文档里「不得写成 Built in flash.」这类反面示例不算错误用法
@@ -185,7 +186,7 @@ const hasENInUI = app.includes(EN) && readme.includes(EN) && d00.includes(EN) &&
 ok('英文主 Slogan 在界面与主要文档中逐字一致', hasENInUI);
 ok('中文主 Slogan 在界面与主要文档中逐字一致', app.includes(ZH_ALT) && readme.includes(ZH) && d00.includes(ZH) && d01.includes(ZH));
 
-section('8. 内嵌副本已同步（dsh-plugin-projennial/pm/）');
+section('8. 内嵌副本已同步（dsh-projennial/pm/）');
 function treeHash(dir) {
   const crypto = require('crypto');
   const out = {};
@@ -199,14 +200,14 @@ function treeHash(dir) {
   })(dir, '');
   return out;
 }
-for (const [src, dst] of [['server', 'dsh-plugin-projennial/pm/server'], ['web', 'dsh-plugin-projennial/pm/web']]) {
+for (const [src, dst] of [['server', 'dsh-projennial/pm/server'], ['web', 'dsh-projennial/pm/web']]) {
   const a = treeHash(path.join(ROOT, src)), b = treeHash(path.join(ROOT, dst));
   const diff = Object.keys(a).filter(k => a[k] !== b[k]);
   const extra = Object.keys(b).filter(k => !(k in a));
   ok('内嵌副本逐字节一致：' + src + ' → ' + dst, diff.length === 0 && extra.length === 0, diff.concat(extra).slice(0, 3).join(', '));
 }
-ok('内嵌 config.default.json 与源头一致', fs.readFileSync(path.join(ROOT, 'config.default.json'), 'utf8') === fs.readFileSync(path.join(ROOT, 'dsh-plugin-projennial/pm/config.default.json'), 'utf8'));
-ok('内嵌副本含新品牌图标', EXISTS('dsh-plugin-projennial/pm/web/icon.svg') && EXISTS('dsh-plugin-projennial/pm/web/icon-512.png') && EXISTS('dsh-plugin-projennial/pm/web/favicon.ico'));
+ok('内嵌 config.default.json 与源头一致', fs.readFileSync(path.join(ROOT, 'config.default.json'), 'utf8') === fs.readFileSync(path.join(ROOT, 'dsh-projennial/pm/config.default.json'), 'utf8'));
+ok('内嵌副本含新品牌图标', EXISTS('dsh-projennial/pm/web/icon.svg') && EXISTS('dsh-projennial/pm/web/icon-512.png') && EXISTS('dsh-projennial/pm/web/favicon.ico'));
 
 console.log('\n==============================================');
 console.log('通过 ' + pass + ' 项，失败 ' + fail + ' 项');

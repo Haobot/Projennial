@@ -20,7 +20,7 @@ const vm = require('vm');
 const { pathToFileURL } = require('url');
 
 const ROOT = path.resolve(__dirname, '..');
-const PLUGIN_DIR = path.join(ROOT, 'dsh-plugin-projennial');
+const PLUGIN_DIR = path.join(ROOT, 'dsh-projennial');
 
 let pass = 0, fail = 0;
 function ok(name, cond, extra) {

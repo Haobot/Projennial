@@ -1,5 +1,5 @@
 /**
- * dsh-plugin-projennial —— 客户端半侧（DSH 浏览器插件）。
+ * dsh-projennial —— 客户端半侧（DSH 浏览器插件）。
  *
  * ⚠️ 这个文件是**手写的惰性 CJS factory**，不是构建产物：
  *    客户端模块系统只认「执行时调 window.__ModuleLoader__.load({id, factory})」这一个契约，
@@ -17,7 +17,7 @@
  */
 
 window.__ModuleLoader__.load({
-  id: 'dsh-plugin-projennial',
+  id: 'dsh-projennial',
   factory: (require) => {
     const React = require('react');
     const h = React.createElement;
@@ -304,7 +304,7 @@ window.__ModuleLoader__.load({
       if (document.getElementById(STYLE_ID)) return;
       const el = document.createElement('style');
       el.id = STYLE_ID;
-      el.setAttribute('data-plugin', 'dsh-plugin-projennial');
+      el.setAttribute('data-plugin', 'dsh-projennial');
       el.textContent = CSS;
       document.head.appendChild(el);
     }
@@ -639,7 +639,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      name: 'dsh-plugin-projennial', inject, apply,
+      name: 'dsh-projennial', inject, apply,
       // 测试钩子（不属于 DSH 插件契约）：定点验证唤醒逻辑，不靠 UI 也能跑
       _internals: {
         wakeDshTask, summarizeSession, findWorkspaceByPath, normFolder,

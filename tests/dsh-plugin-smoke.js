@@ -23,7 +23,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 const ROOT = path.resolve(__dirname, '..');
-const PLUGIN_DIR = path.join(ROOT, 'dsh-plugin-projennial');
+const PLUGIN_DIR = path.join(ROOT, 'dsh-projennial');
 
 let pass = 0, fail = 0;
 
@@ -452,7 +452,7 @@ async function main() {
   ok('bundle 走惰性 CJS factory 契约（window.__ModuleLoader__.load）',
     clientSrc.indexOf('window.__ModuleLoader__.load(') >= 0 && clientSrc.indexOf('factory:') >= 0);
   ok('bundle 注册的 id 与包名一致',
-    clientSrc.indexOf("id: 'dsh-plugin-projennial'") >= 0);
+    clientSrc.indexOf("id: '" + pkg.name + "'") >= 0);
   ok('客户端模块导出的 inject 用服务名 slots（Cordis 服务注入仍走这里）',
     clientSrc.indexOf("const inject = ['slots']") >= 0);
 
@@ -543,8 +543,9 @@ async function main() {
 
   // ============================================================
   section('10. DSH 插件页展示元信息（名称 + 图标）');
+  ok('package.json 的包名是 dsh-projennial', pkg.name === 'dsh-projennial', String(pkg.name));
   // DSH 从 locale/*.json 的 meta 读取标题/描述，从 package.json.icon 读图标；
-  // 缺失时会退回包名 dsh-plugin-projennial 和默认插画。这里钉死这两项展示契约。
+  // 缺失时会退回包名 dsh-projennial 和默认插画。这里钉死这两项展示契约。
   ok('package.json 的 icon 指向 /pm 年轮 p 品牌图标 pm/web/icon.svg',
     pkg.icon === './pm/web/icon.svg', String(pkg.icon));
   ok('package.json 导出 locale 字典（DSH 通过 ./locale/en.json 发现）',

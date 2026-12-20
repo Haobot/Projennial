@@ -59,7 +59,7 @@ __pycache__/
 !desktop/build/
 # dsh 插件包内嵌的 Projennial 副本（生成物，由 tools/sync-dsh-plugin.js 生成；
 # 改动 server/、web/ 或 config.default.json 后需重跑同步，tests/dsh-plugin-smoke.js 会校验一致性）
-dsh-plugin-projennial/pm/
+dsh-projennial/pm/
 
 # ---- 5. 临时文件 ----
 *.tmp
