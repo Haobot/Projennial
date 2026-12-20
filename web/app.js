@@ -8,8 +8,8 @@
   'use strict';
 
   // 导航标签：顺序可在「调整标签顺序」中修改，持久化到 settings.nav_order
-  const DEFAULT_NAV_ORDER = ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'settings'];
-  const NAV_LABELS = { dashboard: '总览', projects: '项目', commits: '提交', tasks: '任务', inspiration: '灵感', queue: '目标队列', architecture: '架构', analysis: '分析', rules: '规则', memory: '记忆', settings: '设置' };
+  const DEFAULT_NAV_ORDER = ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'settings'];
+  const NAV_LABELS = { dashboard: '总览', projects: '项目', commits: '提交', tasks: '任务', inspiration: '灵感', queue: '目标队列', architecture: '架构', analysis: '分析', rules: '规则', memory: '记忆', peer: '协作', settings: '设置' };
   // 首屏加载期间用户是否已手动点过导航：是则 bootstrap 返回后不再用默认落地页覆盖
   let userPickedView = false;
 
@@ -62,6 +62,25 @@
       hint: '',           // 下一次提交的归属项目（空 = 自动识别）
       submitting: false,
       openId: ''          // 展开的捕捉记录
+    },
+    // 跨机协作（M13）：status/inbox 来自 /api/peer/*；tab 为当前子页；pair/mcp 为一次性拉取结果
+    peer: {
+      tab: 'overview',        // overview | inbox | handoff | board | settings
+      status: null,           // GET /api/peer/status 的 data
+      inbox: null,            // GET /api/peer/inbox 的 data
+      inboxFilter: 'all',     // all | unread
+      inboxKind: '',          // '' | note | handoff.request | ...
+      pair: null,             // POST /api/peer/pair/start 的 data（仅本次会话内保存配对码）
+      mcp: null,              // GET /api/peer/mcp-config 的 data
+      mcpError: '',
+      mcpYaml: '',
+      settings: null,         // 协作参数的只读快照（/api/settings）
+      projects: [],           // 交接表单可选的项目
+      composePreview: '',     // 客户端 Markdown 预览
+      detailId: '',           // 当前详情弹窗对应的事件 id
+      detailPrompt: '',       // 详情弹窗可复制的原文
+      error: '',              // 状态加载失败时的错误文案
+      inboxError: ''
     },
     loading: false,
     online: true
@@ -484,6 +503,50 @@
         if (stale()) return;
         state.settings = s; state.nightRuns = n;
         renderSettings();
+      } else if (v === 'peer') {
+        // 协作视图：status + inbox 并发（allSettled 让单接口失败不影响另一个）；
+        // 503/403/网络错误都在视图内渲染错误卡，不落进下面的通用 catch（避免白屏式覆盖）。
+        const p = state.peer;
+        const [stR, inR] = await Promise.allSettled([
+          api('/api/peer/status'),
+          api('/api/peer/inbox?limit=50')
+        ]);
+        if (stale()) return;
+        if (stR.status === 'fulfilled' && stR.value) {
+          p.status = stR.value;
+          p.error = '';
+        } else {
+          p.status = null;
+          p.error = stR.status === 'rejected'
+            ? String((stR.reason && stR.reason.message) || stR.reason || '未知错误')
+            : '协作状态为空（后端 peer 模块可能未初始化）';
+        }
+        if (inR.status === 'fulfilled' && inR.value && Array.isArray(inR.value.messages)) {
+          p.inbox = inR.value;
+          p.inboxError = '';
+        } else {
+          p.inboxError = inR.status === 'rejected'
+            ? String((inR.reason && inR.reason.message) || inR.reason || '收件箱加载失败')
+            : '收件箱为空';
+        }
+        if (p.error) {
+          updatePeerBadges(0);
+          renderPeerError({ message: p.error });
+          return;
+        }
+        // 子页所需的附加数据（失败时静默降级为占位/空列表）
+        if (p.tab === 'settings') {
+          const [sR, mR] = await Promise.allSettled([api('/api/settings'), api('/api/peer/mcp-config')]);
+          if (stale()) return;
+          if (sR.status === 'fulfilled' && sR.value) { state.settings = sR.value; p.settings = sR.value; }
+          p.mcp = mR.status === 'fulfilled' ? (mR.value || null) : null;
+          p.mcpError = mR.status === 'rejected' ? String((mR.reason && mR.reason.message) || mR.reason || '') : '';
+        } else if (p.tab === 'handoff') {
+          const [pR] = await Promise.allSettled([api('/api/projects')]);
+          if (stale()) return;
+          if (pR.status === 'fulfilled' && Array.isArray(pR.value)) { p.projects = pR.value; state.projects = pR.value; }
+        }
+        renderPeer();
       }
     } catch (e) {
       // 过期请求的失败不打扰当前视图：它对应的已是上一轮筛选/上一个状态
@@ -723,7 +786,7 @@
   function applyViewChrome(v) {
     $$('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === v));
     $$('.tab-item').forEach(n => n.classList.toggle('active', n.dataset.view === v));
-    ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'settings'].forEach(k => {
+    ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'settings'].forEach(k => {
       const el = $('#view-' + k);
       if (el) el.classList.toggle('hide', k !== v);
     });
@@ -3757,6 +3820,878 @@
     };
   }
 
+  // ---------------- 渲染：协作（M13）----------------
+  // 数据全部来自 /api/peer/*；renderPeer() 是本视图唯一调度点，renderPeerXxx 只读
+  // state.peer 拼字符串，互不调用。所有对端内容（名称/标题/摘要/提示词/错误）一律 esc。
+  const PEER_TABS = [
+    { key: 'overview', label: '概览', icon: 'grid' },
+    { key: 'inbox', label: '收件箱', icon: 'list' },
+    { key: 'handoff', label: '交接', icon: 'upload' },
+    { key: 'board', label: '目标板', icon: 'target' },
+    { key: 'settings', label: '设置', icon: 'gauge' }
+  ];
+  const PEER_KIND_LABEL = {
+    note: '消息',
+    'handoff.request': '交接请求',
+    'handoff.result': '交接回执',
+    'peer.revoke': '解除配对'
+  };
+  const PEER_KIND_PILL = {
+    note: 'pill-info',
+    'handoff.request': 'pill-accent',
+    'handoff.result': 'pill-ok',
+    'peer.revoke': 'pill-danger'
+  };
+  const PEER_KIND_OPTIONS = [
+    ['', '全部类型'],
+    ['note', '消息'],
+    ['handoff.request', '交接请求'],
+    ['handoff.result', '交接回执'],
+    ['peer.revoke', '解除配对']
+  ];
+
+  function peerKindLabel(k) { return PEER_KIND_LABEL[k] || k || '事件'; }
+  function peerKindPill(k) { return 'pill ' + (PEER_KIND_PILL[k] || ''); }
+  function peerStatus() { return state.peer.status || null; }
+  function peerToInt(v) { return num(v); }
+
+  /** 取 data-* 属性：真实 DOM 走 getAttribute，仿真 DOM（web-smoke）可能只给 dataset */
+  function peerData(el, attr, camel) {
+    if (!el) return '';
+    let v = '';
+    try { if (el.getAttribute) v = el.getAttribute(attr) || ''; } catch (e) { v = ''; }
+    if (!v && el.dataset) v = el.dataset[camel] || '';
+    return v ? String(v) : '';
+  }
+
+  function peerNameOf(nodeId) {
+    const st = peerStatus();
+    const peers = (st && st.peers) || [];
+    const hit = peers.find(x => x && x.nodeId === nodeId);
+    if (hit) return hit.name || hit.nodeId || '';
+    return nodeId || '';
+  }
+
+  /** 未读数：优先用 inbox.unread（点击详情会本地递减），否则用 status.peers[].unread 汇总 */
+  function peerUnreadCount() {
+    const p = state.peer;
+    if (p.inbox && p.inbox.unread !== undefined && p.inbox.unread !== null) return peerToInt(p.inbox.unread);
+    const st = p.status;
+    let n = 0;
+    ((st && st.peers) || []).forEach(x => { n += peerToInt(x && x.unread); });
+    return n;
+  }
+
+  function updatePeerBadges(n) {
+    const count = peerToInt(n);
+    const text = count > 99 ? '99+' : String(count);
+    ['peerNavBadge', 'peerTabBadge'].forEach(id => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = count > 0 ? text : '';
+      if (el.classList && typeof el.classList.toggle === 'function') el.classList.toggle('hide', count <= 0);
+    });
+  }
+
+  function peerInputFocused() {
+    const ae = document.activeElement;
+    const tag = ae && ae.tagName ? String(ae.tagName).toUpperCase() : '';
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  }
+
+  function peerExpiryText(expiresAt, ttlMin) {
+    if (!expiresAt) return ttlMin ? ('约 ' + ttlMin + ' 分钟内有效') : '';
+    const t = new Date(String(expiresAt));
+    if (isNaN(t)) return String(expiresAt);
+    const min = Math.max(0, Math.round((t.getTime() - Date.now()) / 60000));
+    return '约 ' + min + ' 分钟内有效';
+  }
+
+  function peerPairString(pair) {
+    const st = peerStatus() || {};
+    const first = (pair && pair.addresses && pair.addresses[0]) || '';
+    const nodeId = (pair && pair.nodeId) || (st.node && st.node.nodeId) || '';
+    const code = (pair && pair.code) || '';
+    return 'PM-PAIR 1 ' + String(first) + ' ' + String(code) + ' ' + String(nodeId).slice(0, 8);
+  }
+
+  /** 静默拉取状态并更新徽标；失败不打扰任何视图 */
+  async function pollPeerBadge() {
+    try {
+      const st = await api('/api/peer/status');
+      if (!st) return;
+      state.peer.status = st;
+      updatePeerBadges(peerUnreadCount());
+    } catch (e) { /* 静默失败：徽标不是核心功能 */ }
+  }
+
+  /** 10s 轮询：非协作视图只更新徽标；在概览/收件箱且无输入焦点、无在途刷新时顺带整页刷新 */
+  function startPeerBadgePolling() {
+    pollPeerBadge();
+    setInterval(async () => {
+      try {
+        if (state.view === 'peer' && (state.peer.tab === 'overview' || state.peer.tab === 'inbox') &&
+            !state.loading && !peerInputFocused()) {
+          await refreshAll('peer');
+          return;
+        }
+        await pollPeerBadge();
+      } catch (e) { /* 静默 */ }
+    }, 10000);
+  }
+
+  // ---------------- 渲染：协作视图骨架 ----------------
+
+  function renderPeer() {
+    const host = $('#view-peer');
+    if (!host) return;
+    const p = state.peer;
+    const st = p.status;
+    const tab = p.tab || 'overview';
+    if (!st) { renderPeerError(p.error ? { message: p.error } : null); return; }
+
+    const peers = st.peers || [];
+    const online = peers.filter(x => x && x.online).length;
+    const unread = peerUnreadCount();
+    const listening = !!st.listening;
+    let html = '<div class="page-head"><div>' +
+      '<div class="page-title">协作</div>' +
+      '<div class="page-sub">' + esc((st.node && st.node.name) || '本机') +
+      ' · ' + (st.enabled ? ('在线 ' + online + '/' + peers.length + ' 台设备') : '未开启跨机协作') +
+      (unread > 0 ? ' · 未读 ' + unread : '') + '</div></div>' +
+      '<div class="head-actions"><span class="pill ' + (st.enabled ? 'pill-ok' : '') + '">' +
+      (listening ? ('监听中 · 端口 ' + peerToInt(st.port)) : (st.enabled ? '未监听' : '已关闭')) +
+      '</span></div></div>';
+
+    html += '<div class="seg peer-tabs">' + PEER_TABS.map(t =>
+      '<button class="' + (tab === t.key ? 'active' : '') + '" data-peer-tab="' + t.key + '">' + t.label + '</button>'
+    ).join('') + '</div>';
+
+    // 五个子页根节点始终存在（未激活的加 hide），内容只渲染当前子页
+    html += '<div id="peerOverview" class="' + (tab === 'overview' ? '' : 'hide') + '">' +
+      (tab === 'overview' ? renderPeerOverview() : '') + '</div>';
+    html += '<div id="peerInbox" class="' + (tab === 'inbox' ? '' : 'hide') + '">' +
+      (tab === 'inbox' ? renderPeerInbox() : '') + '</div>';
+    html += '<div id="peerHandoff" class="' + (tab === 'handoff' ? '' : 'hide') + '">' +
+      (tab === 'handoff' ? renderPeerHandoff() : '') + '</div>';
+    html += '<div id="peerBoard" class="' + (tab === 'board' ? '' : 'hide') + '">' +
+      (tab === 'board' ? renderPeerBoard() : '') + '</div>';
+    html += '<div id="peerSettings" class="' + (tab === 'settings' ? '' : 'hide') + '">' +
+      (tab === 'settings' ? renderPeerSettings() : '') + '</div>';
+
+    renderInto(host, html);
+    updatePeerBadges(unread);
+  }
+
+  /** 错误态：不白屏，说明原因 + 重试 */
+  function renderPeerError(err) {
+    const host = $('#view-peer');
+    if (!host) return;
+    const msg = err && err.message ? String(err.message) : '';
+    let html = '<div class="page-head"><div><div class="page-title">协作</div>' +
+      '<div class="page-sub">跨机协作 · 收件箱 · 交接 · 共享目标板（规划中）</div></div></div>';
+    html += '<div class="glass card">' +
+      '<div class="row" style="color:var(--danger)">' + icon('alert', 20) + '<b>协作视图未就绪</b></div>' +
+      (msg ? '<div class="muted mt8">错误信息：' + esc(msg) + '</div>' : '') +
+      '<div class="muted mt8">无法获取协作状态。常见原因：当前运行的是 dsh 内嵌副本，不支持跨机协作（请使用桌面版或 CLI 实例）；或后端 peer 模块尚未初始化。</div>' +
+      '<div class="hint mt8">桌面版 / CLI 实例请确认已开启 peer（概览页点击开启，或检查 data/settings.csv 的 peer_enabled）。</div>' +
+      '<div class="row mt8"><button class="btn btn-sm" data-peer-reload="1">' + icon('refresh', 15) + ' 重新加载</button></div>' +
+      '</div>';
+    renderInto(host, html);
+    updatePeerBadges(0);
+  }
+
+  function peerNodeLine(st) {
+    const node = (st && st.node) || {};
+    return '<div class="peer-meta mt8">' +
+      '<span>节点 <b class="mono">' + esc(node.nodeId || '-') + '</b></span>' +
+      '<span>名称 <b>' + esc(node.name || '-') + '</b></span>' +
+      '<span>平台 <b>' + esc(node.platform || '-') + '</b></span>' +
+      '<span>登记实例 <b>' + (st && st.registerInstance === false ? '否' : '是') + '</b></span>' +
+      '</div>';
+  }
+
+  // ---------------- 子页：概览 ----------------
+
+  function renderPeerOverview() {
+    const st = peerStatus();
+    if (!st) return '<div class="glass card">协作状态加载中…</div>';
+    const peers = st.peers || [];
+    let html = '';
+
+    if (!st.enabled) {
+      const guard = st.registerInstance === false || st.reason === 'embedded-instance';
+      if (guard) {
+        html += '<div class="glass peer-card" id="peerGuardCard">' +
+          '<div class="set-title">' + icon('alert', 17) + '内嵌副本不支持跨机协作</div>' +
+          '<div class="muted mt8">当前运行的是 dsh 内嵌副本（registerInstance=false），不支持跨机协作。请用桌面版或 CLI 实例开启该功能。</div>' +
+          peerNodeLine(st) +
+          '</div>';
+      } else {
+        html += '<div class="glass peer-card mb16">' +
+          '<div class="set-title">' + icon('bolt', 17) + '开启跨机协作</div>' +
+          '<div class="set-desc">在本机启动 Peer 监听端口，与同一局域网内的另一台机器配对后，即可互相投递消息与交接任务。默认关闭，需显式开启。</div>' +
+          '<div class="row-wrap"><button class="btn btn-primary btn-sm" id="btnPeerEnable">' + icon('play', 15) + ' 开启跨机协作</button>' +
+          '<span class="hint" style="margin-top:0">开启后可生成 6 位配对码</span></div>' +
+          peerNodeLine(st) +
+          '</div>';
+      }
+      return html;
+    }
+
+    // 本机身份卡
+    html += '<div class="glass peer-card">' +
+      '<div class="set-title">' + icon('chip', 17) + '本机身份</div>' +
+      '<div class="peer-meta">' +
+      '<span>名称 <b>' + esc((st.node && st.node.name) || '-') + '</b></span>' +
+      '<span>节点 <b class="mono">' + esc((st.node && st.node.nodeId) || '-') + '</b></span>' +
+      '<span>平台 <b>' + esc((st.node && st.node.platform) || '-') + '</b></span>' +
+      '<span>端口 <b class="mono">' + (peerToInt(st.port) || '-') + '</b></span>' +
+      '<span>在线设备 <b>' + peers.filter(x => x && x.online).length + '/' + peers.length + '</b></span>' +
+      '</div>' +
+      '<div class="hint">配对时请与对端核对设备指纹，双方一致后再投递任务。</div>' +
+      '</div>';
+
+    // 配对 / 加入配对
+    html += '<div class="peer-grid mt16">' + renderPeerPairCard(st) + renderPeerJoinCard() + '</div>';
+
+    // 已配对设备
+    html += '<div class="mt16"><div class="field-label">已配对设备</div>' +
+      '<div class="peer-grid mt8" id="peerPeerList">';
+    if (peers.length) {
+      html += peers.map(renderPeerPeerCard).join('');
+    } else {
+      html += '<div class="glass peer-card peer-span">' + emptyState('还没有已配对的设备。先生成配对码让对方加入，或把对方的配对串粘贴到「加入配对」。') + '</div>';
+    }
+    html += '</div></div>';
+    return html;
+  }
+
+  function renderPeerPairCard(st) {
+    const pair = state.peer.pair;
+    const active = pair || (st && st.pairingActive);
+    let html = '<div class="glass peer-card' + (pair ? ' peer-span' : '') + '">' +
+      '<div class="set-title">' + icon('plus', 17) + '发起配对</div>';
+    if (!active) {
+      html += '<div class="set-desc">点击生成 6 位配对码（默认 5 分钟有效），然后把地址与配对码告诉另一台机器。</div>' +
+        '<button class="btn btn-sm" id="btnPeerPairStart">' + icon('bolt', 15) + ' 生成配对码</button>' +
+        '<div class="hint">配对码是临时凭证，过期自动失效；配对完成后双方会保存设备指纹。</div>';
+      return html + '</div>';
+    }
+    if (pair && pair.code) {
+      const addresses = (pair.addresses || []).join('、') || (pair.port ? ('端口 ' + pair.port) : '未探测到局域网地址');
+      const ps = peerPairString(pair);
+      html += '<div class="peer-pair">' +
+        '<div class="peer-code" id="peerPairCode">' + esc(pair.code) + '</div>' +
+        '<div class="muted">' + esc(peerExpiryText(pair.expiresAt, pair.ttlMin)) + '</div>' +
+        '<div class="peer-addr">地址：' + esc(addresses) + '</div>' +
+        '</div>' +
+        '<div class="field mt8"><label class="field-label">配对串（可整段发给对端）</label>' +
+        '<div class="row"><input class="input mono" id="peerPairString" readonly value="' + esc(ps) + '">' +
+        '<button class="btn btn-sm" id="btnPeerCopyPair" data-peer-copy-pair="1">' + icon('copy', 15) + ' 复制</button></div></div>' +
+        '<div class="hint">对端在「加入配对」里粘贴此串，或手动输入上面的地址与配对码。</div>';
+    } else {
+      html += '<div class="set-desc">配对已在进行中（配对码只在生成时显示）。若已过期，先取消再重新生成。</div>';
+    }
+    html += '<div class="peer-actions"><button class="btn btn-sm btn-danger" data-peer-pair-cancel="1">' + icon('close', 14) + ' 取消配对</button></div>';
+    return html + '</div>';
+  }
+
+  function renderPeerJoinCard() {
+    return '<div class="glass peer-card">' +
+      '<div class="set-title">' + icon('download', 17) + '加入配对</div>' +
+      '<div class="set-desc">输入对方机器的地址与 6 位配对码；也可以直接粘贴对方生成的整段配对串。</div>' +
+      '<div class="field"><label class="field-label">对方地址</label>' +
+      '<input class="input mono" id="peerJoinAddress" placeholder="192.168.1.5:8788" autocomplete="off"></div>' +
+      '<div class="field"><label class="field-label">6 位配对码</label>' +
+      '<input class="input mono" id="peerJoinCode" placeholder="123456" inputmode="numeric" maxlength="6" autocomplete="off"></div>' +
+      '<button class="btn btn-primary btn-sm" id="btnPeerJoin">' + icon('check', 15) + ' 加入配对</button>' +
+      '<div class="hint">地址支持 http:// 前缀；配对串格式为 PM-PAIR 1 地址 配对码 节点短标识。</div>' +
+      '</div>';
+  }
+
+  function renderPeerPeerCard(pr) {
+    if (!pr || !pr.nodeId) return '';
+    const online = !!pr.online;
+    const urls = Array.isArray(pr.urls) ? pr.urls : [];
+    return '<div class="glass peer-card" data-peer-id="' + esc(pr.nodeId) + '">' +
+      '<div class="peer-top">' +
+      '<span class="peer-dot ' + (online ? 'online' : 'offline') + '"></span>' +
+      '<span class="peer-name">' + esc(pr.name || pr.nodeId) + '</span>' +
+      '<span class="pill ' + (online ? 'pill-ok' : '') + '">' + (online ? '在线' : '离线') + '</span>' +
+      '</div>' +
+      '<div class="peer-meta">' +
+      '<span class="mono">' + esc(pr.nodeId) + '</span>' +
+      '<span>' + esc(pr.platform || '-') + '</span>' +
+      '<span>协议 v' + (peerToInt(pr.protocol) || 1) + '</span>' +
+      '<span>未读 <b>' + peerToInt(pr.unread) + '</b></span>' +
+      '<span>排队 <b>' + peerToInt(pr.queued) + '</b></span>' +
+      '</div>' +
+      '<div class="peer-meta">' +
+      '<span>指纹 <b class="mono">' + esc(String(pr.fingerprint || '').slice(0, 16) || '-') + '</b></span>' +
+      '<span>最近同步 <b>' + esc(pr.lastOkAt ? relTime(pr.lastOkAt) : '尚未同步') + '</b></span>' +
+      (urls.length ? '<span class="peer-addr">' + esc(urls[0]) + '</span>' : '') +
+      '</div>' +
+      (pr.lastError ? '<div class="peer-error">最近错误：' + esc(pr.lastError) + '</div>' : '') +
+      '<div class="peer-actions">' +
+      '<button class="btn btn-sm" data-peer-sync="' + esc(pr.nodeId) + '">' + icon('refresh', 14) + ' 立即同步</button>' +
+      '<button class="btn btn-sm btn-danger" data-peer-revoke="' + esc(pr.nodeId) + '">' + icon('trash', 14) + ' 解除配对</button>' +
+      '</div></div>';
+  }
+
+  // ---------------- 子页：收件箱 ----------------
+
+  function peerInboxFiltered() {
+    const inbox = state.peer.inbox;
+    if (!inbox || !Array.isArray(inbox.messages)) return [];
+    const kind = state.peer.inboxKind || '';
+    const unreadOnly = state.peer.inboxFilter === 'unread';
+    return inbox.messages.filter(m => {
+      if (!m) return false;
+      if (kind && m.kind !== kind) return false;
+      if (unreadOnly && m.read) return false;
+      return true;
+    });
+  }
+
+  function renderPeerInbox() {
+    const p = state.peer;
+    const inbox = p.inbox;
+    const all = (inbox && Array.isArray(inbox.messages)) ? inbox.messages : [];
+    const list = peerInboxFiltered();
+    const noMsg = !all.length;
+    let html = '<div class="glass peer-card">' +
+      '<div class="row-wrap peer-inbox-bar">' +
+      '<div class="seg">' +
+      '<button class="' + (p.inboxFilter === 'unread' ? '' : 'active') + '" data-peer-inbox-filter="all">全部</button>' +
+      '<button class="' + (p.inboxFilter === 'unread' ? 'active' : '') + '" data-peer-inbox-filter="unread">未读</button>' +
+      '</div>' +
+      '<select class="select peer-inbox-kind" id="peerInboxKind">' +
+      PEER_KIND_OPTIONS.map(o => '<option value="' + o[0] + '"' + (p.inboxKind === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') +
+      '</select>' +
+      '<span class="spacer"></span>' +
+      '<button class="btn btn-sm" id="btnPeerInboxRefresh">' + icon('refresh', 15) + ' 刷新</button>' +
+      '</div>' +
+      '<div class="hint" id="peerInboxSummary">共 ' + all.length + ' 条 · 未读 ' + peerToInt(inbox && inbox.unread) + '</div>' +
+      (p.inboxError ? '<div class="peer-error">收件箱数据加载失败：' + esc(p.inboxError) + '</div>' : '');
+    html += '<div id="peerInboxList">' + list.map(renderPeerInboxItem).join('') + '</div>';
+    html += '<div id="peerInboxEmpty" class="empty' + (list.length ? ' hide' : '') + '">' +
+      '<svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18M8 14h8"/></svg>' +
+      '<div class="empty-text">' + (noMsg
+        ? '收件箱还是空的。到「交接」里给对端发送一份任务，或等待对方投递消息。'
+        : '没有符合筛选条件的消息。') + '</div>' +
+      '</div>';
+    html += '</div>';
+    return html;
+  }
+
+  function renderPeerInboxItem(m) {
+    if (!m || !m.eventId) return '';
+    const unread = !m.read;
+    return '<div class="peer-msg' + (unread ? ' unread' : '') + '" data-peer-open="' + esc(m.eventId) + '">' +
+      (unread ? '<span class="peer-unread-dot"></span>' : '') +
+      '<div class="peer-msg-main">' +
+      '<div class="peer-msg-top">' +
+      '<span class="' + peerKindPill(m.kind) + ' peer-kind">' + esc(peerKindLabel(m.kind)) + '</span>' +
+      '<span class="peer-msg-title">' + esc(m.title || '(无标题)') + '</span>' +
+      '<span class="peer-msg-time">' + esc(relTime(m.ts) || m.ts || '') + '</span>' +
+      '</div>' +
+      '<div class="peer-msg-preview">' + esc(m.preview || '') + '</div>' +
+      '<div class="peer-msg-meta">' +
+      '<span>' + esc(m.peerName || peerNameOf(m.peer) || '未知设备') + '</span>' +
+      (m.threadId ? '<span class="mono">' + esc(m.threadId) + '</span>' : '') +
+      (m.replyTo ? '<span>回复 ' + esc(m.replyTo) + '</span>' : '') +
+      '</div>' +
+      '</div></div>';
+  }
+
+  // ---------------- 子页：交接（Compose）----------------
+
+  function renderPeerHandoff() {
+    const st = peerStatus();
+    const peers = (st && st.peers) || [];
+    const proj = state.peer.projects || [];
+    const p = state.peer;
+    let html = '<div class="glass peer-card">' +
+      '<div class="set-title">' + icon('upload', 17) + '发起交接</div>' +
+      '<div class="set-desc">把一份任务（标题 / 说明 / 验收 / 约束 / 交付物）投递给已配对的对端。<b>发送成功 = 已写入本机发件箱</b>，对端离线也会在恢复连接后自动补发。</div>';
+    if (!peers.length) {
+      html += '<div class="hint" style="color:var(--warn)">还没有已配对设备，请先到「概览」生成配对码完成配对。</div>';
+    }
+    html += '<div class="field"><label class="field-label">对端设备 *</label>' +
+      '<select class="select" id="peerComposePeer"><option value="">未选择</option>' +
+      peers.map(pr => '<option value="' + esc(pr.nodeId) + '">' + esc(pr.name || pr.nodeId) + (pr.online ? '（在线）' : '（离线，将补发）') + '</option>').join('') +
+      '</select></div>' +
+      '<div class="field"><label class="field-label">标题 *</label><input class="input" id="peerComposeTitle" placeholder="例如：Win 侧执行 npm run dist 并回执产物路径"></div>' +
+      '<div class="field"><label class="field-label">一句话摘要</label><input class="input" id="peerComposeSummary" placeholder="可选；留空则自动从执行说明截取"></div>' +
+      '<div class="field"><label class="field-label">执行说明 *</label><textarea class="textarea" id="peerComposeInstructions" placeholder="要做的事、上下文、注意事项（一段话或分点）"></textarea></div>' +
+      '<div class="field-row">' +
+      '<div class="field"><label class="field-label">验收标准（一行一条）</label><textarea class="textarea" id="peerComposeAcceptance" placeholder="例如：dist 目录生成安装包"></textarea></div>' +
+      '<div class="field"><label class="field-label">约束（一行一条）</label><textarea class="textarea" id="peerComposeConstraints" placeholder="例如：不升级依赖、不 commit"></textarea></div>' +
+      '</div>' +
+      '<div class="field"><label class="field-label">交付物（一行一条）</label><textarea class="textarea" id="peerComposeDeliverables" placeholder="例如：安装包路径、构建日志摘要"></textarea></div>' +
+      '<div class="field"><label class="field-label">关联项目（可选）</label>' +
+      '<select class="select" id="peerComposeProject"><option value="">不关联项目</option>' +
+      proj.map(pj => '<option value="' + esc(pj.uid || pj.id || '') + '">' + esc(pj.name || pj.id || '') + '</option>').join('') +
+      '</select><div class="hint">关联只会带上项目名/标识，不会发送本机绝对路径。</div></div>' +
+      '<label class="peer-auto"><input type="checkbox" id="peerComposeAutoDispatch" disabled> 自动派发（M15 上线，当前默认人工确认）</label>' +
+      '<div class="row-wrap mt8">' +
+      '<button class="btn btn-sm" id="btnPeerComposePreview">' + icon('code', 15) + ' 客户端预览 Markdown</button>' +
+      '<button class="btn btn-primary btn-sm" id="btnPeerComposeSend">' + icon('upload', 15) + ' 发送交接</button>' +
+      '</div>' +
+      '<div class="hint">预览只在本机拼 Markdown，不产生任何网络请求。</div>' +
+      '<div class="mt8"><div class="field-label">预览</div>' +
+      '<div class="result-box" id="peerComposePreview" style="min-height:60px;max-height:260px">' +
+      (p.composePreview ? esc(p.composePreview) : '点击「客户端预览 Markdown」生成预览。') +
+      '</div></div>' +
+      '</div>';
+    return html;
+  }
+
+
+  // ---------------- 子页：目标板（M14 占位）----------------
+
+  function renderPeerBoard() {
+    return '<div class="glass peer-card">' +
+      '<div class="set-title">' + icon('target', 17) + '共享目标板（M14 规划中）</div>' +
+      '<div class="set-desc">目标板会把两端的目标、共享任务与提交证据放在同一张板上；当前版本先提供只读占位。</div>' +
+      '<div class="peer-board-list">' +
+      '<div class="peer-board-item"><b>Goal + mac/win 泳道</b><span>同一条 Goal 在两端各自推进，按设备分泳道展示进度。</span></div>' +
+      '<div class="peer-board-item"><b>共享任务 owner/rev</b><span>任务的负责人与修订号跨机同步，避免两端重复领取。</span></div>' +
+      '<div class="peer-board-item"><b>项目映射</b><span>两台机器上的同一项目自动映射为同一 Goal 上下文。</span></div>' +
+      '<div class="peer-board-item"><b>提交 / 证据关联</b><span>交接回执里的 commit 与构建证据直接挂到目标卡上。</span></div>' +
+      '</div>' +
+      '<div class="hint mt8">规划说明见 docs/08-跨机协作方案.md（M14 交付后开放真实数据）。</div>' +
+      '</div>';
+  }
+
+  // ---------------- 子页：设置 ----------------
+
+  function peerMcpYaml(m, err) {
+    if (!m) {
+      return '# 无法获取 MCP 配置' + (err ? '：' + err : '') + '\n' +
+        '# 请确认本机 Projennial（年轮）服务已启动，且 peer 模块已装配。\n' +
+        '# 也可运行 node server/peer-cli.js config 查看本机路径。\n';
+    }
+    const q = (v) => "'" + String(v === undefined || v === null ? '' : v).replace(/'/g, "''") + "'";
+    return 'insert:\n' +
+      '  id: mcp-projectmonitor-peer\n' +
+      "  name: '@deepseek-ai/dsh-mcp-client'\n" +
+      '  config:\n' +
+      '    serverName: projectmonitor\n' +
+      '    transport: stdio\n' +
+      '    command: ' + q(m.nodePath) + '\n' +
+      '    args: [' + q(m.serverPath) + ']\n' +
+      '    env:\n' +
+      '      PM_INSTANCE_FILE: ' + q(m.instanceFile) + '\n' +
+      '    toolCallTimeoutMs: 30000\n';
+  }
+
+  function renderPeerSettings() {
+    const st = peerStatus() || {};
+    const s = state.peer.settings || state.settings || {};
+    const val = (v, d) => (v === undefined || v === null || v === '' ? d : v);
+    const m = state.peer.mcp;
+    const err = state.peer.mcpError || '';
+    const yaml = peerMcpYaml(m, err);
+    state.peer.mcpYaml = yaml;
+
+    let html = '<div class="glass peer-card">' +
+      '<div class="set-title">' + icon('gauge', 17) + '协作参数</div>' +
+      '<div class="set-desc">当前为只读展示，可在 data/settings.csv 中调整（服务重启后生效）。</div>' +
+      '<div class="set-row"><div class="set-label">Peer 端口<small>本机 Peer 监听端口，0 表示自动分配</small></div><div class="set-ctrl mono">' + esc(val(s.peer_port, 8788)) + '</div></div>' +
+      '<div class="set-row"><div class="set-label">同步间隔<small>与其他设备同步发件箱的周期</small></div><div class="set-ctrl mono">' + esc(val(s.peer_sync_interval_sec, 5)) + ' 秒</div></div>' +
+      '<div class="set-row"><div class="set-label">配对码有效期<small>startPairing 生成的 6 位码 TTL</small></div><div class="set-ctrl mono">' + esc(val(s.peer_pair_ttl_min, 5)) + ' 分钟</div></div>' +
+      '<div class="set-row"><div class="set-label">单事件上限<small>单条事件 payload 的字节上限</small></div><div class="set-ctrl mono">' + esc(val(s.peer_max_event_kb, 64)) + ' KB</div></div>' +
+      '</div>';
+
+    html += '<div class="glass peer-card mt16">' +
+      '<div class="set-title">' + icon('chip', 17) + 'DSH MCP 接入配置</div>' +
+      '<div class="set-desc">把下面的片段追加到 DSH 的 profile cordis.patch.yml，然后重启 DSH，即可在 DSH 里用 projectmonitor 的 MCP 工具收发消息与交接。</div>' +
+      '<pre class="result-box mono" id="peerMcpConfig" style="margin-top:0;max-height:300px;overflow:auto">' + esc(yaml) + '</pre>' +
+      '<div class="row-wrap mt8"><button class="btn btn-sm" id="btnPeerCopyMcp">' + icon('copy', 15) + ' 复制 YAML</button>' +
+      '<span class="hint" style="margin-top:0">' + (m ? '已从 GET /api/peer/mcp-config 读取本机路径' : '未能读取 MCP 配置，以上为占位说明') + '</span></div>' +
+      '<div class="hint">接入细节见 docs/09-DSH跨机协作接入.md。</div>' +
+      '</div>';
+
+    html += '<div class="glass peer-card mt16">' +
+      '<div class="set-title">' + icon('alert', 17) + '安全边界</div>' +
+      '<div class="set-desc">Peer 端口只暴露 /peer/v1/*，所有请求用 HMAC 签名并防重放；本机 /api/peer/* 仅接受回环请求；data/peer 已加入 .gitignore；配对密钥不会出现在导出备份中。</div>' +
+      '<div class="peer-meta">' +
+      '<span>登记实例 <b>' + (st.registerInstance === false ? '否（内嵌副本）' : '是') + '</b></span>' +
+      '<span>配对状态 <b>' + (st.pairingActive ? '配对进行中' : '空闲') + '</b></span>' +
+      '</div></div>';
+    return html;
+  }
+
+  // ---------------- 详情弹窗 / 交接回复 ----------------
+
+  function peerEventTitleOf(ev, inboxMsg) {
+    const payload = (ev && ev.payload && typeof ev.payload === 'object') ? ev.payload : {};
+    if (payload.title) return String(payload.title);
+    if (inboxMsg && inboxMsg.title) return inboxMsg.title;
+    if (payload.summary) return String(payload.summary).slice(0, 60);
+    if (payload.text) return String(payload.text).slice(0, 80);
+    return (ev && ev.id) || '事件详情';
+  }
+
+  async function openPeerMessage(eventId) {
+    const id = String(eventId || '');
+    if (!id) return;
+    let readOk = false;
+    try {
+      await api('/api/peer/messages/' + encodeURIComponent(id) + '/read', { method: 'POST' });
+      readOk = true;
+    } catch (e) { /* 静默：旧后端没有 read 接口也不应阻断查看正文 */ }
+    let d;
+    try { d = await api('/api/peer/messages/' + encodeURIComponent(id)); }
+    catch (e) { toast('打开消息失败：' + e.message, 'err'); return; }
+    if (!d || !d.event) { toast('消息内容为空，无法打开', 'err'); return; }
+    if (readOk) markPeerMessageRead(id);
+    renderPeerDetail(d, id);
+  }
+
+  function markPeerMessageRead(eventId) {
+    const inbox = state.peer.inbox;
+    if (!inbox || !Array.isArray(inbox.messages)) { updatePeerBadges(peerUnreadCount()); return; }
+    const m = inbox.messages.find(x => x && (x.eventId === eventId || x.id === eventId));
+    if (!m || m.read) return;
+    m.read = true;
+    if (inbox.unread !== undefined && inbox.unread !== null) inbox.unread = Math.max(0, peerToInt(inbox.unread) - 1);
+    updatePeerBadges(peerUnreadCount());
+    if (state.view === 'peer' && state.peer.tab === 'inbox') renderPeer();
+  }
+
+  function renderPeerDetail(d, eventId) {
+    const ev = d.event || {};
+    const inboxMsg = ((state.peer.inbox && state.peer.inbox.messages) || []).find(x => x && (x.eventId === eventId || x.id === eventId));
+    const payload = (ev.payload && typeof ev.payload === 'object') ? ev.payload : {};
+    const kind = ev.kind || '';
+    const title = peerEventTitleOf(ev, inboxMsg);
+    const raw = (typeof d.promptMarkdown === 'string' && d.promptMarkdown)
+      ? d.promptMarkdown
+      : JSON.stringify(payload, null, 2);
+    const outbound = d.direction === 'out';
+    const canReply = kind === 'handoff.request' && !outbound;
+    const fromName = outbound ? peerNameOf(ev.to) : peerNameOf(ev.from);
+    state.peer.detailId = eventId;
+    state.peer.detailPrompt = raw;
+
+    let html = '<div class="scrim" id="scrim"><div class="modal modal-wide">' +
+      '<div class="modal-head">' + icon(kind === 'handoff.request' ? 'upload' : 'list', 18) +
+      '<span class="modal-title" id="peerDetailTitle">' + esc(peerKindLabel(kind) + ' · ' + title) + '</span></div>' +
+      '<div class="peer-meta mono" id="peerDetailMeta">' +
+      '<span>' + esc(outbound ? '已发出' : '已收到') + '</span>' +
+      '<span>' + esc((outbound ? '→ ' : '') + (fromName || '未知对端')) + '</span>' +
+      '<span>' + esc(ev.ts || (inboxMsg && inboxMsg.ts) || '') + '</span>' +
+      (ev.thread_id ? '<span>线程 ' + esc(ev.thread_id) + '</span>' : '') +
+      (ev.reply_to ? '<span>回复 ' + esc(ev.reply_to) + '</span>' : '') +
+      '<span>' + (d.read ? '已读' : '未读') + '</span>' +
+      '</div>' +
+      '<div class="field-label mt16">' + (d.promptMarkdown ? '交接提示词' : '事件内容（JSON）') + '</div>' +
+      '<pre class="result-box" id="peerDetailPrompt" style="max-height:44vh">' + esc(raw) + '</pre>' +
+      '<div class="row mt8"><button class="btn btn-sm" id="btnPeerCopyPrompt">' + icon('copy', 15) + ' 复制内容</button></div>';
+    if (canReply) {
+      html += '<div class="glass card mt16" style="padding:14px">' +
+        '<div class="field-label">回复交接回执（handoff.result）</div>' +
+        '<div class="field-row">' +
+        '<div class="field"><label class="field-label">结果状态</label><select class="select" id="peerReplyStatus">' +
+        '<option value="done">done · 已完成</option><option value="blocked">blocked · 阻塞</option><option value="failed">failed · 失败</option>' +
+        '</select></div>' +
+        '<div class="field"><label class="field-label">提交（一行一个，可选）</label><input class="input mono" id="peerReplyCommits" placeholder="abc1234"></div>' +
+        '</div>' +
+        '<div class="field"><label class="field-label">摘要 *</label><textarea class="textarea" id="peerReplySummary" placeholder="做了什么、结果如何、证据在哪"></textarea></div>' +
+        '<div class="field"><label class="field-label">阻塞项（一行一个，可选）</label><textarea class="textarea" id="peerReplyBlockers" style="min-height:60px"></textarea></div>' +
+        '</div>';
+    }
+    html += '<div class="modal-foot">' +
+      '<button class="btn" id="peerDetailClose">关闭</button>' +
+      (canReply ? '<button class="btn btn-primary" id="btnPeerReplySubmit">' + icon('check', 15) + ' 提交回执</button>' : '') +
+      '</div></div></div>';
+    const host = $('#modalHost');
+    if (host) host.innerHTML = html;
+  }
+
+  function closePeerDetail() {
+    state.peer.detailId = '';
+    state.peer.detailPrompt = '';
+    const host = $('#modalHost');
+    if (host) host.innerHTML = '';
+  }
+
+  // ---------------- 交接表单：客户端预览 / 提交 ----------------
+
+  function peerFieldValue(id) {
+    const el = document.getElementById(id);
+    return el && el.value !== undefined && el.value !== null ? String(el.value).trim() : '';
+  }
+
+  function peerFieldLines(id) {
+    return peerFieldValue(id).split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  }
+
+  function peerComposeValues() {
+    return {
+      peer: peerFieldValue('peerComposePeer'),
+      projectUid: peerFieldValue('peerComposeProject'),
+      title: peerFieldValue('peerComposeTitle'),
+      summary: peerFieldValue('peerComposeSummary'),
+      instructions: peerFieldValue('peerComposeInstructions'),
+      acceptance: peerFieldLines('peerComposeAcceptance'),
+      constraints: peerFieldLines('peerComposeConstraints'),
+      deliverables: peerFieldLines('peerComposeDeliverables')
+    };
+  }
+
+  /** 客户端 Markdown 预览：只含用户填写内容，绝不带本机绝对路径 */
+  function buildPeerComposeMarkdown(v) {
+    const peerName = peerNameOf(v.peer);
+    let md = '# 交接：' + (v.title || '(未填写标题)') + '\n\n';
+    md += '- 对端：' + (peerName || '(未选择)') + '\n';
+    if (v.projectUid) {
+      const pj = (state.peer.projects || []).find(x => x && (x.uid === v.projectUid || x.id === v.projectUid));
+      if (pj) md += '- 项目：' + (pj.name || pj.id) + '\n';
+    }
+    if (v.summary) md += '\n## 摘要\n\n' + v.summary + '\n';
+    md += '\n## 执行说明\n\n' + (v.instructions || '(未填写)') + '\n';
+    const section = (title, arr) => {
+      if (arr && arr.length) md += '\n## ' + title + '\n\n' + arr.map(s => '- ' + s).join('\n') + '\n';
+    };
+    section('验收标准', v.acceptance);
+    section('约束', v.constraints);
+    section('交付物', v.deliverables);
+    md += '\n## 回执要求\n\n完成后请以 handoff.result 回复：status（done/blocked/failed）、摘要、提交号（如有）与证据位置。\n';
+    return md;
+  }
+
+  async function copyPeerText(text, fallbackEl, okMsg) {
+    const val = String(text === undefined || text === null ? '' : text);
+    if (!val) { toast('没有可复制的内容', 'err'); return; }
+    try {
+      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') throw new Error('clipboard unavailable');
+      await navigator.clipboard.writeText(val);
+      toast(okMsg || '已复制', 'ok');
+    } catch (e) {
+      try { if (fallbackEl && fallbackEl.select) fallbackEl.select(); } catch (e2) { }
+      toast('复制失败，请手动选中文本复制', 'info');
+    }
+  }
+
+  // ---------------- 协作视图事件绑定（独立 document 委托，不动 bindEvents）----------------
+
+  function bindPeerEvents() {
+    document.addEventListener('click', async (e) => {
+      const t = e.target || {};
+      const el = (sel) => (t.closest ? t.closest(sel) : null);
+      try {
+        // 子页切换
+        const tabBtn = el('[data-peer-tab]');
+        if (tabBtn) {
+          const key = peerData(tabBtn, 'data-peer-tab', 'peerTab');
+          if (key && PEER_TABS.some(x => x.key === key)) {
+            state.peer.tab = key;
+            if (key !== 'handoff') state.peer.composePreview = '';
+            renderPeer();
+            await refreshAll('peer');
+          }
+          return;
+        }
+        // 收件箱筛选（客户端过滤，不发请求）
+        const fil = el('[data-peer-inbox-filter]');
+        if (fil) {
+          state.peer.inboxFilter = peerData(fil, 'data-peer-inbox-filter', 'peerInboxFilter') === 'unread' ? 'unread' : 'all';
+          renderPeer();
+          return;
+        }
+        // 打开消息详情
+        const open = el('[data-peer-open]');
+        if (open) {
+          openPeerMessage(peerData(open, 'data-peer-open', 'peerOpen'));
+          return;
+        }
+        // 立即同步
+        const sync = el('[data-peer-sync]');
+        if (sync) {
+          const nodeId = peerData(sync, 'data-peer-sync', 'peerSync');
+          if (!nodeId) return;
+          try {
+            const r = await api('/api/peer/sync', { method: 'POST', body: { peer: nodeId } });
+            toast('已触发同步' + (r && r.synced ? '（' + r.synced + '）' : ''), 'ok');
+          } catch (err) { toast('同步失败：' + err.message, 'err'); }
+          await refreshAll('peer');
+          return;
+        }
+        // 解除配对
+        const rev = el('[data-peer-revoke]');
+        if (rev) {
+          const nodeId = peerData(rev, 'data-peer-revoke', 'peerRevoke');
+          if (!nodeId) return;
+          confirmModal('解除配对', '确定解除与「<b>' + esc(peerNameOf(nodeId)) + '</b>」的配对吗？<br><br>解除后将不再接收该设备的消息，已收到的历史消息保留在本机。', async () => {
+            try { await api('/api/peer/peers/' + encodeURIComponent(nodeId), { method: 'DELETE' }); toast('已解除配对', 'ok'); }
+            catch (err) { toast('解除失败：' + err.message, 'err'); }
+            refreshAll('peer');
+          }, '解除配对');
+          return;
+        }
+        // 开启协作
+        if (el('#btnPeerEnable')) {
+          const btn = el('#btnPeerEnable');
+          if (btn) btn.disabled = true;
+          try {
+            const st = await api('/api/peer/enable', { method: 'POST', body: { enabled: true, port: 0 } });
+            if (st) state.peer.status = st;
+            toast('已开启跨机协作', 'ok');
+            await refreshAll('peer');
+          } catch (err) {
+            toast('开启失败：' + err.message, 'err');
+            if (btn) btn.disabled = false;
+          }
+          return;
+        }
+        // 生成配对码
+        if (el('#btnPeerPairStart')) {
+          const btn = el('#btnPeerPairStart');
+          if (btn) btn.disabled = true;
+          let ok = false;
+          try {
+            const data = await api('/api/peer/pair/start', { method: 'POST' });
+            state.peer.pair = data || null;
+            if (data && data.code) { toast('配对码已生成，' + (data.ttlMin || 5) + ' 分钟内有效', 'ok'); ok = true; }
+            else toast('配对请求已发送，但后端未返回配对码', 'info');
+          } catch (err) {
+            toast('生成配对码失败：' + err.message, 'err');
+            if (btn) btn.disabled = false;
+          }
+          renderPeer();
+          if (ok) await refreshAll('peer');
+          return;
+        }
+        // 复制配对串
+        if (el('#btnPeerCopyPair')) {
+          await copyPeerText(peerPairString(state.peer.pair), $('#peerPairString'), '配对串已复制');
+          return;
+        }
+        // 取消配对
+        if (el('[data-peer-pair-cancel]')) {
+          try { await api('/api/peer/pair/cancel', { method: 'POST' }); toast('已取消配对', 'ok'); }
+          catch (err) { toast('取消失败：' + err.message, 'err'); }
+          state.peer.pair = null;
+          await refreshAll('peer');
+          return;
+        }
+        // 加入配对
+        if (el('#btnPeerJoin')) {
+          const btn = el('#btnPeerJoin');
+          const address = peerFieldValue('peerJoinAddress');
+          const code = peerFieldValue('peerJoinCode');
+          if (!address) return toast('请填写对方地址', 'err');
+          const pairString = /^PM-PAIR\s+1\s+/i.test(address);
+          if (!pairString && !/^\d{6}$/.test(code)) return toast('配对码必须是 6 位数字', 'err');
+          if (btn) btn.disabled = true;
+          try {
+            const r = await api('/api/peer/pair/join', { method: 'POST', body: { address, code } });
+            const nm = r && r.peer ? (r.peer.name || r.peer.nodeId) : '对端';
+            toast('已与「' + nm + '」配对成功', 'ok');
+            state.peer.pair = null;
+            await refreshAll('peer');
+          } catch (err) {
+            toast('配对失败：' + err.message, 'err');
+            if (btn) btn.disabled = false;
+          }
+          return;
+        }
+        // 收件箱刷新
+        if (el('#btnPeerInboxRefresh')) { await refreshAll('peer'); return; }
+        // 交接预览
+        if (el('#btnPeerComposePreview')) {
+          const md = buildPeerComposeMarkdown(peerComposeValues());
+          state.peer.composePreview = md;
+          const box = $('#peerComposePreview');
+          if (box) box.textContent = md;
+          return;
+        }
+        // 提交交接
+        if (el('#btnPeerComposeSend')) {
+          const btn = el('#btnPeerComposeSend');
+          const v = peerComposeValues();
+          if (!v.peer) return toast('请选择对端设备', 'err');
+          if (!v.title) return toast('请填写交接标题', 'err');
+          if (!v.instructions) return toast('请填写执行说明', 'err');
+          if (btn) btn.disabled = true;
+          try {
+            const body = {
+              peer: v.peer,
+              title: v.title,
+              instructions: v.instructions,
+              projectUid: v.projectUid || '',
+              acceptance: v.acceptance,
+              constraints: v.constraints,
+              deliverables: v.deliverables,
+              autoDispatch: false
+            };
+            if (v.summary) body.summary = v.summary;
+            const r = await api('/api/peer/handoff', { method: 'POST', body });
+            const evId = r && r.event && r.event.id ? r.event.id : '';
+            toast('已写入发件箱' + (evId ? '（' + evId + '）' : '') + '，对端离线也会补发', 'ok');
+            state.peer.composePreview = '';
+            state.peer.tab = 'inbox';
+            await refreshAll('peer');
+          } catch (err) {
+            toast('发送失败：' + err.message, 'err');
+            if (btn) btn.disabled = false;
+          }
+          return;
+        }
+        // 复制 MCP 配置
+        if (el('#btnPeerCopyMcp')) { await copyPeerText(state.peer.mcpYaml || '', null, 'MCP 配置已复制'); return; }
+        // 详情弹窗：关闭 / 复制 / 提交回执
+        if (el('#peerDetailClose')) { closePeerDetail(); return; }
+        if (el('#btnPeerCopyPrompt')) { await copyPeerText(state.peer.detailPrompt || '', null, '内容已复制'); return; }
+        if (el('#btnPeerReplySubmit')) {
+          const id = state.peer.detailId;
+          if (!id) return toast('没有可回复的消息', 'err');
+          const status = peerFieldValue('peerReplyStatus') || 'done';
+          const summary = peerFieldValue('peerReplySummary');
+          if (!summary) return toast('请填写回复摘要', 'err');
+          const btn = el('#btnPeerReplySubmit');
+          if (btn) btn.disabled = true;
+          try {
+            await api('/api/peer/handoff/' + encodeURIComponent(id) + '/reply', {
+              method: 'POST',
+              body: {
+                status: status,
+                summary: summary,
+                commits: peerFieldLines('peerReplyCommits'),
+                blockers: peerFieldLines('peerReplyBlockers')
+              }
+            });
+            toast('回执已发送', 'ok');
+            closePeerDetail();
+            await refreshAll('peer');
+          } catch (err) {
+            toast('回执发送失败：' + err.message, 'err');
+            if (btn) btn.disabled = false;
+          }
+          return;
+        }
+        // 错误态重试
+        if (el('[data-peer-reload]')) { await refreshAll('peer'); return; }
+        // 点击遮罩关闭详情弹窗（其它弹窗有自己的 #scrim 处理，这里只认详情弹窗）
+        if (t.id === 'scrim' && state.peer.detailId) { closePeerDetail(); return; }
+      } catch (err) {
+        toast('操作失败：' + ((err && err.message) || err), 'err');
+      }
+    });
+
+    document.addEventListener('change', (e) => {
+      const id = e.target && e.target.id;
+      if (id === 'peerInboxKind') {
+        state.peer.inboxKind = e.target.value || '';
+        renderPeer();
+      }
+    });
+  }
+
   function statusLabel(s) {
     return { todo: '待办', doing: '进行中', done: '已完成', blocked: '阻塞' }[s] || s || '待办';
   }
@@ -4499,6 +5434,7 @@
     bindEvents();
     // 首屏先用缓存里的顺序定位视图（只切高亮与显隐，不拉数据），bootstrap 返回后再以服务端为准
     applyViewChrome(state.view);
+    bindPeerEvents();
 
     try {
       const b = await api('/api/bootstrap');
@@ -4524,6 +5460,8 @@
     if (userPickedView) return;
     // 切到目标视图（触发 .hide 切换与 nav/tab active 状态）
     switchView(state.view);
+    // 9 个 Tab/侧栏的未读徽标：10s 轮询一次 /api/peer/status（静默失败，不阻塞首屏）
+    startPeerBadgePolling();
   }
 
   // 用户活动回传：DSH 悬浮窗据此重置「无操作自动隐藏」计时。

@@ -520,3 +520,67 @@ A：不用。安装包里已内置 Electron（含 Node 运行时）；服务本�
 
 **Q：想换 AI 供应商？**
 A：设置 → AI 派发，填 OpenAI 兼容的 API 地址 + 模型名 + Key 即可（如 DeepSeek：`https://api.deepseek.com/v1` / `deepseek-chat`）。
+
+---
+
+## 跨机协作（MVP）
+
+两台电脑上的 ProjectMonitor 配对后可以互发消息与**交接包**，让两边的 Agent（DSH / ZCode / CLI）协作完成
+「Mac 改完 → Windows 构建验证 → 回执」这类跨平台任务。跨机链路零第三方依赖：专用端口 +
+一次性配对码 + X25519 派生密钥 + HMAC-SHA256 签名 + append-only 事件日志（离线排队、重连补发、幂等去重）。
+
+### 能力（MVP）
+
+| 能力 | 说明 |
+|---|---|
+| 配对 | 6 位一次性码 + 双端指纹核对；密钥存 `peers.json`（0600） |
+| 邮箱 | 4 类事件 note / handoff.request / handoff.result / peer.revoke；离线排队、自动补发、按 event id 幂等 |
+| 协作视图 | Web 侧栏「协作」：概览/收件箱/交接/目标板占位/设置，未读徽标；配对、查看交接提示词、回复回执、复制 DSH MCP 配置 |
+| 交接 | 结构化交接包（标题/说明/验收标准/约束/交付物），对端读完执行后回执（状态 + 摘要 + commit + 证据） |
+| Agent 接入 | 零依赖 MCP stdio server（7 个 `pm_*` 工具）+ CLI 降级 |
+| 安全 | 跨机只走 Peer 端口 + HMAC；本机 `/api/peer/*` 仅回环；密钥不进日志/导出 |
+
+### 快速开始
+
+```bash
+# 1) 两台电脑各自启动 PM（桌面版双击，或命令行）
+node server/server.js --no-browser
+
+# 2) 开启跨机协作（0 = 系统分配端口）
+node server/peer-cli.js enable --port 0 --name "Mac-工作机"
+
+# 3) A 机生成配对码，B 机加入（配对串格式：PM-PAIR 1 <地址> <码> <nodeId 前 8 位>）
+node server/peer-cli.js pair-start
+node server/peer-cli.js pair-join 192.168.1.5:8788 123456
+
+# 4) 收件箱 / 发消息 / 交接 / 回执
+node server/peer-cli.js inbox --unread
+node server/peer-cli.js send <peer> "Windows 侧可以开始构建了"
+node server/peer-cli.js handoff <peer> "构建安装包" "跑 npm run dist 并回执产物路径"
+node server/peer-cli.js reply <eventId> done "构建通过，产物在 dist/"
+node server/peer-cli.js status
+```
+
+> 也可以直接在 Web 界面侧栏「协作」里完成配对、收件箱查看与交接回复（M13）；CLI 适合无 UI 的服务器或脚本场景。
+>
+> CLI 与 MCP 都通过 `~/.projectmonitor/instance.json` 发现本机 PM；PM 未运行时会打印启动指引。
+> **dsh 插件内嵌的 PM 副本不注册实例、也不支持跨机** —— 请用桌面版或 CLI 实例。
+
+### 接入 DSH（官方 MCP client）
+
+```bash
+node server/peer-cli.js mcp-config        # 生成 cordis.patch.yml 片段（含本机真实绝对路径）
+```
+
+把输出追加到 `~/.dsh/profiles/<web|desktop>/cordis.patch.yml` 的顶层数组，重启 DSH。
+Agent 会看到 7 个工具：`mcp__projectmonitor__pm_peer_status`、`pm_peer_inbox`、`pm_message_get`、
+`pm_message_send`、`pm_handoff_create`、`pm_handoff_reply`、`pm_sync_now`。
+
+完整步骤、工具参数、故障排查与安全边界见 **[docs/09-DSH跨机协作接入.md](docs/09-DSH跨机协作接入.md)**；
+协议与总体设计见 [docs/08-跨机协作方案.md](docs/08-跨机协作方案.md)。
+
+### 本期边界
+
+- 只做「配对 + 邮箱 + 交接回执 + Agent 接入」；共享目标板、协作视图 UI、自动派发、TLS 在后续里程碑。
+- 事件日志在 `data/peer/`（已 gitignore），不参与 CSV 导出；不要拷 `~/.projectmonitor/` 到另一台机器（nodeId/密钥冲突）。
+- 局域网内配对即信任（无 TLS）。跨公网请用 Tailscale / WireGuard 等加密隧道，不要直接暴露 Peer 端口。

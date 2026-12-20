@@ -1339,3 +1339,136 @@ body.nav-order-saving .nav-grip { pointer-events: none; opacity: .45; }
   .insp-card-task:hover { transform: none; }
   .insp-history-summary::after { transition: none; }
 }
+
+/* ---------------- 跨机协作视图（M13）---------------- */
+/* 徽标：侧栏第 8 项 / 底部 Tab 的未读数，0 时用 .hide 收起 */
+.nav-item, .tab-item { position: relative; }
+.nav-badge {
+  position: absolute;
+  min-width: 17px; height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 10px; font-weight: 700;
+  line-height: 17px; text-align: center;
+  letter-spacing: 0;
+  box-shadow: 0 2px 8px var(--accent-soft);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.nav-item .nav-badge { top: 50%; right: 10px; transform: translateY(-50%); }
+.tab-item .nav-badge { top: 5px; right: 10px; background: var(--danger); }
+
+/* 子页切换条 / 两列卡片 */
+.peer-tabs { margin-bottom: 16px; flex-wrap: wrap; }
+.peer-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.peer-span { grid-column: 1 / -1; }
+.peer-card { padding: 16px 17px; }
+.peer-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.peer-name {
+  flex: 1; min-width: 0;
+  font-size: 14.5px; font-weight: 620;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.peer-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px; background: var(--text-3); }
+.peer-dot.online { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent); }
+.peer-dot.offline { background: var(--text-3); }
+.peer-meta {
+  display: flex; flex-wrap: wrap; gap: 5px 12px;
+  margin-top: 8px;
+  font-size: 11.5px; color: var(--text-3); line-height: 1.6;
+}
+.peer-meta b { color: var(--text-2); font-weight: 600; }
+.peer-addr {
+  font-family: ui-monospace, "Cascadia Code", Consolas, "Courier New", monospace;
+  font-size: 11px; color: var(--text-3);
+  word-break: break-all;
+}
+.peer-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 11px; }
+.peer-error { margin-top: 7px; font-size: 11.5px; color: var(--danger); line-height: 1.5; word-break: break-word; }
+
+/* 配对码 / 配对串 */
+.peer-code {
+  font-family: ui-monospace, "Cascadia Code", Consolas, "Courier New", monospace;
+  font-size: 34px; font-weight: 700; letter-spacing: 8px;
+  color: var(--accent); line-height: 1.2;
+  margin: 4px 0 2px;
+}
+.peer-pair { margin-bottom: 10px; }
+.peer-auto {
+  display: flex; align-items: center; gap: 8px;
+  margin-top: 8px;
+  font-size: 12.5px; color: var(--text-3);
+}
+.peer-auto input[type="checkbox"] { flex: 0 0 auto; cursor: not-allowed; }
+
+/* 收件箱 */
+.peer-inbox-bar { gap: 9px; margin-bottom: 2px; }
+.peer-inbox-kind { width: auto; min-width: 120px; flex: 0 0 auto; }
+.peer-kind { flex: 0 0 auto; }
+.peer-msg {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 11px 13px;
+  margin-top: 9px;
+  border-radius: 13px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-brd);
+  border-left: 3px solid transparent;
+  cursor: pointer;
+  transition: background .16s ease, border-color .16s ease;
+}
+.peer-msg:hover { background: var(--glass-bg-hover); }
+.peer-msg.unread {
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--glass-bg));
+}
+.peer-msg-main { flex: 1; min-width: 0; }
+.peer-msg-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.peer-msg-title {
+  flex: 1; min-width: 0;
+  font-size: 13.5px; font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.peer-msg-time { flex: 0 0 auto; font-size: 11px; color: var(--text-3); }
+.peer-msg-preview {
+  margin-top: 4px;
+  font-size: 12.5px; color: var(--text-2); line-height: 1.55;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.peer-msg-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; font-size: 11px; color: var(--text-3); }
+.peer-unread-dot {
+  width: 7px; height: 7px; border-radius: 50%; flex: 0 0 7px;
+  margin-top: 7px; background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* 目标板占位 */
+.peer-board-list { display: flex; flex-direction: column; gap: 9px; }
+.peer-board-item { padding: 10px 13px; border-radius: 12px; background: var(--glass-bg); border: 1px solid var(--glass-brd); }
+.peer-board-item b { display: block; font-size: 13px; font-weight: 620; }
+.peer-board-item span { display: block; margin-top: 3px; font-size: 12px; color: var(--text-3); line-height: 1.55; }
+
+/* 2 列 → 1 列 */
+@media (max-width: 899px) {
+  .peer-grid { grid-template-columns: 1fr; }
+  .peer-span { grid-column: auto; }
+}
+
+@media (max-width: 767px) {
+  .peer-tabs { width: 100%; overflow-x: auto; }
+  .peer-tabs button { padding: 7px 10px; font-size: 12.5px; white-space: nowrap; }
+  .peer-code { font-size: 27px; letter-spacing: 5px; }
+  .peer-inbox-kind { width: 100%; flex: 1 1 100%; }
+  .peer-msg-title { white-space: normal; }
+  /* 9 个底部 Tab：flex 收缩 + 缩字号，保证 320px 宽也不横向溢出 */
+  .tab-item { min-width: 0; padding: 0 2px; gap: 2px; font-size: 9.5px; }
+  .tab-item svg { width: 19px; height: 19px; flex: 0 0 19px; }
+  .tab-item span:not(.nav-badge) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.1; }
+  .tab-item .nav-badge { top: 3px; right: 6px; min-width: 15px; height: 15px; line-height: 15px; font-size: 9px; padding: 0 4px; }
+}

@@ -17,6 +17,7 @@ logs/
 *.log
 npm-debug.log*
 yarn-error.log*
+data/peer/
 
 # ---- 3. CSV 自动备份（体积大、高频变动）----
 backups/

@@ -44,6 +44,8 @@ const { Scheduler } = require('./lib/scheduler');
 const rulesync = require('./lib/rulesync');
 const memorylib = require('./lib/memorylib');
 const memorysync = require('./lib/memorysync');
+const instance = require('./lib/instance');
+const { PeerLink } = require('./lib/peer/link');
 const api = require('./routes/api');
 const { nowStr, toInt, fmtDate, mapLimit } = require('./lib/util');
 
@@ -202,7 +204,10 @@ async function ingestCommits(store, project, limit = 200) {
  * @param {string} [opts.memoryHome]      记忆盘点 HOME 重定向（默认 PM_MEMORY_HOME / 用户目录；测试专用）
  * @param {function} [opts.onLog]          日志回调，每行调用一次
  * @param {function} [opts.workspaceResolver] DSH 插件注入：folder_path → DSH 工作区；独立运行时为 null
- * @returns {Promise<{server, port, host, url, app, close}>}
+ * @param {string} [opts.peerIdentityFile] 跨机协作身份文件（测试注入；默认 PM_IDENTITY_FILE / ~/.projectmonitor/identity.json）
+ * @param {string} [opts.peerPeersFile]    跨机协作配对文件（测试注入；默认 PM_PEERS_FILE / ~/.projectmonitor/peers.json）
+ * @param {boolean} [opts.registerInstance] 是否注册为本机常驻实例（写 instance.json、允许 Peer 自动监听）；默认 false（dsh 内嵌副本安全默认）
+ * @returns {Promise<{server, port, host, url, app, close, peer}>}
  */
 async function createServer(opts = {}) {
   // ---- 可写目录解析 ----
@@ -380,6 +385,28 @@ async function createServer(opts = {}) {
   app.refreshSettingsCache = refreshSettingsCache;
   app.scheduler.start();
 
+  // ---------------- 跨机协作（LAN Peer）----------------
+  // 独立监听 0.0.0.0:<peerPort>（默认 8788；0 = 系统分配），与主服务互不影响。
+  // 内嵌副本（dsh 插件）registerInstance=false：即使 settings.peer_enabled=1 也不自动监听。
+  try {
+    app.peer = new PeerLink({
+      app,
+      dataDir: DATA_DIR,
+      identityFile: opts.peerIdentityFile || undefined,
+      peersFile: opts.peerPeersFile || undefined,
+      log,
+      registerInstance: opts.registerInstance === true
+    });
+  } catch (e) {
+    app.peer = null;
+    log('[peer] 跨机协作初始化失败（不影响主服务）：' + String((e && e.message) || e));
+  }
+  if (app.peer) {
+    try { await app.peer.start(); } catch (e) {
+      log('[peer] 跨机协作启动失败（不影响主服务）：' + String((e && e.message) || e));
+    }
+  }
+
   // ---------------- HTTP 服务 ----------------
   let boundPort = 0;
 
@@ -555,6 +582,24 @@ async function createServer(opts = {}) {
   log(`日志目录：${LOG_DIR}`);
   log('============================================');
 
+  // ---- 实例发现文件（~/.projectmonitor/instance.json）----
+  // 只有桌面版/CLI（registerInstance=true）才注册；dsh 内嵌副本不写，避免同机双实例互相抢写。
+  let instanceRegistered = false;
+  if (opts.registerInstance === true) {
+    try {
+      const r = instance.register({ pid: process.pid, port: boundPort, url });
+      if (r && r.registered === false) {
+        const ex = r.existing || {};
+        log(`[instance] 已有 PM 实例（pid=${ex.pid}，port=${ex.port}）在运行，本实例不覆盖实例发现文件`);
+      } else {
+        instanceRegistered = true;
+        log('[instance] 已注册实例发现文件：' + instance.file());
+      }
+    } catch (e) {
+      log('[instance] 写实例发现文件失败（不影响服务）：' + String((e && e.message) || e));
+    }
+  }
+
   if (!NO_BROWSER) {
     try {
       const cmd = process.platform === 'win32' ? 'explorer' : (process.platform === 'darwin' ? 'open' : 'xdg-open');
@@ -566,6 +611,11 @@ async function createServer(opts = {}) {
   async function close() {
     log('正在停止服务…');
     try { if (app.scheduler) app.scheduler.stop(); } catch (e) { }
+    // 先停 PeerLink（独立监听端口 + 同步定时器），再关主服务
+    try { if (app.peer) await app.peer.stop(); } catch (e) { }
+    if (instanceRegistered) {
+      try { instance.unregister(process.pid); } catch (e) { }
+    }
     await new Promise((resolve) => {
       let done = false;
       const fin = () => { if (!done) { done = true; resolve(); } };
@@ -576,7 +626,7 @@ async function createServer(opts = {}) {
     log('已停止');
   }
 
-  return { server, port: boundPort, host: HOST, url, app, close };
+  return { server, port: boundPort, host: HOST, url, app, close, peer: app.peer };
 }
 
 // ---------------- CLI 入口 ----------------
@@ -592,7 +642,9 @@ async function main() {
     port: toInt(argVal('port', DEFAULT_PORT), DEFAULT_PORT),
     host: (argVal('host', '') || '').trim() || undefined,
     lan: lanMode,
-    noBrowser: argv.includes('--no-browser')
+    noBrowser: argv.includes('--no-browser'),
+    // CLI 是「本机常驻数据写者」：注册 instance.json，并允许 Peer 自动监听
+    registerInstance: true
   });
 
   // 优雅退出

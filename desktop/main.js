@@ -258,7 +258,10 @@ async function startServer(opts = {}) {
     lan: !!opts.lan,
     noBrowser: true,      // 由桌面壳自己决定怎么展示
     quiet: true,          // 不往 stdout 刷日志（已写日志文件）
-    sampleDir: app.getPath('documents')
+    sampleDir: app.getPath('documents'),
+    // 桌面版是「数据写者」，启动时写全局实例发现文件，供 MCP/CLI 等本机工具发现
+    // （dsh 内嵌副本不传此参数，默认 false，不会抢走 instance.json）
+    registerInstance: true
   };
   serverInst = await createServer(cfg);
   lanEnabled = !!opts.lan;
