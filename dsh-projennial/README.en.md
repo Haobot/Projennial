@@ -77,7 +77,7 @@ Prerequisites: DSH Desktop or DSH CLI, and a working pnpm. Verified on DSH **0.3
 
 ```bash
 # Install into the profile you are running (desktop on Desktop, web for the Web CLI)
-dsh plugin --profile web add dsh-projennial@2.0.0
+dsh plugin --profile web add dsh-projennial@2.0.1
 
 # Confirm the plugin layer is in the composition (look for id: projennial)
 dsh --profile web --dump-config

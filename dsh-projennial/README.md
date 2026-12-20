@@ -79,7 +79,7 @@
 
 ```bash
 # 装到正在使用的 profile（桌面版用 desktop，Web CLI 用 web）
-dsh plugin --profile web add dsh-projennial@2.0.0
+dsh plugin --profile web add dsh-projennial@2.0.1
 
 # 确认插件层已经加入组合（输出里应有 id: projennial）
 dsh --profile web --dump-config

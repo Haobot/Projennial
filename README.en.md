@@ -36,7 +36,7 @@ Double-click the **Projennial · 年轮** icon on the desktop / Start menu to ge
 
 ```bash
 npm install                  # 只装构建期工具（electron / electron-builder）
-npm run dist                 # 产出 dist/Projennial-Setup-2.0.0.exe
+npm run dist                 # 产出 dist/Projennial-Setup-2.0.1.exe
 ```
 
 **macOS build and install:**
@@ -44,7 +44,7 @@ npm run dist                 # 产出 dist/Projennial-Setup-2.0.0.exe
 ```bash
 npm install
 npm run icons:mac     # 可选：重新生成 icon.icns / 菜单栏模板图（需 Pillow + numpy）
-npm run dist:mac      # 产出 dist/Projennial-2.0.0-arm64.dmg + .zip
+npm run dist:mac      # 产出 dist/Projennial-2.0.1-arm64.dmg + .zip
 npm run dist:mac:x64  # Intel Mac（默认只打 Apple Silicon / arm64）
 ```
 
@@ -377,7 +377,7 @@ Three key points:
 
 ```bash
 npm install          # 装 electron / electron-builder（构建期工具）
-npm run dist                 # 产出 dist/Projennial-Setup-2.0.0.exe
+npm run dist                 # 产出 dist/Projennial-Setup-2.0.1.exe
 ```
 
 `dependencies` is always empty — the installer contains no `node_modules`, and the service has zero third-party dependencies at runtime.

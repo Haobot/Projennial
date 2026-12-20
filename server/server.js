@@ -49,7 +49,7 @@ const { PeerLink } = require('./lib/peer/link');
 const api = require('./routes/api');
 const { nowStr, toInt, fmtDate, mapLimit } = require('./lib/util');
 
-const VERSION = '2.0.0';
+const VERSION = '2.0.1';
 
 /** 只读资源根：web/、config.default.json 打包含在 asar 内，只能读不能写 */
 const ROOT = path.resolve(__dirname, '..');

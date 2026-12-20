@@ -86,7 +86,7 @@ async function main() {
 
   const health = await req(instA.url + '/api/health');
   ok('GET /api/health 返回 200', health.status === 200, 'status=' + health.status);
-  ok('health 版本号为 2.0.0', health.json && health.json.data && health.json.data.version === '2.0.0');
+  ok('health 版本号为 2.0.1', health.json && health.json.data && health.json.data.version === '2.0.1');
 
   // ============================================================
   section('2. 可写目录注入（asar 只读的关键验证）');

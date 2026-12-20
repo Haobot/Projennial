@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "Projennial",
-    "description": "Adds a Projennial drawer to the DeepSeek Harness sidebar for long-term project care: overview, health, tasks, ideas, memory, and collaboration."
+    "description": "Adds a Projennial drawer to the DeepSeek Harness sidebar for long-term project care: overview, health, tasks, ideas, memory, and collaboration.",
+    "detail": "docs/DETAIL.md"
   }
 }

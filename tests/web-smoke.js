@@ -161,7 +161,7 @@ function defaultRoute(url) {
   }] } } };
   if (u.startsWith('/api/peer/mcp-config')) return { data: { ok: true, data: { serverPath: PROJ + '/server/mcp/peer-mcp.js', instanceFile: '/tmp/instance.json', nodePath: '/usr/bin/node', env: {} } } };
   if (u.startsWith('/api/harness')) return { data: { ok: true, data: { items: [], installedCount: 0, current: { channel: 'manual' } } } };
-  if (u.startsWith('/api/health')) return { data: { ok: true, data: { version: '2.0.0', node: 'v26', uptime: 1, rootDir: PROJ, dataDir: '/tmp/data' } } };
+  if (u.startsWith('/api/health')) return { data: { ok: true, data: { version: '2.0.1', node: 'v26', uptime: 1, rootDir: PROJ, dataDir: '/tmp/data' } } };
   return { data: { ok: true, data: null } };
 }
 

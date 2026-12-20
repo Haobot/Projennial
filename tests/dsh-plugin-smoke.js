@@ -569,6 +569,31 @@ async function main() {
     metaLocales.en && metaLocales.en.meta && metaLocales.en.meta.title === 'Projennial',
     metaLocales.en && metaLocales.en.meta && metaLocales.en.meta.title);
 
+  ok('files 白名单包含 docs/（meta.detail 与预览图要发布）',
+    Array.isArray(pkg.files) && pkg.files.indexOf('docs') >= 0);
+  const detailImages = {};
+  for (const lang of ['en', 'zh']) {
+    const detail = metaLocales[lang] && metaLocales[lang].meta && metaLocales[lang].meta.detail;
+    ok(lang + ' locale 的 meta.detail 指向包内 docs/ 的 Markdown',
+      typeof detail === 'string' && detail.startsWith('docs/') && /\.md$/i.test(detail), String(detail));
+    let detailText = '';
+    try { detailText = fs.readFileSync(path.join(PLUGIN_DIR, detail), 'utf8'); } catch (e3) { }
+    const detailLines = detailText.split(/\r?\n/).filter(l => l.trim());
+    ok(lang + ' 详情文档恰好一行 Markdown 图片',
+      detailLines.length === 1 && /^!\[[^\]]+\]\([^)]+\)$/.test(detailLines[0].trim()), detailLines[0]);
+    const m = detailLines[0] && detailLines[0].match(/^!\[[^\]]+\]\(([^)\s]+)\)$/);
+    const imgFile = m ? path.join(PLUGIN_DIR, path.dirname(detail), m[1]) : '';
+    let img = null;
+    try { img = imgFile ? fs.readFileSync(imgFile) : null; } catch (e3) { }
+    detailImages[lang] = img;
+    ok(lang + ' 预览图存在、为 640×300 PNG 且在 1 MiB 内',
+      !!img && img.length <= 1024 * 1024 && img.slice(1, 4).toString() === 'PNG'
+        && img.readUInt32BE(16) === 640 && img.readUInt32BE(20) === 300,
+      img ? img.length + ' bytes' : String(imgFile));
+  }
+  ok('中英文预览图是各自独立的本地化图片',
+    !!detailImages.en && !!detailImages.zh && !detailImages.en.equals(detailImages.zh));
+
   let iconBuf = null;
   try { iconBuf = fs.readFileSync(path.join(PLUGIN_DIR, String(pkg.icon || '').replace(/^\.\//, ''))); } catch (e3) { }
   ok('展示图标文件存在且在 DSH 的 256 KiB 限制内', !!iconBuf && iconBuf.length <= 256 * 1024,

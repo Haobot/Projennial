@@ -38,7 +38,7 @@ AI 让「写出来」越来越快。Projennial 关心那之后的很多年：项
 
 ```bash
 npm install                  # 只装构建期工具（electron / electron-builder）
-npm run dist                 # 产出 dist/Projennial-Setup-2.0.0.exe
+npm run dist                 # 产出 dist/Projennial-Setup-2.0.1.exe
 ```
 
 **macOS 构建与安装：**
@@ -46,7 +46,7 @@ npm run dist                 # 产出 dist/Projennial-Setup-2.0.0.exe
 ```bash
 npm install
 npm run icons:mac     # 可选：重新生成 icon.icns / 菜单栏模板图（需 Pillow + numpy）
-npm run dist:mac      # 产出 dist/Projennial-2.0.0-arm64.dmg + .zip
+npm run dist:mac      # 产出 dist/Projennial-2.0.1-arm64.dmg + .zip
 npm run dist:mac:x64  # Intel Mac（默认只打 Apple Silicon / arm64）
 ```
 
@@ -379,7 +379,7 @@ Electron 主进程 (desktop/main.js)
 
 ```bash
 npm install          # 装 electron / electron-builder（构建期工具）
-npm run dist                 # 产出 dist/Projennial-Setup-2.0.0.exe
+npm run dist                 # 产出 dist/Projennial-Setup-2.0.1.exe
 ```
 
 `dependencies` 恒为空 —— 安装包里不含任何 `node_modules`，服务运行时零第三方依赖。
