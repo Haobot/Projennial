@@ -521,6 +521,8 @@ body.nav-order-saving .nav-grip { pointer-events: none; opacity: .45; }
 }
 .brand-about-slogan em { color: var(--brand-ochre-ink); font-style: normal; }
 .brand-about-en-slogan { font-family: var(--brand-serif-en); font-size: 11px; letter-spacing: .06em; color: var(--text-3); }
+/* 英文界面的中文 Slogan 会翻译成同一句官方英文；隐藏小号英文副句，避免同句出现两次。 */
+html[lang="en"] .brand-about-en-slogan { display: none; }
 .brand-about-boundary { margin-top: 10px; font-size: 11.5px; line-height: 1.7; color: var(--text-3); }
 
 /* ---------------- 按钮 ---------------- */

@@ -4,7 +4,7 @@
 
 Embed **Projennial · 年轮** as a plugin in the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (dsh) Web UI.
 
-> Written in a flash, nurtured year after year. Built in a flash. Kept for years.
+> Built in a flash. Kept for years.
 > Projennial (年轮) is a platform for the long-term care of projects written in the AI era. The interface, entry points, and shell pages in the plugin all use the [Brand Book](../brand/projennial/BRAND-BOOK.md)'s 年轮 p icon, deep pine green / oat paper / ochre gold palette, and restrained tone.
 
 > **Interface language**: the embedded interface offers Chinese / English (Settings → Interface language; follows the system language by default; saved as `ui_lang` in `settings.csv`).

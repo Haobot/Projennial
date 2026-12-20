@@ -55,6 +55,9 @@ function section(t) { console.log('\n── ' + t + ' ──'); }
   ok('translate 动态片段（数字 + 量词）', I18N.translate('扫描 3 个项目').indexOf('Scan') >= 0 && I18N.translate('扫描 3 个项目').indexOf('projects') >= 0, I18N.translate('扫描 3 个项目'));
   ok('translate 动态时间片段', /ago/.test(I18N.translate('5 分钟前')), I18N.translate('5 分钟前'));
   eq('translate 幂等（英文再翻不变）', I18N.translate(I18N.translate('设置')), I18N.translate('设置'));
+  eq('主 Slogan 第一行英文译文 = 品牌手册', I18N.translate('一瞬间写出来，'), 'Built in a flash.');
+  eq('主 Slogan 第二行英文译文 = 品牌手册', I18N.translate('一年年养下去。'), 'Kept for years.');
+  ok('主 Slogan 英文词典不含 Nurture 旧译变体', !Object.keys(EN).some(k => /Nurture/i.test(EN[k])));
   ok('新增界面语言文案已翻译', I18N.translate('界面语言') !== '界面语言' && I18N.translate('跟随系统（自动）') !== '跟随系统（自动）');
   ok('「中文」不再被片段误译为 Medium文', I18N.translate('中文') !== 'Medium文', JSON.stringify(I18N.translate('中文')));
   // 允许少量译文仍含中文（文档路径 / 占位符 / 品牌名），但不能大面积漏翻。
@@ -65,6 +68,8 @@ function section(t) { console.log('\n── ' + t + ' ──'); }
   const html = fs.readFileSync(path.join(ROOT, 'web', 'index.html'), 'utf8');
   ok('index.html 在 app.js 之前加载 i18n-en.js', html.indexOf('i18n-en.js') >= 0 && html.indexOf('i18n-en.js') < html.indexOf('app.js'));
   const app = fs.readFileSync(path.join(ROOT, 'web', 'app.js'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT, 'web', 'theme.css'), 'utf8');
+  ok('英文模式隐藏「关于年轮」重复的小号英文 Slogan', /html\[lang="en"\]\s+\.brand-about-en-slogan\s*\{\s*display:\s*none\s*;?\s*\}/.test(css));
   ok('英文品牌 lockup 防重复（applyEnglishBrandLockup / data-i18n-skip）', app.indexOf('applyEnglishBrandLockup') >= 0 && app.indexOf('data-i18n-skip') >= 0);
   ok('app.js 读取 settings.ui_lang 并调用 PM_I18N', app.indexOf('ui_lang') >= 0 && app.indexOf('PM_I18N') >= 0);
   ok('设置页有界面语言选择器 #set_ui_lang', app.indexOf('id="set_ui_lang"') >= 0);

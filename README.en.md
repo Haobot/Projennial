@@ -2,9 +2,7 @@
 
 **English** | [简体中文](README.md)
 
-> **Written in a flash. Nurtured year after year.**
->
-> Built in a flash. Kept for years.
+> **Built in a flash. Kept for years.**
 
 **Projennial (年轮) is a platform for the long-term care of projects written in the AI era.**
 
@@ -277,7 +275,7 @@ Task complexity evaluation + model orchestration (strong models for design, chea
 
 ## Interface
 
-- **年轮 brand visuals**: Evergreen deep pine green / Oat oatmeal paper / Ochre ochre gold / Moss moss green; the sidebar has the 年轮 p icon + the “年轮 / PROJENNIAL” bilingual wordmark; the overview hero shows the two-line, two-tone main slogan “Built in a flash, / kept for years.”; the bottom of the settings page has the “About 年轮” explanation of Root · Ring · Return.
+- **年轮 brand visuals**: Evergreen deep pine green / Oat oatmeal paper / Ochre ochre gold / Moss moss green; the sidebar has the 年轮 p icon + the “年轮 / PROJENNIAL” bilingual wordmark; the overview hero shows the two-line, two-tone main slogan “Built in a flash. Kept for years.”; the bottom of the settings page has the “About 年轮” explanation of Root · Ring · Return.
 - The **liquid glass** material continues: translucent cards + background blur + fine highlight strokes + gently drifting light spots (dialed down and desaturated in the brand theme, staying restrained).
 - **7 themes**: **年轮** (default: Evergreen deep pine green background + oatmeal paper text + ochre gold accent), pure black (OLED power saving), eye-care, cyberpunk, deep space blue, minimalist light, warm paper. Themes such as `oled` in old settings continue to work.
 - Responsive: PC sidebar; on mobile (<768px), automatically switches to bottom tabs, single column, buttons ≥44px, and iPhone safe-area support.

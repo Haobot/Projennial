@@ -62,12 +62,15 @@ ok('README 说明从 ProjectMonitor 更名与旧数据自动迁移', readme.incl
 ok('README 不再把旧名「多项目管理控制台」当产品标题', !/^# Projennial · 多项目管理控制台/m.test(readme));
 ok('README 默认条件与主题数量已更新（7 套 / perennial）', readme.includes('7 套主题') && readme.includes('年轮'));
 ok('README 不再出现过期英文草案（Built in a season / 一阵子写出来）', !readme.includes('Built in a season') && !readme.includes('一阵子写出来'));
+const readmeEn = READ('README.en.md');
+ok('英文 README 的主 Slogan 与品牌手册一致且无旧译变体', readmeEn.includes(EN) && !/Nurture|Written in a flash/i.test(readmeEn));
 
 section('3. 界面文案与品牌元素（web/）');
 const html = READ('web/index.html');
 const app = READ('web/app.js');
 const css = READ('web/theme.css');
 const manifestText = READ('web/manifest.webmanifest');
+const i18nEn = require(path.join(ROOT, 'web', 'i18n-en.js'));
 let manifest = null; try { manifest = JSON.parse(manifestText); } catch (e) { }
 ok('页面语言为中文', /<html lang="zh-CN"/.test(html));
 ok('页面初始主题为 perennial', /<html[^>]*data-theme="perennial"/.test(html));
@@ -80,6 +83,9 @@ ok('侧栏保留年轮 p 图标（外环/中环/内环/种子/树干）', html.i
 ok('侧栏常驻对外承诺「写出来只是开始。」', html.includes('写出来只是开始。'));
 ok('界面代码含主 Slogan 两行（第一行 + 赭金 em 第二行）', app.includes('一瞬间写出来，<br><em>一年年养下去。</em>'));
 ok('界面代码含英文主 Slogan（含冠词 a）', app.includes(EN));
+ok('英文 i18n 主 Slogan 两行逐字等于品牌手册', i18nEn.translate('一瞬间写出来，') === 'Built in a flash.' && i18nEn.translate('一年年养下去。') === 'Kept for years.');
+ok('英文 i18n 不再出现 Nurture 变体', !Object.keys(i18nEn.EN).some(k => /Nurture/i.test(i18nEn.EN[k])));
+ok('英文模式隐藏「关于年轮」重复的小号英文 Slogan', /html\[lang="en"\]\s+\.brand-about-en-slogan\s*\{\s*display:\s*none\s*;?\s*\}/.test(css));
 ok('界面代码含四个行动词 记住/看清/照料/接力', ['记住', '看清', '照料', '接力'].every(w => app.includes(w)));
 const navOrderLine = (app.match(/const DEFAULT_NAV_ORDER = \[[^\]]*\]/) || [''])[0];
 ok('前端默认导航顺序同时保留灵感 / 规则 / 记忆三个上游分支视图', ['inspiration', 'rules', 'memory'].every(v => navOrderLine.includes("'" + v + "'")));
