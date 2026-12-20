@@ -10,7 +10,10 @@
     "pm/",
     "locale/*.json",
     "cordis.patch.yml",
-    "README.md"
+    "README.md",
+    "README.en.md",
+    "LICENSE",
+    "THIRD-PARTY-NOTICES.md"
   ],
   "exports": {
     ".": "./index.js",
@@ -31,6 +34,31 @@
       ]
     }
   },
-  "license": "MIT",
-  "private": true
+  "license": "GPL-3.0-only",
+  "author": "Harry",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Haobot/Projennial.git",
+    "directory": "dsh-projennial"
+  },
+  "homepage": "https://github.com/Haobot/Projennial/tree/main/dsh-projennial#readme",
+  "bugs": {
+    "url": "https://github.com/Haobot/Projennial/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "projennial",
+    "project-management"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.4"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "prepack": "node ../tools/sync-dsh-plugin.js"
+  }
 }

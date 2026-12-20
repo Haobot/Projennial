@@ -1,11 +1,11 @@
-# dsh-projennial · Projennial · 年轮DSH 插件
+# dsh-projennial · Projennial · 年轮 DSH 插件
 
 **简体中文** | [English](README.en.md)
 
 把 **Projennial · 年轮** 作为插件嵌入 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（dsh）的 Web UI。
 
 > 一瞬间写出来，一年年养下去。Built in a flash. Kept for years.
-> Projennial · 年轮是给 AI 时代写出来的项目，做长期照料的平台。插件里的界面、入口与外壳页都沿用 [品牌手册](../brand/projennial/BRAND-BOOK.md) 的年轮 p 图标、深松绿 / 燕麦纸 / 赭金配色与克制的语气。
+> Projennial · 年轮是给 AI 时代写出来的项目，做长期照料的平台。插件里的界面、入口与外壳页都沿用 [品牌手册](https://github.com/Haobot/Projennial/blob/main/brand/projennial/BRAND-BOOK.md) 的年轮 p 图标、深松绿 / 燕麦纸 / 赭金配色与克制的语气。
 
 **DSH 插件页**：中文界面显示 **Projennial · 年轮**，英文界面显示 **Projennial**；卡片、详情和插件行使用与 `/pm/` 相同的年轮 p 图标（`pm/web/icon.svg`）。标题和说明来自 `locale/en.json`、`locale/zh.json` 的 `meta`，`package.json` 的 `icon` 指向该图标；这些展示元信息不启用插件也会被 DSH 读取。
 
@@ -75,10 +75,24 @@
 
 前置：DSH Desktop 或 DSH CLI、可用的 pnpm。已在 DSH **0.3.0-rc.4**（Desktop，`desktop` profile）验证。
 
-> **装到正在运行的那个 profile**：桌面版用的是自己的 `desktop` profile，和旧的 CLI `web` profile 是两套独立配置。
-> 在桌面版里装进 `web` profile，侧栏里不会出现入口。桌面版可在 **设置 → 插件 → 添加插件 → 安装第三方插件**
-> 选择「本地目录」指向本目录；
-> 或在会话里用插件管理器的 `install_bundle` 指向本目录。CLI 则用 `dsh plugin --profile <web|desktop> add <目录>`。
+### 从 npm 安装（推荐）
+
+```bash
+# 装到正在使用的 profile（桌面版用 desktop，Web CLI 用 web）
+dsh plugin --profile web add dsh-projennial@2.0.0
+
+# 确认插件层已经加入组合（输出里应有 id: projennial）
+dsh --profile web --dump-config
+```
+
+安装后重启 dsh，访问 `http://localhost:<port>/pm/`，或点侧栏底部的 **Projennial · 年轮** 入口。
+升级用 `dsh plugin --profile web add dsh-projennial@latest`。
+
+> **装到正在运行的那个 profile**：桌面版用的是自己的 `desktop` profile，和旧的 CLI `web` profile 是两套独立配置；
+> 在桌面版里装进 `web` profile，侧栏里不会出现入口。桌面版也可以在 **设置 → 插件 → 添加插件 → 安装第三方插件**
+> 里直接填 npm 包名 `dsh-projennial`。
+
+### 从本地目录安装（开发用）
 
 ```bash
 # 1. 先生成/刷新内嵌副本（必须；改了 server/、web/、config.default.json 后都要重跑）
@@ -202,3 +216,7 @@ dsh plugin --profile web remove dsh-projennial
 ```
 
 曾用旧包名 `dsh-plugin-projennial` 或更早的 `dsh-plugin-projectmonitor` 时，先用旧名卸载，再按上方「安装」步骤添加新目录。卸载后内嵌服务随 dispose 关闭、端口释放。
+
+## 许可证
+
+GPL-3.0-only — 见 [LICENSE](https://github.com/Haobot/Projennial/blob/main/dsh-projennial/LICENSE) 与 [THIRD-PARTY-NOTICES.md](https://github.com/Haobot/Projennial/blob/main/dsh-projennial/THIRD-PARTY-NOTICES.md)。

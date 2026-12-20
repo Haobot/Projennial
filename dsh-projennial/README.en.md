@@ -5,7 +5,7 @@
 Embed **Projennial · 年轮** as a plugin in the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (dsh) Web UI.
 
 > Built in a flash. Kept for years.
-> Projennial · 年轮 is a platform for the long-term care of projects written in the AI era. The interface, entry points, and shell pages in the plugin all use the [Brand Book](../brand/projennial/BRAND-BOOK.md)'s 年轮 p icon, deep pine green / oat paper / ochre gold palette, and restrained tone.
+> Projennial · 年轮 is a platform for the long-term care of projects written in the AI era. The interface, entry points, and shell pages in the plugin all use the [Brand Book](https://github.com/Haobot/Projennial/blob/main/brand/projennial/BRAND-BOOK.md)'s 年轮 p icon, deep pine green / oat paper / ochre gold palette, and restrained tone.
 
 > **Interface language**: the embedded interface offers Chinese / English (Settings → Interface language; follows the system language by default; saved as `ui_lang` in `settings.csv`).
 
@@ -73,24 +73,38 @@ not dsh's 404 or a blank iframe page. If a request hits `/pm` while the service 
 
 Prerequisites: DSH Desktop or DSH CLI, and a working pnpm. Verified on DSH **0.3.0-rc.4** (Desktop, `desktop` profile).
 
-> **Install into the profile you are actually running**: the desktop app uses its own `desktop` profile, a completely separate configuration from the legacy CLI `web` profile.
-> Installing into the `web` profile from the desktop app will not show an entry in the sidebar. In the desktop app, go to **Settings → Plugins → Add plugin → Install third-party plugin**
-> and choose “Local directory” pointing at this directory;
-> or use the plugin manager's `install_bundle` in a session, pointing at this directory. The CLI uses `dsh plugin --profile <web|desktop> add <directory>`.
+### Install from npm (recommended)
 
 ```bash
-# 1. 先生成/刷新内嵌副本（必须；改了 server/、web/、config.default.json 后都要重跑）
+# Install into the profile you are running (desktop on Desktop, web for the Web CLI)
+dsh plugin --profile web add dsh-projennial@2.0.0
+
+# Confirm the plugin layer is in the composition (look for id: projennial)
+dsh --profile web --dump-config
+```
+
+Restart dsh, then open `http://localhost:<port>/pm/` or click **Projennial · 年轮** at the bottom of the sidebar.
+Upgrade with `dsh plugin --profile web add dsh-projennial@latest`.
+
+> **Install into the profile you are actually running**: the desktop app uses its own `desktop` profile, a completely separate configuration from the legacy CLI `web` profile.
+> Installing into the `web` profile from the desktop app will not show an entry in the sidebar. In the desktop app, **Settings → Plugins → Add plugin → Install a third-party plugin**
+> also accepts the npm package name `dsh-projennial`.
+
+### Install from a local directory (for development)
+
+```bash
+# 1. Generate/refresh the embedded copy (required after changing server/, web/, or config.default.json)
 node tools/sync-dsh-plugin.js
 
-# 2. 安装到正在使用的 profile（本地目录安装为 pnpm link，插件目录的改动重启/重载即生效）
-#    Web CLI 用 web；Desktop 用 desktop（或直接在插件页添加本地目录）
-dsh plugin --profile web add <本目录绝对路径>
+# 2. Install into the profile you are running (a local directory is linked with pnpm; edits reload after a restart)
+#    Use web for the Web CLI and desktop for Desktop (or add the local directory from the Plugins page)
+dsh plugin --profile web add <absolute path to this directory>
 
-# 3. 验证插件树与文件落盘
+# 3. Verify the plugin tree and installed files
 dsh --profile web --dump-config
 dir %USERPROFILE%\.dsh\profiles\web\node_modules\dsh-projennial
 
-# 4. 重启 dsh web 后访问 http://localhost:<port>/pm/
+# 4. Restart dsh web, then open http://localhost:<port>/pm/
 dsh web
 ```
 
@@ -200,3 +214,7 @@ dsh plugin --profile web remove dsh-projennial
 ```
 
 If you used the old package name `dsh-plugin-projennial` or the older `dsh-plugin-projectmonitor`, uninstall it under that old name first and then add the new directory as described under “Installation” above. After uninstalling, the embedded service shuts down on dispose and the port is released.
+
+## License
+
+GPL-3.0-only — see [LICENSE](https://github.com/Haobot/Projennial/blob/main/dsh-projennial/LICENSE) and [THIRD-PARTY-NOTICES.md](https://github.com/Haobot/Projennial/blob/main/dsh-projennial/THIRD-PARTY-NOTICES.md).
