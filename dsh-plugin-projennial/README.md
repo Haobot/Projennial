@@ -5,6 +5,8 @@
 > 一瞬间写出来，一年年养下去。Built in a flash. Kept for years.
 > Projennial（年轮）是给 AI 时代写出来的项目，做长期照料的平台。插件里的界面、入口与外壳页都沿用 [品牌手册](../brand/projennial/BRAND-BOOK.md) 的年轮 p 图标、深松绿 / 燕麦纸 / 赭金配色与克制的语气。
 
+**DSH 插件页**：中文界面显示 **Projennial · 年轮**，英文界面显示 **Projennial**；卡片、详情和插件行使用与 `/pm/` 相同的年轮 p 图标（`pm/web/icon.svg`）。标题和说明来自 `locale/en.json`、`locale/zh.json` 的 `meta`，`package.json` 的 `icon` 指向该图标；这些展示元信息不启用插件也会被 DSH 读取。
+
 ## 它做什么
 
 **浏览器侧（一键入口 + 滑出抽屉）** —— 不用记 URL、不用敲地址栏：

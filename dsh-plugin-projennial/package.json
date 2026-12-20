@@ -8,14 +8,17 @@
     "index.js",
     "lib/",
     "pm/",
+    "locale/*.json",
     "cordis.patch.yml",
     "README.md"
   ],
   "exports": {
     ".": "./index.js",
     "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
   },
+  "icon": "./pm/web/icon.svg",
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"

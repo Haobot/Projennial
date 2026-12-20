@@ -541,6 +541,46 @@ async function main() {
     embed.body.indexOf('iframe{height:100vh') >= 0);
   await ctx6._effectDispose();
 
+  // ============================================================
+  section('10. DSH 插件页展示元信息（名称 + 图标）');
+  // DSH 从 locale/*.json 的 meta 读取标题/描述，从 package.json.icon 读图标；
+  // 缺失时会退回包名 dsh-plugin-projennial 和默认插画。这里钉死这两项展示契约。
+  ok('package.json 的 icon 指向 /pm 年轮 p 品牌图标 pm/web/icon.svg',
+    pkg.icon === './pm/web/icon.svg', String(pkg.icon));
+  ok('package.json 导出 locale 字典（DSH 通过 ./locale/en.json 发现）',
+    !!pkg.exports && pkg.exports['./locale/*.json'] === './locale/*.json');
+  ok('files 白名单包含 locale/*.json（打包后元信息不丢）',
+    Array.isArray(pkg.files) && pkg.files.indexOf('locale/*.json') >= 0);
+  const metaLocales = {};
+  for (const lang of ['en', 'zh']) {
+    let obj = null;
+    try { obj = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'locale', lang + '.json'), 'utf8')); } catch (e3) { }
+    metaLocales[lang] = obj;
+    ok(lang + ' locale 是有效 JSON 且有 meta.title / meta.description',
+      !!(obj && obj.meta && typeof obj.meta.title === 'string' && obj.meta.title.trim()
+        && typeof obj.meta.description === 'string' && obj.meta.description.trim()),
+      obj && obj.meta && obj.meta.title);
+  }
+  ok('中文插件名用品牌双语名 Projennial · 年轮',
+    metaLocales.zh && metaLocales.zh.meta && metaLocales.zh.meta.title === 'Projennial · 年轮',
+    metaLocales.zh && metaLocales.zh.meta && metaLocales.zh.meta.title);
+  ok('英文插件名用国际品牌名 Projennial',
+    metaLocales.en && metaLocales.en.meta && metaLocales.en.meta.title === 'Projennial',
+    metaLocales.en && metaLocales.en.meta && metaLocales.en.meta.title);
+
+  let iconBuf = null;
+  try { iconBuf = fs.readFileSync(path.join(PLUGIN_DIR, String(pkg.icon || '').replace(/^\.\//, ''))); } catch (e3) { }
+  ok('展示图标文件存在且在 DSH 的 256 KiB 限制内', !!iconBuf && iconBuf.length <= 256 * 1024,
+    iconBuf && (iconBuf.length + ' bytes'));
+  const iconSvg = iconBuf ? iconBuf.toString('utf8') : '';
+  ok('展示图标是有效、自包含的 SVG（无脚本/外链/样式等）',
+    /^<svg\b/.test(iconSvg.trim()) && /viewBox="/.test(iconSvg)
+      && !/<script\b|<style\b|<image\b|<foreignObject\b|<text\b|\son\w+\s*=/.test(iconSvg));
+  let webIconBuf = null;
+  try { webIconBuf = fs.readFileSync(path.join(ROOT, 'web', 'icon.svg')); } catch (e3) { }
+  ok('展示图标与 /pm 年轮 p 品牌图标同源（逐字节一致）',
+    !!iconBuf && !!webIconBuf && iconBuf.equals(webIconBuf));
+
   rmrf(baseDir); rmrf(baseDir2);
 
   // ============================================================
