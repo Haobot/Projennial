@@ -20,9 +20,9 @@
    系统登录项（无 `args`，靠 `wasOpenedAtLogin` 判断静默启动）、系统通知中心 —— 都是 macOS 平台惯例，不是功能缺失。
 4. **构建即用**：`npm run dist:mac` 产出 arm64 的 `dmg` + `zip`；`npm run dist:mac:x64` 产出 Intel 包；
    应用包最低系统版本声明为 11.0（`package.json:20-21,66-92,89`）。
-5. **边界明确**：**未做 Developer ID 签名与公证、未接入自动更新、DMG 未美化**。本机构建的产物可直接运行
-   （本地生成的文件没有 quarantine 标记，`desktop/build/entitlements.mac.plist:3-9`）；经浏览器/网盘分发时
-   需右键「打开」或移除 quarantine。正式对外分发前必须补签名 + 公证（见 §9）。
+5. **边界明确**：**已做 ad-hoc bundle 签名（2026-12-21 起，见 docs/04 §二十六）、未做 Developer ID 签名与公证、未接入自动更新、DMG 未美化**。本机构建的产物可直接运行
+   （本地生成的文件没有 quarantine 标记）；经浏览器/网盘分发时需右键「打开」或移除 quarantine（未公证）。
+   正式对外分发前必须补 Developer ID 签名 + 公证（见 §9）。
 
 ### 0.2 交付物清单（`feat/mac-client` 新增/修改）
 
@@ -80,18 +80,19 @@ macOS 没有安装器向导，产物就是 **dmg 镜像 / zip 压缩包 + 可直
 > 想先快速验证打包结果而不生成 dmg/zip，可只打目录（产物 `dist/mac-arm64/Projennial.app`）：
 > `npx electron-builder --mac --dir --arm64`。
 
-### 1.2 未签名 / 未公证：Gatekeeper 会怎么拦
+### 1.2 ad-hoc 签名 / 未公证：Gatekeeper 会怎么拦
 
 本仓库**不包含 Developer ID 证书和公证流程**（`desktop/build/entitlements.mac.plist:3-9`）：
 
 - **本机构建、本机运行**：不做公证也能直接打开 —— 本地生成的文件没有 `com.apple.quarantine` 标记。
-- **经浏览器下载 / 网盘 / 聊天工具传过去**：文件会带 quarantine，首次打开可能提示「无法验证开发者」或
-  「已损坏，无法打开」。两种处理方式：
+- **经浏览器下载 / 网盘 / 聊天工具传过去**：文件会带 quarantine，首次打开会提示「无法验证开发者」。
+  2026-12-21 起用 ad-hoc bundle 签名修复了原先的「已损坏，无法打开」（`code has no resources but signature indicates they must be present`，见 docs/04 §二十六）。两种处理方式：
   1. 在「应用程序」里**右键 → 打开**，确认一次即可（推荐，只影响这一个 app）；
   2. 或移除 quarantine：`xattr -dr com.apple.quarantine /Applications/Projennial.app`。
 - **根治方式**：配 Developer ID 签名 + 公证（见 §9），用户侧不再出现上述提示。
-- 两个 mac 构建脚本都显式带 `CSC_IDENTITY_AUTO_DISCOVERY=false`（`package.json:20-21`），**主动关闭自动证书发现**，
-  产物不做代码签名（只有 Electron 自带的 ad-hoc / linker-signed 标记）。这不是遗漏，而是本地构建的可复现选择；
+- 两个 mac 构建脚本仍带 `CSC_IDENTITY_AUTO_DISCOVERY=false` 关闭自动证书发现，但 `build.mac.identity = "-"`
+  **显式启用 electron-builder 的 ad-hoc bundle 签名**；`codesign --verify --deep --strict` 通过
+  （`Identifier=com.haobot.projennial`、`Signature=adhoc`、`CodeDirectory flags=adhoc,runtime`）。这不是 Developer ID 签名 / 公证；
   要正式签名时用 `CSC_LINK` / `CSC_KEY_PASSWORD`（或去掉该变量并确保钥匙串里有 Developer ID 证书）。
 
 ### 1.3 首次启动会看到什么
@@ -394,8 +395,9 @@ npm run dist:mac:x64
 npx electron-builder --mac --dir --arm64
 ```
 
-> 两个 mac 脚本都带 `CSC_IDENTITY_AUTO_DISCOVERY=false`（`package.json:20-21`）—— 构建时不自动发现本机证书，
-> 产物不签名。要正式签名：设 `CSC_LINK` / `CSC_KEY_PASSWORD` 环境变量，并去掉该变量或直接调用 `electron-builder`。
+> 两个 mac 脚本都带 `CSC_IDENTITY_AUTO_DISCOVERY=false`，关闭自动证书发现；`build.mac.identity = "-"` 仍会让
+> electron-builder 做 ad-hoc bundle 签名（`codesign --verify --deep --strict` 通过，但不是 Developer ID / 未公证）。
+> 要正式签名：设 `CSC_LINK` / `CSC_KEY_PASSWORD` 环境变量，并去掉该变量或直接调用 `electron-builder`。
 
 产物位置与文件名的依据：`package.json:20-21`（脚本）、`package.json:66-83`（`build.mac` 目标与
 `artifactName`）、`tests/desktop-main-smoke.js:505-511`（产物路径约定：`dist/mac-arm64` / `dist/mac`）。
@@ -531,12 +533,13 @@ spctl -a -vv "$APP" 2>&1 | head -3
 | 点关闭后“找不到窗口” | 预期行为：窗口收进菜单栏 | 点 Dock 图标 / 菜单栏图标 / `⌘⇧O` |
 | 关不掉进程 | 预期行为：关窗不退出 | 用 `⌘Q` 或应用菜单「退出 Projennial」 |
 | 开机自启没生效 | app 不在「应用程序」；或登录项被系统关闭 | 把 app 拖进 /Applications；系统设置 → 通用 → 登录项与扩展 中检查；`desktop/main.js:698-700` |
-| 打开提示「无法验证开发者」/「已损坏」 | 未签名 + 未公证 +（下载带来的）quarantine | 右键 → 打开；或 `xattr -dr com.apple.quarantine /Applications/Projennial.app`；根治见 §9 |
+| 打开提示「无法验证开发者」 | ad-hoc 签名 + 未公证 +（下载带来的）quarantine | 右键 → 打开；或 `xattr -dr com.apple.quarantine /Applications/Projennial.app`；根治见 §9 |
+| 打开提示「已损坏」 | 2026-12-21 签名修复前的旧包（无 bundle 签名，`code has no resources...`） | 重新下载带 `?rev=20261221b` 的新包；新包已通过 codesign strict verify |
 | 局域网 / 跨机连不通 | macOS 15+ 本地网络权限被拒；AP 隔离；防火墙 | 系统设置 → 隐私与安全性 → 本地网络 勾选允许；确认两台机器同网段、路由器未开 AP 隔离（`docs/09:47-48`） |
 | 首次收进菜单栏没看到通知 | 通知中心/专注模式关闭了该应用通知 | 系统设置 → 通知 → Projennial；不影响后台驻留 |
 | `npm run icons:mac` 失败 | 缺 Pillow，或非 macOS（无 `iconutil`） | `pip3 install pillow`；只在 macOS 上生成 icns（`tools/make-mac-icons.py`） |
 | 打包下载 Electron/二进制失败 | 镜像瞬时故障 | 重跑；`.npmrc` 已配置国内镜像（`README.md:324`） |
-| 构建日志出现 `skipped macOS code signing` | 预期：脚本关闭了证书自动发现（`CSC_IDENTITY_AUTO_DISCOVERY=false`），无证书可签 | 本机运行无影响；对外分发前配置 `CSC_LINK` / `CSC_KEY_PASSWORD` + 公证（§9） |
+| 构建日志出现 `skipped macOS code signing` | 旧包/未设 `build.mac.identity` 时会跳过签名，导致「已损坏」 | 保持 `build.mac.identity = "-"`（ad-hoc）；对外分发前配置 `CSC_LINK` / `CSC_KEY_PASSWORD` + 公证（§9） |
 | 构建日志出现 `signing ... identityName=...` | 若显式配了 `CSC_LINK` / 去掉了 `CSC_IDENTITY_AUTO_DISCOVERY=false`，electron-builder 会使用找到的证书 | 确认它是不是 Developer ID；自签名证书不能用于对外分发 |
 
 ---
@@ -545,7 +548,7 @@ spctl -a -vv "$APP" 2>&1 | head -3
 
 | 项 | 现状 | 影响 / 后续 |
 |---|---|---|
-| Developer ID 签名 + 公证 | **未做**；两个构建脚本显式 `CSC_IDENTITY_AUTO_DISCOVERY=false`；entitlements 已备好（`desktop/build/entitlements.mac.plist`） | 正式对外分发必须配置 `CSC_LINK` / `CSC_KEY_PASSWORD` + notarize；否则用户需右键打开或移除 quarantine |
+| 签名 + 公证 | **ad-hoc bundle 签名已做**（`build.mac.identity = "-"`，2026-12-21）；**Developer ID 签名 + 公证未做**；entitlements 已备好（`desktop/build/entitlements.mac.plist`） | 正式对外分发必须配置 `CSC_LINK` / `CSC_KEY_PASSWORD` + notarize；否则用户需右键打开或移除 quarantine |
 | Intel / Universal 默认构建 | 默认只 arm64；x64 有独立脚本；Universal 未提供脚本 | Intel 用户用 `npm run dist:mac:x64`；Universal 可按 electron-builder 文档追加 `--universal` 并自测 |
 | 自动更新 | 未接入（无 electron-updater / 发布通道） | 升级靠手动替换 app；数据目录独立不受影响 |
 | DMG 美化 | 未做（无背景图 / 图标布局 / 许可页） | 安装体验朴素，不影响功能 |

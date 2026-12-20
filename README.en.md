@@ -53,7 +53,7 @@ npm run dist:mac:x64  # Intel Mac（默认只打 Apple Silicon / arm64）
 Open the dmg and drag **Projennial** into Applications. The macOS version likewise **requires no Node installation**; closing the window leaves it in the menu bar (the process stays running),
 `⌘Q` quits, clicking the Dock icon brings the window back, and launch at login uses the system login item (silent start, no pop-up window).
 
-> The macOS build is not signed with a Developer ID or notarized: locally built artifacts run directly; a package transferred via a browser/cloud drive must be right-clicked and “Open”ed on first launch,
+> The macOS build is ad-hoc signed but not signed with a Developer ID or notarized: locally built artifacts run directly; a package transferred via a browser/cloud drive must be right-clicked and “Open”ed on first launch,
 > or run `xattr -dr com.apple.quarantine /Applications/Projennial.app`. For data locations, menu differences, and troubleshooting, see
 > [docs/10-Mac客户端.md](docs/10-Mac客户端.md).
 

@@ -55,7 +55,7 @@ npm run dist:mac:x64  # Intel Mac（默认只打 Apple Silicon / arm64）
 打开 dmg，把 **Projennial** 拖进「应用程序」即可。macOS 版同样**无需安装 Node**；关窗后驻留菜单栏（不退出进程），
 `⌘Q` 退出，点 Dock 图标唤回窗口，开机自启走系统登录项（静默启动不弹窗）。
 
-> macOS 版未做 Developer ID 签名与公证：本机构建产物可直接运行；从浏览器/网盘传过去的包首次打开需右键「打开」，
+> macOS 版已做 ad-hoc 签名，未做 Developer ID 签名与公证：本机构建产物可直接运行；从浏览器/网盘传过去的包首次打开需右键「打开」，
 > 或 `xattr -dr com.apple.quarantine /Applications/Projennial.app`。数据位置、菜单差异、故障排查见
 > [docs/10-Mac客户端.md](docs/10-Mac客户端.md)。
 

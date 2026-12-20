@@ -86,6 +86,7 @@
         }
       ],
       "icon": "desktop/build/icon.icns",
+      "identity": "-",
       "artifactName": "Projennial-${version}-${arch}.${ext}",
       "darkModeSupport": true,
       "entitlements": "desktop/build/entitlements.mac.plist",

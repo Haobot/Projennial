@@ -510,8 +510,8 @@ h2 { font-family: var(--serif); font-weight: 600; font-size: clamp(2rem, 4.6vw, 
           <span class="os-hint" hidden>你的系统</span>
         </div>
         <p class="dl-desc">双击安装，目标电脑无需 Node。托盘常驻、关窗不退出，夜间调度照常跑；可自选安装目录。</p>
-        <a class="btn btn-primary btn-block" href="v2.0.1/Projennial-Setup-2.0.1.exe?rev=20261221">下载安装包 <span class="btn-note">112.8 MB</span></a>
-        <div class="dl-alt"><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-Setup-2.0.1.exe?rev=20261221" rel="noopener">GitHub 备源</a><a href="v2.0.1/Projennial-Setup-2.0.1.exe.sha256?rev=20261221">SHA-256</a></div>
+        <a class="btn btn-primary btn-block" href="v2.0.1/Projennial-Setup-2.0.1.exe?rev=20261221b">下载安装包 <span class="btn-note">112.8 MB</span></a>
+        <div class="dl-alt"><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-Setup-2.0.1.exe?rev=20261221b" rel="noopener">GitHub 备源</a><a href="v2.0.1/Projennial-Setup-2.0.1.exe.sha256?rev=20261221b">SHA-256</a></div>
         <p class="dl-note">未签名构建：若 SmartScreen 提示，选「更多信息 → 仍要运行」。</p>
       </article>
 
@@ -523,22 +523,22 @@ h2 { font-family: var(--serif); font-weight: 600; font-size: clamp(2rem, 4.6vw, 
         </div>
         <p class="dl-desc">打开 DMG，把 Projennial 拖进「应用程序」。关窗后驻留菜单栏，⌘Q 才退出；同样无需安装 Node。</p>
         <div class="mac-option">
-          <div class="mac-option-top"><strong>Apple Silicon</strong><span>arm64 · 129.7 MB</span></div>
+          <div class="mac-option-top"><strong>Apple Silicon</strong><span>arm64 · 128.4 MB</span></div>
           <div class="mac-actions">
-            <a class="btn btn-primary btn-sm" href="v2.0.1/Projennial-2.0.1-arm64.dmg?rev=20261221" aria-label="下载 macOS Apple Silicon 安装镜像">下载 DMG</a>
-            <a class="txt" href="v2.0.1/Projennial-2.0.1-arm64.zip?rev=20261221">ZIP</a>
-            <a class="txt" href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-2.0.1-arm64.dmg?rev=20261221" rel="noopener">GitHub</a>
+            <a class="btn btn-primary btn-sm" href="v2.0.1/Projennial-2.0.1-arm64.dmg?rev=20261221b" aria-label="下载 macOS Apple Silicon 安装镜像">下载 DMG</a>
+            <a class="txt" href="v2.0.1/Projennial-2.0.1-arm64.zip?rev=20261221b">ZIP</a>
+            <a class="txt" href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-2.0.1-arm64.dmg?rev=20261221b" rel="noopener">GitHub</a>
           </div>
         </div>
         <div class="mac-option">
-          <div class="mac-option-top"><strong>Intel</strong><span>x64 · 133.9 MB</span></div>
+          <div class="mac-option-top"><strong>Intel</strong><span>x64 · 135.7 MB</span></div>
           <div class="mac-actions">
-            <a class="btn btn-primary btn-sm" href="v2.0.1/Projennial-2.0.1-x64.dmg?rev=20261221" aria-label="下载 macOS Intel 安装镜像">下载 DMG</a>
-            <a class="txt" href="v2.0.1/Projennial-2.0.1-x64.zip?rev=20261221">ZIP</a>
-            <a class="txt" href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-2.0.1-x64.dmg?rev=20261221" rel="noopener">GitHub</a>
+            <a class="btn btn-primary btn-sm" href="v2.0.1/Projennial-2.0.1-x64.dmg?rev=20261221b" aria-label="下载 macOS Intel 安装镜像">下载 DMG</a>
+            <a class="txt" href="v2.0.1/Projennial-2.0.1-x64.zip?rev=20261221b">ZIP</a>
+            <a class="txt" href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-2.0.1-x64.dmg?rev=20261221b" rel="noopener">GitHub</a>
           </div>
         </div>
-        <p class="dl-note">未做 Developer ID 签名与公证：首次打开请右键 →「打开」，或运行 xattr -dr com.apple.quarantine /Applications/Projennial.app。</p>
+        <p class="dl-note">已做 ad-hoc 签名（代码签名有效），未做 Developer ID 签名与 Apple 公证：首次打开若提示「无法验证开发者」，请右键 →「打开」，或运行 xattr -dr com.apple.quarantine /Applications/Projennial.app。</p>
       </article>
 
       <article class="dl-card">
@@ -548,7 +548,7 @@ h2 { font-family: var(--serif); font-weight: 600; font-size: clamp(2rem, 4.6vw, 
         </div>
         <p class="dl-desc">在 DSH 的 Web UI 里，从侧栏底部滑出完整的 Projennial 抽屉；全屏、拖宽、ESC 关闭。灵感归类直接使用当前 DSH 模型。</p>
         <div class="cmd"><code>dsh plugin --profile web add dsh-projennial@2.0.1</code><button class="copy" type="button" data-copy="dsh plugin --profile web add dsh-projennial@2.0.1" aria-label="复制 DSH 插件安装命令">复制</button></div>
-        <div class="dl-alt"><a href="https://www.npmjs.com/package/dsh-projennial" rel="noopener">npm</a><a href="v2.0.1/dsh-projennial-2.0.1.tgz?rev=20261221">国内镜像 .tgz</a><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/dsh-projennial-2.0.1.tgz?rev=20261221" rel="noopener">GitHub</a></div>
+        <div class="dl-alt"><a href="https://www.npmjs.com/package/dsh-projennial" rel="noopener">npm</a><a href="v2.0.1/dsh-projennial-2.0.1.tgz?rev=20261221b">国内镜像 .tgz</a><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/dsh-projennial-2.0.1.tgz?rev=20261221b" rel="noopener">GitHub</a></div>
         <p class="dl-note">桌面版 DSH：设置 → 插件 → 添加插件 → 安装第三方插件。已在桌面版 DSH 0.3.0-rc.4 验证。</p>
       </article>
     </div>
@@ -562,7 +562,7 @@ h2 { font-family: var(--serif); font-weight: 600; font-size: clamp(2rem, 4.6vw, 
       <div class="dl-alt">
         <a href="https://github.com/Haobot/Projennial" rel="noopener">GitHub 仓库</a>
         <a href="https://gitee.com/haobot/Projennial" rel="noopener">Gitee 仓库</a>
-        <a href="v2.0.1/Projennial-2.0.1-source.zip?rev=20261221">源码 ZIP · 35.2 MB</a>
+        <a href="v2.0.1/Projennial-2.0.1-source.zip?rev=20261221b">源码 ZIP · 35.2 MB</a>
         <a href="https://github.com/Haobot/Projennial/blob/main/LICENSE" rel="noopener">GPL-3.0-only</a>
       </div>
     </div>
@@ -574,24 +574,24 @@ h2 { font-family: var(--serif); font-weight: 600; font-size: clamp(2rem, 4.6vw, 
           <table class="files-table">
             <thead><tr><th scope="col">文件</th><th scope="col">平台</th><th scope="col">大小</th><th scope="col">国内 COS</th><th scope="col">GitHub 备源</th><th scope="col">校验</th></tr></thead>
             <tbody>
-              <tr><td><code>Projennial-Setup-2.0.1.exe</code></td><td>Windows x64</td><td>112.8 MB</td><td><a href="v2.0.1/Projennial-Setup-2.0.1.exe?rev=20261221">下载</a></td><td><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-Setup-2.0.1.exe?rev=20261221" rel="noopener">下载</a></td><td><a href="v2.0.1/Projennial-Setup-2.0.1.exe.sha256?rev=20261221">SHA-256</a></td></tr>
-              <tr><td><code>Projennial-2.0.1-arm64.dmg</code></td><td>macOS Apple Silicon</td><td>129.7 MB</td><td><a href="v2.0.1/Projennial-2.0.1-arm64.dmg?rev=20261221">下载</a></td><td><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-2.0.1-arm64.dmg?rev=20261221" rel="noopener">下载</a></td><td><a href="v2.0.1/Projennial-2.0.1-arm64.dmg.sha256?rev=20261221">SHA-256</a></td></tr>
-              <tr><td><code>Projennial-2.0.1-arm64.zip</code></td><td>macOS Apple Silicon · ZIP</td><td>129.3 MB</td><td><a href="v2.0.1/Projennial-2.0.1-arm64.zip?rev=20261221">下载</a></td><td><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-2.0.1-arm64.zip?rev=20261221" rel="noopener">下载</a></td><td><a href="v2.0.1/Projennial-2.0.1-arm64.zip.sha256?rev=20261221">SHA-256</a></td></tr>
-              <tr><td><code>Projennial-2.0.1-x64.dmg</code></td><td>macOS Intel</td><td>133.9 MB</td><td><a href="v2.0.1/Projennial-2.0.1-x64.dmg?rev=20261221">下载</a></td><td><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-2.0.1-x64.dmg?rev=20261221" rel="noopener">下载</a></td><td><a href="v2.0.1/Projennial-2.0.1-x64.dmg.sha256?rev=20261221">SHA-256</a></td></tr>
-              <tr><td><code>Projennial-2.0.1-x64.zip</code></td><td>macOS Intel · ZIP</td><td>133.5 MB</td><td><a href="v2.0.1/Projennial-2.0.1-x64.zip?rev=20261221">下载</a></td><td><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-2.0.1-x64.zip?rev=20261221" rel="noopener">下载</a></td><td><a href="v2.0.1/Projennial-2.0.1-x64.zip.sha256?rev=20261221">SHA-256</a></td></tr>
-              <tr><td><code>dsh-projennial-2.0.1.tgz</code></td><td>DSH 插件</td><td>1.9 MB</td><td><a href="v2.0.1/dsh-projennial-2.0.1.tgz?rev=20261221">下载</a></td><td><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/dsh-projennial-2.0.1.tgz?rev=20261221" rel="noopener">下载</a></td><td><a href="v2.0.1/dsh-projennial-2.0.1.tgz.sha256?rev=20261221">SHA-256</a></td></tr>
-              <tr><td><code>Projennial-2.0.1-source.zip</code></td><td>源码 · v2.0.1</td><td>35.2 MB</td><td><a href="v2.0.1/Projennial-2.0.1-source.zip?rev=20261221">下载</a></td><td><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-2.0.1-source.zip?rev=20261221" rel="noopener">下载</a></td><td><a href="v2.0.1/Projennial-2.0.1-source.zip.sha256?rev=20261221">SHA-256</a></td></tr>
-              <tr><td><code>SHA256SUMS.txt</code></td><td>全部校验值</td><td>646 B</td><td><a href="v2.0.1/SHA256SUMS.txt?rev=20261221">下载</a></td><td><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/SHA256SUMS.txt?rev=20261221" rel="noopener">下载</a></td><td>—</td></tr>
+              <tr><td><code>Projennial-Setup-2.0.1.exe</code></td><td>Windows x64</td><td>112.8 MB</td><td><a href="v2.0.1/Projennial-Setup-2.0.1.exe?rev=20261221b">下载</a></td><td><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-Setup-2.0.1.exe?rev=20261221b" rel="noopener">下载</a></td><td><a href="v2.0.1/Projennial-Setup-2.0.1.exe.sha256?rev=20261221b">SHA-256</a></td></tr>
+              <tr><td><code>Projennial-2.0.1-arm64.dmg</code></td><td>macOS Apple Silicon</td><td>128.4 MB</td><td><a href="v2.0.1/Projennial-2.0.1-arm64.dmg?rev=20261221b">下载</a></td><td><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-2.0.1-arm64.dmg?rev=20261221b" rel="noopener">下载</a></td><td><a href="v2.0.1/Projennial-2.0.1-arm64.dmg.sha256?rev=20261221b">SHA-256</a></td></tr>
+              <tr><td><code>Projennial-2.0.1-arm64.zip</code></td><td>macOS Apple Silicon · ZIP</td><td>128.0 MB</td><td><a href="v2.0.1/Projennial-2.0.1-arm64.zip?rev=20261221b">下载</a></td><td><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-2.0.1-arm64.zip?rev=20261221b" rel="noopener">下载</a></td><td><a href="v2.0.1/Projennial-2.0.1-arm64.zip.sha256?rev=20261221b">SHA-256</a></td></tr>
+              <tr><td><code>Projennial-2.0.1-x64.dmg</code></td><td>macOS Intel</td><td>135.7 MB</td><td><a href="v2.0.1/Projennial-2.0.1-x64.dmg?rev=20261221b">下载</a></td><td><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-2.0.1-x64.dmg?rev=20261221b" rel="noopener">下载</a></td><td><a href="v2.0.1/Projennial-2.0.1-x64.dmg.sha256?rev=20261221b">SHA-256</a></td></tr>
+              <tr><td><code>Projennial-2.0.1-x64.zip</code></td><td>macOS Intel · ZIP</td><td>135.3 MB</td><td><a href="v2.0.1/Projennial-2.0.1-x64.zip?rev=20261221b">下载</a></td><td><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-2.0.1-x64.zip?rev=20261221b" rel="noopener">下载</a></td><td><a href="v2.0.1/Projennial-2.0.1-x64.zip.sha256?rev=20261221b">SHA-256</a></td></tr>
+              <tr><td><code>dsh-projennial-2.0.1.tgz</code></td><td>DSH 插件</td><td>1.9 MB</td><td><a href="v2.0.1/dsh-projennial-2.0.1.tgz?rev=20261221b">下载</a></td><td><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/dsh-projennial-2.0.1.tgz?rev=20261221b" rel="noopener">下载</a></td><td><a href="v2.0.1/dsh-projennial-2.0.1.tgz.sha256?rev=20261221b">SHA-256</a></td></tr>
+              <tr><td><code>Projennial-2.0.1-source.zip</code></td><td>源码 · v2.0.1</td><td>35.2 MB</td><td><a href="v2.0.1/Projennial-2.0.1-source.zip?rev=20261221b">下载</a></td><td><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/Projennial-2.0.1-source.zip?rev=20261221b" rel="noopener">下载</a></td><td><a href="v2.0.1/Projennial-2.0.1-source.zip.sha256?rev=20261221b">SHA-256</a></td></tr>
+              <tr><td><code>SHA256SUMS.txt</code></td><td>全部校验值</td><td>646 B</td><td><a href="v2.0.1/SHA256SUMS.txt?rev=20261221b">下载</a></td><td><a href="https://github.com/Haobot/Projennial/releases/download/v2.0.1/SHA256SUMS.txt?rev=20261221b" rel="noopener">下载</a></td><td>—</td></tr>
             </tbody>
           </table>
         </div>
         <details class="checksums">
           <summary>展开完整的 SHA-256 校验值</summary>
           <pre><code>21d36b486ef1fdebd761cbe3e694560fc2ff5d409ccdf27cf420356ac4085a73  Projennial-Setup-2.0.1.exe
-44b674aa66dd3068315d5e853f280b6de94b4532d46367fb85527a1596cf7af4  Projennial-2.0.1-arm64.dmg
-742cbfa8db46c20dd20eb2ca6d41b4ea7c33e581ae01c2d74885b128d25431a3  Projennial-2.0.1-arm64.zip
-96d41f09fb2aeb64206613f924f09a5aa92bd5000e6c9133b86c69022597d493  Projennial-2.0.1-x64.dmg
-43dfe81ab7a3311d696550faca13aa445299c98e5830d24d1b587826959701df  Projennial-2.0.1-x64.zip
+18cd1e4031397cc65bd4d4e49848202afd10fdca71694aa37a898c4d7aa304e1  Projennial-2.0.1-arm64.dmg
+bbd70ee763b93a7f5eae1ff3d19da440d73366d74d93f3fa916bf66b0afefccc  Projennial-2.0.1-arm64.zip
+0d6bcbb3876c34ada6dc693d188a8200a87a96ed63806186dfe8bdddc6cb45b4  Projennial-2.0.1-x64.dmg
+70154498239eb205b9b774ca28d850d68c9bece79d3836a63d537b7e11ef2909  Projennial-2.0.1-x64.zip
 49d602ee46eda09782e2e1af9ea98b50b2620e30becc0689a719560ef3318b99  dsh-projennial-2.0.1.tgz
 cccfaba2303b6e49b398e391b3de0104ad91f859635e1bc097db561b3c380b54  Projennial-2.0.1-source.zip</code></pre>
         </details>
@@ -600,7 +600,7 @@ cccfaba2303b6e49b398e391b3de0104ad91f859635e1bc097db561b3c380b54  Projennial-2.0
 
     <div class="verify">
       <h3>下载后，花 10 秒校验</h3>
-      <p>把输出与上面的 SHA-256 或 <a href="v2.0.1/SHA256SUMS.txt?rev=20261221">SHA256SUMS.txt</a> 比对；不一致就不要运行，回到本页重新下载。</p>
+      <p>把输出与上面的 SHA-256 或 <a href="v2.0.1/SHA256SUMS.txt?rev=20261221b">SHA256SUMS.txt</a> 比对；不一致就不要运行，回到本页重新下载。</p>
       <pre><code># Windows PowerShell
 Get-FileHash .\Projennial-Setup-2.0.1.exe -Algorithm SHA256
 
@@ -628,7 +628,7 @@ shasum -a 256 ~/Downloads/Projennial-2.0.1-arm64.dmg</code></pre>
         <h3><span>macOS</span>桌面版</h3>
         <ol>
           <li>下载对应架构的 <code>.dmg</code>，打开后把 Projennial 拖进「应用程序」。</li>
-          <li>首次打开请<strong>右键 →「打开」</strong>（未公证构建）；或在终端运行 <code>xattr -dr com.apple.quarantine /Applications/Projennial.app</code>。</li>
+          <li>首次打开请<strong>右键 →「打开」</strong>（ad-hoc 签名、未公证）；或打开终端运行 <code>xattr -dr com.apple.quarantine /Applications/Projennial.app</code>。</li>
           <li>关窗后应用驻留菜单栏，<code>⌘Q</code> 才退出。数据在 <code>~/Library/Application Support/Projennial/</code>。</li>
         </ol>
       </article>
@@ -671,7 +671,7 @@ node server/server.js</code></pre>
       </details>
       <details>
         <summary>为什么 macOS 提示「已损坏」或打不开？</summary>
-        <div class="answer"><p>这一版没有做 Developer ID 签名与公证。首次请<strong>右键 →「打开」</strong>，或运行 <code>xattr -dr com.apple.quarantine /Applications/Projennial.app</code>。下载前建议先用 SHA-256 校验文件。</p></div>
+        <div class="answer"><p>这一版已做 ad-hoc 代码签名（不是 Developer ID 签名，也未做 Apple 公证），首次打开会提示「无法验证开发者」：请<strong>右键 →「打开」</strong>，或运行 <code>xattr -dr com.apple.quarantine /Applications/Projennial.app</code>。若提示「已损坏」，说明打开的是 2026-12-21 签名修复前的旧缓存包，请重新下载（链接已带 ?rev=20261221b）后按上面的步骤打开。下载前建议先用 SHA-256 校验文件。</p></div>
       </details>
       <details>
         <summary>为什么 Windows 出现 SmartScreen 提示？</summary>

@@ -85,7 +85,7 @@ const files = [
 ];
 // COS 对同名对象签了 max-age=31536000；v2.0.1 同版本重打包后必须靠 ?rev= 让浏览器拿新包，
 // 否则已知会有用户从缓存打开旧 DMG（旧紫色安装界面图标）。
-const DL_REV = '?rev=20261221';
+const DL_REV = '?rev=20261221b';
 for (const f of files) {
   ok('COS 链接 ' + f, html.includes('href="v' + V + '/' + f + DL_REV + '"'));
   ok('GitHub 链接 ' + f, html.includes('https://github.com/Haobot/Projennial/releases/download/v' + V + '/' + f + DL_REV + '"'));

@@ -75,4 +75,4 @@ DSH 插件的 `tgz` 从 GitHub Release 取；source zip 为 GitHub 的 v2.0.1 ta
   `og.jpg` 的版本字样、`site/index.html` 的 `softwareVersion` JSON-LD。
 - 改完跑 `node tests/site-check.js`（会检查本地 assets 是否存在、内部锚点、链接和校验值格式）。
 - 页面缓存：`index.html` 签的是 `Cache-Control: no-cache`；assets 以长缓存写回，改名 / 换文件名可破缓存。
-- 同版本重打包：COS 对 `v<version>/` 下的同名文件返回 `Cache-Control: max-age=31536000`，浏览器会继续用旧包。此时要给 `site/index.html` 的所有下载链接统一加 `?rev=YYYYMMDD`（当前 `?rev=20261221`，并与 `tests/site-check.js` 的 `DL_REV` 同步），再 `--site-only` 发布。
+- 同版本重打包：COS 对 `v<version>/` 下的同名文件返回 `Cache-Control: max-age=31536000`，浏览器会继续用旧包。此时要给 `site/index.html` 的所有下载链接统一加 `?rev=YYYYMMDD`（当前 `?rev=20261221b`，并与 `tests/site-check.js` 的 `DL_REV` 同步），再 `--site-only` 发布。
