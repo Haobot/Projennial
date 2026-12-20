@@ -908,7 +908,7 @@ async function waitFor(fn, ms) {
     const route = (u, init) => {
       if (u === '/api/inspirations' && init && init.method === 'POST') {
         const body = JSON.parse(init.body);
-        const pid = String(body.text).indexOf('第二个项目') >= 0 ? 'p2' : 'p1';
+        const pid = body.project_id ? String(body.project_id) : (String(body.text).indexOf('第二个项目') >= 0 ? 'p2' : 'p1');
         return { data: { ok: true, data: { record: { id: 'hrec1', raw_text: body.text, status: 'done', summary: 's' },
           items: [{ id: 'hi1', inspiration_id: 'hrec1', project_id: pid, kind: 'note', title: '热点归档 ' + pid, detail: 'd', target_id: '' }] } } };
       }
@@ -985,6 +985,37 @@ async function waitFor(fn, ms) {
     check('手动选择归档项目也更新热点项目并持久化',
       envGone.sandbox.localStorage.getItem('pm_hot_project') === 'p2' && insSelectedProject(envGone) === 'p2',
       envGone.sandbox.localStorage.getItem('pm_hot_project') + ' / ' + insSelectedProject(envGone));
+
+    // 手动指定归属项目（hint）同样属于「激活」：文本提到 p2 也按 hint 切到 p1
+    fire(envGone, 'change', { target: { id: 'insHint', value: 'p1' } });
+    fire(envGone, 'input', { target: { id: 'insText', value: '第二个项目：但有手动指定归属' } });
+    clickInsSubmit(envGone);
+    await waitFor(() => insSelectedProject(envGone) === 'p1', 4000);
+    await sleep(40);
+    check('手动指定归属项目成功也把热点项目切到 p1',
+      insSelectedProject(envGone) === 'p1' && envGone.sandbox.localStorage.getItem('pm_hot_project') === 'p1',
+      insSelectedProject(envGone) + ' / ' + envGone.sandbox.localStorage.getItem('pm_hot_project'));
+
+    // 失败灵感重试成功同样按返回条目的 project_id 激活新的热点项目
+    const retryRoute = (u, init) => {
+      if (u === '/api/inspirations/badrec/retry' && init && init.method === 'POST') {
+        return { data: { ok: true, data: { record: { id: 'badrec', raw_text: '失败记录', status: 'done', summary: 's' },
+          items: [{ id: 'hi2', inspiration_id: 'badrec', project_id: 'p2', kind: 'note', title: '重试归档', detail: 'd', target_id: '' }] } } };
+      }
+      if (u.startsWith('/api/inspirations')) return { data: { ok: true, data: { records: [{ id: 'badrec', raw_text: '失败记录', status: 'failed', error: 'x' }], ai: aiInfo } } };
+      if (u.startsWith('/api/notes')) return { data: { ok: true, data: [] } };
+      return defaultRoute(u, init);
+    };
+    const envRetry = makeEnv({ search: '?view=inspiration', route: retryRoute, ls: { pm_hot_project: 'p1' } });
+    run(envRetry);
+    await waitFor(() => envRetry.registry.get('insProject'), 4000);
+    check('重试前热点项目仍为 p1', insSelectedProject(envRetry) === 'p1', insSelectedProject(envRetry));
+    fire(envRetry, 'click', { target: { closest: (sel) => (sel === '[data-ins-retry]' ? { getAttribute: () => 'badrec' } : null) }, preventDefault() {} });
+    await waitFor(() => insSelectedProject(envRetry) === 'p2', 4000);
+    await sleep(40);
+    check('重试解析成功也按返回条目激活 p2 并写入热点',
+      insSelectedProject(envRetry) === 'p2' && envRetry.sandbox.localStorage.getItem('pm_hot_project') === 'p2',
+      insSelectedProject(envRetry) + ' / ' + envRetry.sandbox.localStorage.getItem('pm_hot_project'));
     check('热点项目测试无未处理异常', globalErrors.length === 0, globalErrors[0]);
   }
   console.log('\n==============================================');
