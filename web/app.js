@@ -125,8 +125,15 @@
       }
     }
   }
+  function i18nSkipped(node) {
+    try {
+      const el = node.nodeType === 1 ? node : (node.parentElement || null);
+      return !!(el && el.closest && el.closest('[data-i18n-skip]'));
+    } catch (e) { return false; }
+  }
   function localizeNode(node) {
     if (state.lang !== 'en' || !node) return;
+    if (i18nSkipped(node)) return;
     if (node.nodeType === 3) {
       if (/[\u4e00-\u9fff]/.test(node.nodeValue || '')) {
         const nv = tr(node.nodeValue);
@@ -152,6 +159,7 @@
           for (let j = 0; j < nodes.length; j++) localizeNode(nodes[j]);
         }
       }
+      applyEnglishBrandLockup();
     });
     i18nObserver.observe(document.body, {
       childList: true, subtree: true, characterData: true,
@@ -170,6 +178,30 @@
     if (document.title && /[\u4e00-\u9fff]/.test(document.title)) document.title = tr(document.title);
     localizeNode(document.body);
     installI18nObserver();
+    applyEnglishBrandLockup();
+  }
+
+  /**
+   * 英文版品牌锁定：品牌手册「英文版则相反」—— 主字标 Projennial，副字标宽字距「年轮」。
+   * 中文的「年轮」翻成 Projennial 后，会和旁边原生的 PROJENNIAL 重复
+   * （= 切到英文后左上角图标内容重复），所以在这里换成英文版 lockup，并跳过翻译。
+   */
+  function applyEnglishBrandLockup() {
+    if (state.lang !== 'en' || typeof document === 'undefined') return;
+    const pairs = [
+      ['.brand .brand-name', '.brand .brand-en', '年轮'],
+      ['.brand-about-cn', '.brand-about-en', '年轮 · PROJECT + PERENNIAL']
+    ];
+    for (let i = 0; i < pairs.length; i++) {
+      const main = document.querySelector(pairs[i][0]);
+      const sub = document.querySelector(pairs[i][1]);
+      if (main && main.textContent !== 'Projennial') main.textContent = 'Projennial';
+      if (sub && sub.textContent !== pairs[i][2]) {
+        sub.setAttribute('data-i18n-skip', '1');
+        sub.setAttribute('lang', 'zh-CN');
+        sub.textContent = pairs[i][2];
+      }
+    }
   }
 
   function nfmt(n) { return (n || 0).toLocaleString(state.lang === 'en' ? 'en-US' : 'zh-CN'); }

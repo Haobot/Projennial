@@ -65,6 +65,7 @@ function section(t) { console.log('\n── ' + t + ' ──'); }
   const html = fs.readFileSync(path.join(ROOT, 'web', 'index.html'), 'utf8');
   ok('index.html 在 app.js 之前加载 i18n-en.js', html.indexOf('i18n-en.js') >= 0 && html.indexOf('i18n-en.js') < html.indexOf('app.js'));
   const app = fs.readFileSync(path.join(ROOT, 'web', 'app.js'), 'utf8');
+  ok('英文品牌 lockup 防重复（applyEnglishBrandLockup / data-i18n-skip）', app.indexOf('applyEnglishBrandLockup') >= 0 && app.indexOf('data-i18n-skip') >= 0);
   ok('app.js 读取 settings.ui_lang 并调用 PM_I18N', app.indexOf('ui_lang') >= 0 && app.indexOf('PM_I18N') >= 0);
   ok('设置页有界面语言选择器 #set_ui_lang', app.indexOf('id="set_ui_lang"') >= 0);
   ok('切换语言走 /api/settings 保存', app.indexOf("if (id === 'set_ui_lang')") >= 0 && app.indexOf("ui_lang: v") >= 0);
