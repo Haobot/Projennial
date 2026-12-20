@@ -1459,6 +1459,26 @@
     reportDshHold();
   }
 
+  /**
+   * 自动识别（未手动指定归属项目）成功后，归档区应切到本次识别到的项目。
+   * 一条灵感可能被拆到多个项目：取条目最多的项目，并列时取 items 中先出现的；
+   * 没有任何匹配到现有项目的条目 → 返回空串，调用方保持当前（默认）显示。
+   */
+  function pickInspirationProject(items) {
+    const counts = {};
+    const order = [];
+    (items || []).forEach(it => {
+      const pid = String((it && it.project_id) || '');
+      if (!pid) return;
+      if (!(state.projects || []).some(p => String(p.id) === pid)) return;
+      if (!counts[pid]) { counts[pid] = 0; order.push(pid); }
+      counts[pid] += 1;
+    });
+    let best = '', bestCount = 0;
+    order.forEach(pid => { if (counts[pid] > bestCount) { best = pid; bestCount = counts[pid]; } });
+    return best;
+  }
+
   async function submitInspiration() {
     const ins = state.inspiration;
     if (ins.submitting) return;
@@ -1483,6 +1503,10 @@
       reportDshHold();
       ins.openId = (r.record && r.record.id) || '';
       if (ins.hint && (state.projects || []).some(p => p.id === ins.hint)) ins.projectId = ins.hint;
+      else {
+        const autoProject = pickInspirationProject(r.items);
+        if (autoProject) ins.projectId = autoProject;
+      }
       ins.hint = '';
       const c = { bug: 0, todo: 0, note: 0 };
       (r.items || []).forEach(it => { if (c[it.kind] !== undefined) c[it.kind]++; });
@@ -1507,6 +1531,8 @@
     catch (e) { err = e; }
     if (r) {
       ins.openId = id;
+      const autoProject = pickInspirationProject(r.items);
+      if (autoProject) ins.projectId = autoProject;
       toast('重试成功：已归档 ' + ((r.items || []).length) + ' 条', 'ok');
     } else {
       toast('重试失败：' + ((err && err.message) || '未知错误'), 'err');

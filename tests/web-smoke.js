@@ -708,6 +708,113 @@ async function waitFor(fn, ms) {
       APP_SRC.indexOf('function reportDshHold()') >= 0 && APP_SRC.indexOf('if (!dshBridgeNested()) return;', APP_SRC.indexOf('function reportDshHold()')) >= 0);
   }
 
+  // ---------- 7. 自动识别后项目归档区跟随识别到的项目 ----------
+  console.log('\n── 7. 自动识别后项目归档区跟随识别到的项目 ──');
+  const insSelectedProject = (env) => {
+    const host = env.registry.get('view-inspiration');
+    const m = host && /<select[^>]*id="insProject"[^>]*>([\s\S]*?)<\/select>/.exec(host.innerHTML);
+    if (!m) return '';
+    const sel = /<option value="([^"]*)" selected>/.exec(m[1]);
+    return sel ? sel[1] : '';
+  };
+  const clickInsSubmit = (env) => fire(env, 'click', {
+    target: { closest: (sel) => sel === '#btnInsSubmit' ? { getAttribute: () => null } : null },
+    preventDefault() {}
+  });
+  {
+    globalErrors.length = 0;
+    const aiInfo = { available: true, channel: 'dsh', provider: 'deepseek', model: 'mock-model', label: 'DSH · mock', reason: '' };
+    const bugP1 = Object.assign({}, T1, { id: 'tb1', title: '默认项目缺陷', type: 'bug' });
+    const bugP2 = Object.assign({}, T1, { id: 'tb2', project_id: 'p2', title: '第二个项目缺陷', type: 'bug' });
+    let tasks = [bugP1];
+    const posts = [];
+    const route = (u, init) => {
+      if (u === '/api/inspirations' && init && init.method === 'POST') {
+        const body = JSON.parse(init.body);
+        posts.push(body);
+        const text = String(body.text || '');
+        let ids = text.indexOf('第二个项目') >= 0 ? ['p2']
+          : text.indexOf('第一个项目') >= 0 ? ['p1']
+          : text.indexOf('两个项目') >= 0 ? ['p1', 'p2', 'p2'] : [];
+        if (text.indexOf('手动') >= 0) ids = [body.project_id || 'p1'];
+        if (!ids.length) return { status: 422, data: { ok: false, error: 'AI 归类结果无效：第 1 项无法匹配现有项目（project_id=）' } };
+        if (ids.indexOf('p2') >= 0 && !tasks.some(t => t.id === 'tb2')) tasks = tasks.concat([bugP2]);
+        const items = ids.map((pid, i) => ({ id: 'ii' + (posts.length * 10 + i), inspiration_id: 'rec' + posts.length, project_id: pid, kind: 'bug',
+          title: '自动识别归档 ' + pid, detail: 'd', priority: 'P1', task_type: 'bug', acceptance: 'a', reason: 'r',
+          target_id: 'tb' + (pid === 'p2' ? 2 : 1), target_exists: true }));
+        return { data: { ok: true, data: { record: { id: 'rec' + posts.length, raw_text: text, status: 'done', summary: 's' }, items } } };
+      }
+      if (u.startsWith('/api/inspirations')) return { data: { ok: true, data: { records: [], ai: aiInfo } } };
+      if (u === '/api/tasks') return { data: { ok: true, data: tasks } };
+      if (u.startsWith('/api/tasks/')) return defaultRoute(u);
+      if (u.startsWith('/api/notes')) return { data: { ok: true, data: [] } };
+      return defaultRoute(u);
+    };
+    const env = makeEnv({ search: '?view=inspiration', route });
+    run(env);
+    await waitFor(() => env.registry.get('insProject'), 4000);
+    check('初始归档区默认显示第一个项目（p1）', insSelectedProject(env) === 'p1', insSelectedProject(env));
+    check('初始归档区不含第二个项目的内容', !env.registry.get('view-inspiration').innerHTML.includes('第二个项目缺陷'));
+
+    fire(env, 'input', { target: { id: 'insText', value: '第二个项目：列表切换时会闪一下' } });
+    clickInsSubmit(env);
+    const switchedToP2 = await waitFor(() => insSelectedProject(env) === 'p2', 4000);
+    await sleep(40);
+    check('自动识别成功后归档区切到识别到的项目 p2', switchedToP2, insSelectedProject(env));
+    check('自动识别提交未显式指定归属项目', posts.length === 1 && posts[0].project_id === '', JSON.stringify(posts[0] || {}));
+    check('归档区内容变为 p2 的内容',
+      env.registry.get('view-inspiration').innerHTML.includes('第二个项目缺陷')
+      && !env.registry.get('view-inspiration').innerHTML.includes('默认项目缺陷'));
+    const afterSwitchHtml = env.registry.get('view-inspiration').innerHTML;
+    const hintSel = /<select[^>]*id="insHint"[^>]*>([\s\S]*?)<\/select>/.exec(afterSwitchHtml);
+    check('切换项目后灵感输入已清空且 hint 回到自动识别',
+      env.registry.get('insText') && env.registry.get('insText').value === ''
+      && !!hintSel && hintSel[1].includes('value="">自动识别（按项目名称与内容匹配）')
+      && !hintSel[1].includes(' selected>'));
+
+    fire(env, 'input', { target: { id: 'insText', value: '第一个项目：也有一个缺陷' } });
+    clickInsSubmit(env);
+    const switchedBackP1 = await waitFor(() => insSelectedProject(env) === 'p1', 4000);
+    await sleep(40);
+    check('连续提到不同项目，归档区再次切回 p1', switchedBackP1 && posts.length === 2, insSelectedProject(env));
+    check('归档区内容变为 p1 的内容',
+      env.registry.get('view-inspiration').innerHTML.includes('默认项目缺陷')
+      && !env.registry.get('view-inspiration').innerHTML.includes('第二个项目缺陷'));
+
+    fire(env, 'input', { target: { id: 'insText', value: '两个项目都有问题' } });
+    clickInsSubmit(env);
+    const mixedPicked = await waitFor(() => insSelectedProject(env) === 'p2', 4000);
+    check('一条灵感跨多个项目时定位到条目最多的项目', mixedPicked, insSelectedProject(env));
+
+    fire(env, 'change', { target: { id: 'insHint', value: 'p1' } });
+    fire(env, 'input', { target: { id: 'insText', value: '手动指定归属项目的话' } });
+    clickInsSubmit(env);
+    const manualPicked = await waitFor(() => insSelectedProject(env) === 'p1', 4000);
+    check('手动指定归属项目仍然优先于自动识别', manualPicked && posts.length === 4 && posts[3].project_id === 'p1');
+    check('自动识别切换测试无未处理异常', globalErrors.length === 0, globalErrors[0]);
+  }
+  {
+    globalErrors.length = 0;
+    const aiInfo = { available: true, channel: 'dsh', provider: 'deepseek', model: 'mock-model', label: 'DSH · mock', reason: '' };
+    const route = (u, init) => {
+      if (u === '/api/inspirations' && init && init.method === 'POST') {
+        return { status: 422, data: { ok: false, error: 'AI 归类结果无效：第 1 项无法匹配现有项目（project_id=）' } };
+      }
+      if (u.startsWith('/api/inspirations')) return { data: { ok: true, data: { records: [], ai: aiInfo } } };
+      if (u.startsWith('/api/notes')) return { data: { ok: true, data: [] } };
+      return defaultRoute(u);
+    };
+    const env = makeEnv({ search: '?view=inspiration', route });
+    run(env);
+    await waitFor(() => env.registry.get('insProject'), 4000);
+    fire(env, 'input', { target: { id: 'insText', value: '今天想到一个没提到任何项目的点子' } });
+    clickInsSubmit(env);
+    await waitFor(() => env.fetchLog.some(u => u === '/api/inspirations'), 4000);
+    await sleep(120);
+    check('未识别到项目（归类失败）时归档区仍保持默认项目 p1', insSelectedProject(env) === 'p1', insSelectedProject(env));
+    check('未识别到项目时没有未处理异常', globalErrors.length === 0, globalErrors[0]);
+  }
+
   console.log('\n==============================================');
   console.log('通过 ' + pass + ' 项，失败 ' + fail + ' 项');
   if (failures.length) console.log('失败：\n  - ' + failures.join('\n  - '));
