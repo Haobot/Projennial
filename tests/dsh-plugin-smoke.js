@@ -519,6 +519,20 @@ async function main() {
   ok('抽屉内嵌 iframe 也声明 allow="clipboard-write"（否则跨源 iframe 写不了剪贴板）',
     clientSrc.indexOf("allow: 'clipboard-write'") >= 0 && clientSrc.indexOf("className: 'pm-frame'") >= 0);
 
+  // 自动隐藏的「保持显示」闸门（数据丢失修复）：必须同时满足「光标确实离开」+「没有输入文字」
+  ok('内页通过 pm:drawer-hold 上报保持状态（焦点 / 指针 / 文字）',
+    clientSrc.indexOf("data.type === 'pm:drawer-hold'") >= 0
+      && clientSrc.indexOf('hold: { focus: false, pointer: false, text: false }') >= 0);
+  ok('自动隐藏前检查 hold：焦点 / 指针 / 文字任一为真都不隐藏',
+    clientSrc.indexOf('if (h.focus || h.pointer || h.text) return true;') >= 0
+      && clientSrc.indexOf('if (held()) { arm(); return; }') >= 0);
+  ok('自动隐藏 effect 依赖 hold 与 nonce（保持状态变化 / 重载内页会重新计时）',
+    clientSrc.indexOf('}, [s.mode, s.open, s.hold, s.nonce]);') >= 0);
+  ok('关闭或重载内页后清空旧 hold（等新内页重新上报）',
+    clientSrc.indexOf('setState({ hold: { focus: false, pointer: false, text: false } });') >= 0);
+  ok('自动隐藏提示文案说明新条件（光标离开且无输入）',
+    clientSrc.indexOf('光标离开且无输入时自动隐藏') >= 0);
+
   // 抽屉内嵌用 ?embed=1：宿主侧必须真的省掉那条顶栏，否则抽屉里会有两条杠
   const ctx6 = makeCtx();
   process.env.DSH_PROJENNIAL_DATA_DIR = mkTmp('emb');

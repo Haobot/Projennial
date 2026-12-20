@@ -225,7 +225,12 @@ window.__ModuleLoader__.load({
       width: clampW(parseInt(lsGet(LS_WIDTH), 10)),
       health: 'unknown',
       nonce: 0,
-      lang: systemWantsEn() ? 'en' : 'zh'
+      lang: systemWantsEn() ? 'en' : 'zh',
+      // 内页上报的「保持显示」状态（pm:drawer-hold）。
+      // focus / pointer：光标（输入焦点 / 鼠标指针）仍在 Projennial 内页里；
+      // text：灵感输入框已有未提交文字（含语音输入转写出来的字）。
+      // 任一项为真都不得自动隐藏。
+      hold: { focus: false, pointer: false, text: false }
     };
     const subs = new Set();
     const getState = () => state;
@@ -417,16 +422,27 @@ window.__ModuleLoader__.load({
         return () => document.removeEventListener('mousedown', onDown, true);
       }, [s.open, s.mode]);
 
-      // 解锁（悬浮）态：一段时间无操作就自动收起；锁定嵌顶态永不自动隐藏。
+      // 解锁（悬浮）态：一段时间无操作才自动收起；锁定嵌顶态永不自动隐藏。
       // 活动包括 DSH 页面里的指针 / 键盘 / 滚轮，以及 PM 内嵌页通过 postMessage 上报的活动。
+      // 自动隐藏还必须同时满足：光标确实离开（焦点 / 指针都不在 Projennial 内页里），
+      // 并且没有输入文字（语音输入转写出来的字也算）。内页用 pm:drawer-hold 上报
+      // hold；任一项为真都不隐藏 —— 输入到一半或语音刚出字时不能收起、丢草稿。
       React.useEffect(() => {
         if (s.mode === 'dock' || !s.open) return undefined;
         let timer = 0;
+        const held = () => {
+          const h = state.hold || {};
+          if (h.focus || h.pointer || h.text) return true;
+          // 指针停在抽屉顶栏等外层区域（鼠标还没离开 Projennial）也算没离开
+          try { return !!document.querySelector('.pm-drawer:hover'); } catch (e) { return false; }
+        };
         const arm = () => {
           if (timer) clearTimeout(timer);
           timer = setTimeout(() => {
             timer = 0;
-            if (state.mode !== 'dock' && state.open) setState({ open: false, full: false });
+            if (state.mode === 'dock' || !state.open) return;
+            if (held()) { arm(); return; } // 保持条件还在：这一轮不隐藏，下一轮再判定
+            setState({ open: false, full: false });
           }, AUTO_HIDE_MS);
         };
         const events = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'];
@@ -442,7 +458,13 @@ window.__ModuleLoader__.load({
           window.removeEventListener('message', onActivityMessage);
           if (timer) clearTimeout(timer);
         };
-      }, [s.mode, s.open]);
+      }, [s.mode, s.open, s.hold, s.nonce]);
+
+      // 关抽屉 / 重新加载内页后，旧的 hold 作废，等新内页重新上报。
+      React.useEffect(() => {
+        const h = state.hold;
+        if (h && (h.focus || h.pointer || h.text)) setState({ hold: { focus: false, pointer: false, text: false } });
+      }, [s.open, s.nonce]);
 
       // 打开时探一次内嵌服务健康，之后每 20s 一次
       React.useEffect(() => {
@@ -532,13 +554,13 @@ window.__ModuleLoader__.load({
           onPointerCancel: onGripUp, onLostPointerCapture: onGripUp }) : null,
         h('div', { className: 'pm-head' },
           h('span', { className: 'pm-title' }, h(BrandGlyph, { size: 18 }), h('span', { className: 'pm-dot ' + dot }), 'Projennial · 年轮'),
-          h('span', { className: 'pm-modehint', title: docked ? L('已锁定：嵌入页面顶部，始终可见', 'Locked: pinned to the top of the page, always visible') : L('悬浮窗：无操作约 ', 'Floating window: hides after about ') + Math.round(AUTO_HIDE_MS / 1000) + L(' 秒后自动隐藏', ' seconds of inactivity') },
-            docked ? L('已锁定 · 顶部常驻', 'Locked · Always on top') : L('悬浮 · 无操作自动隐藏', 'Floating · Auto-hide when idle')),
+          h('span', { className: 'pm-modehint', title: docked ? L('已锁定：嵌入页面顶部，始终可见', 'Locked: pinned to the top of the page, always visible') : L('悬浮窗：光标离开页面且没有输入文字时，约 ', 'Floating window: hides after about ') + Math.round(AUTO_HIDE_MS / 1000) + L(' 秒后自动隐藏', ' seconds once the cursor leaves and no text is entered') },
+            docked ? L('已锁定 · 顶部常驻', 'Locked · Always on top') : L('悬浮 · 光标离开且无输入时自动隐藏', 'Floating · Auto-hide after cursor leaves with no input')),
           h('span', { className: 'pm-sp' }),
           h('button', {
             className: 'pm-pill' + (docked ? ' on' : ''),
             type: 'button',
-            title: docked ? L('解锁：恢复悬浮窗，无操作一段时间后自动隐藏', 'Unlock: return to a floating window that auto-hides after inactivity') : L('锁定：嵌入页面顶部并持续显示', 'Lock: pin to the top of the page and keep visible'),
+            title: docked ? L('解锁：恢复悬浮窗，光标离开且无输入时自动隐藏', 'Unlock: return to a floating window that auto-hides after the cursor leaves with no input') : L('锁定：嵌入页面顶部并持续显示', 'Lock: pin to the top of the page and keep visible'),
             'aria-label': docked ? L('解锁悬浮', 'Unlock floating window') : L('锁定嵌顶', 'Lock to top'),
             'aria-pressed': docked ? 'true' : 'false',
             onClick: toggleMode
@@ -582,6 +604,14 @@ window.__ModuleLoader__.load({
           if (data.type === 'pm:ui-lang') {
             const lg = data.lang === 'en' ? 'en' : 'zh';
             if (state.lang !== lg) setState({ lang: lg });
+            return;
+          }
+          // 内页上报的「保持显示」状态：焦点 / 指针在内页里，或灵感输入框已有文字。
+          if (data.type === 'pm:drawer-hold') {
+            const h = data.hold || {};
+            const next = { focus: !!h.focus, pointer: !!h.pointer, text: !!h.text };
+            const cur = state.hold || {};
+            if (next.focus !== cur.focus || next.pointer !== cur.pointer || next.text !== cur.text) setState({ hold: next });
             return;
           }
           const requestId = data.requestId;

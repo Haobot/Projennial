@@ -717,6 +717,17 @@
     try { localStorage.removeItem('pm_nav_order'); } catch (e) { }
   }
 
+  // 灵感草稿持久化：DSH 抽屉自动隐藏会卸载 iframe，重开时整页重新加载；
+  // 只放内存 state.inspiration.draft 会丢，所以同步一份到 localStorage（提交成功清掉）。
+  const LS_INSP_DRAFT = 'pm_insp_draft';
+  function readInspirationDraft() {
+    try { return localStorage.getItem(LS_INSP_DRAFT) || ''; } catch (e) { return ''; }
+  }
+  function saveInspirationDraft(v) {
+    const s = String(v || '');
+    try { if (s) localStorage.setItem(LS_INSP_DRAFT, s); else localStorage.removeItem(LS_INSP_DRAFT); } catch (e) { }
+  }
+
   // ---------------- 导航标签排序模式（原界面内拖动把手） ----------------
   const NAV_GRIP_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' +
     '<circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/>' +
@@ -1445,6 +1456,7 @@
     html += '</div>';
 
     host.innerHTML = html;
+    reportDshHold();
   }
 
   async function submitInspiration() {
@@ -1467,6 +1479,8 @@
 
     if (r) {
       ins.draft = '';
+      saveInspirationDraft('');
+      reportDshHold();
       ins.openId = (r.record && r.record.id) || '';
       if (ins.hint && (state.projects || []).some(p => p.id === ins.hint)) ins.projectId = ins.hint;
       ins.hint = '';
@@ -5428,6 +5442,8 @@
       }
       if (id === 'insText') {
         state.inspiration.draft = e.target.value;
+        saveInspirationDraft(e.target.value);
+        reportDshHold();
         const cnt = $('#insCount');
         if (cnt) cnt.textContent = e.target.value.length + ' / 8000';
         return;
@@ -5549,6 +5565,10 @@
     try { cachedUiLang = localStorage.getItem('pm_ui_lang'); } catch (e) { }
     if (cachedUiLang) { state.uiLang = uiLangSetting(cachedUiLang); state.lang = resolveUiLang(state.uiLang); }
 
+    // 恢复上次未提交的灵感草稿（抽屉隐藏 / 重新加载后，已输入的文字还在）
+    const savedInspDraft = readInspirationDraft();
+    if (savedInspDraft) state.inspiration.draft = savedInspDraft;
+
     // URL 参数：便于无交互场景定位视图与主题（不污染主流程）
     const qp = new URLSearchParams(location.search);
     const urlView = qp.get('view');
@@ -5618,6 +5638,55 @@
     ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'scroll'].forEach((name) => {
       window.addEventListener(name, report, { capture: true, passive: true });
     });
+  })();
+
+  // DSH 抽屉自动隐藏的「保持显示」状态（pm:drawer-hold）。
+  // 外层只有确认「光标确实离开、且没有输入文字」时才隐藏；跨源 iframe 里读不到焦点、
+  // 指针和输入框，所以由内页主动上报三项：
+  //   focus   —— 焦点（文字光标）还在内页里；
+  //   pointer —— 鼠标光标还在内页里；
+  //   text    —— 灵感输入框里已有未提交文字（含语音输入转写出来的字）。
+  // 任一项为真，外层就保持抽屉显示，不丢用户已输入内容。
+  let dshHoldSig = '';
+  let dshPointerIn = false;
+  function reportDshHold() {
+    if (!dshBridgeNested()) return;
+    const ta = document.getElementById('insText');
+    const text = ta ? String(ta.value || '') : String((state.inspiration && state.inspiration.draft) || '');
+    const hold = {
+      focus: typeof document.hasFocus === 'function' ? !!document.hasFocus() : false,
+      pointer: !!dshPointerIn,
+      text: text.length > 0
+    };
+    const sig = (hold.focus ? '1' : '0') + (hold.pointer ? '1' : '0') + (hold.text ? '1' : '0');
+    if (sig === dshHoldSig) return;
+    dshHoldSig = sig;
+    try {
+      window.top.postMessage({ source: DSH_BRIDGE_SOURCE, type: 'pm:drawer-hold', hold: hold }, '*');
+    } catch (e) { }
+  }
+  (function reportDshHoldEvents() {
+    if (!dshBridgeNested()) return;
+    let laterTimer = 0;
+    const later = () => {
+      if (laterTimer) return;
+      laterTimer = setTimeout(() => { laterTimer = 0; reportDshHold(); }, 60);
+    };
+    window.addEventListener('focus', reportDshHold);
+    window.addEventListener('blur', later);
+    document.addEventListener('focusin', reportDshHold, true);
+    document.addEventListener('focusout', later, true);
+    document.addEventListener('visibilitychange', reportDshHold);
+    document.addEventListener('pointermove', () => { if (!dshPointerIn) { dshPointerIn = true; reportDshHold(); } }, { capture: true, passive: true });
+    document.addEventListener('pointerdown', () => { if (!dshPointerIn) { dshPointerIn = true; reportDshHold(); } }, { capture: true, passive: true });
+    document.addEventListener('pointerenter', () => { if (!dshPointerIn) { dshPointerIn = true; reportDshHold(); } }, true);
+    document.addEventListener('pointerleave', (e) => {
+      if (e.target !== document.documentElement) return;
+      if (dshPointerIn) { dshPointerIn = false; reportDshHold(); }
+    }, true);
+    // 焦点可能被外层页面拿走而不在本页触发事件（例如点了 DSH 侧栏）；低频重算兜底
+    setInterval(reportDshHold, 1500);
+    reportDshHold();
   })();
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

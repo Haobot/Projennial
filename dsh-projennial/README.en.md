@@ -23,6 +23,7 @@ Embed **Projennial · 年轮** as a plugin in the [DeepSeek Harness](https://git
 - After collapsing, a **handle is left at the center of the right edge** (15×66, translucent, brightens on hover); click it to pull the drawer back,
   without having to go back to the sidebar entry in the bottom left
 - The left edge can be dragged to resize, and the width is stored in localStorage; when the window narrows, it automatically stays within the visible area
+- A floating drawer auto-hides after about 8 seconds of inactivity only when the cursor has truly left and no text has been entered: it stays open while focus or the pointer is inside the page, or while the Inspiration input contains unsubmitted text (including voice transcription); the draft is also saved to localStorage and restored after a reload
 - The interface in the drawer uses `/pm/?embed=1`, skipping the wrapper page's top bar (otherwise the drawer would have two bars)
 
 **Server side (embedded service + fallback)**:

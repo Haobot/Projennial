@@ -673,6 +673,41 @@ async function waitFor(fn, ms) {
     check('错误态无未处理异常', globalErrors.length === 0, globalErrors[0]);
   }
 
+  // ---------- 6. 灵感草稿持久化（自动隐藏防丢失）----------
+  console.log('\n── 6. 灵感草稿持久化（自动隐藏防丢失） ──');
+  {
+    globalErrors.length = 0;
+    const env = makeEnv({ search: '?view=inspiration' });
+    run(env);
+    await waitFor(() => env.registry.get('insText'), 4000);
+    check('灵感页输入框就绪', !!env.registry.get('insText'));
+    fire(env, 'input', { target: { id: 'insText', value: '语音转写出来的草稿' } });
+    await sleep(20);
+    check('灵感输入同步写入 localStorage 草稿',
+      env.sandbox.localStorage.getItem('pm_insp_draft') === '语音转写出来的草稿');
+    fire(env, 'input', { target: { id: 'insText', value: '' } });
+    await sleep(20);
+    check('清空输入后 localStorage 草稿同步移除', env.sandbox.localStorage.getItem('pm_insp_draft') === null);
+    check('草稿持久化无未处理异常', globalErrors.length === 0, globalErrors[0]);
+  }
+  {
+    globalErrors.length = 0;
+    const env = makeEnv({ search: '?view=inspiration', ls: { pm_insp_draft: '先前的灵感草稿' } });
+    run(env);
+    const restored = await waitFor(() => {
+      const host = env.registry.get('view-inspiration');
+      return host && host.innerHTML.includes('先前的灵感草稿');
+    }, 4000);
+    check('重新加载页面后从 localStorage 恢复灵感草稿', !!restored);
+    check('草稿恢复无未处理异常', globalErrors.length === 0, globalErrors[0]);
+  }
+  {
+    check('内页用 pm:drawer-hold 上报焦点 / 指针 / 文字',
+      APP_SRC.indexOf("type: 'pm:drawer-hold'") >= 0 && APP_SRC.indexOf('hold: hold') >= 0);
+    check('内页 hold 上报在 DSH 双层 iframe 之外不启用（dshBridgeNested 守卫）',
+      APP_SRC.indexOf('function reportDshHold()') >= 0 && APP_SRC.indexOf('if (!dshBridgeNested()) return;', APP_SRC.indexOf('function reportDshHold()')) >= 0);
+  }
+
   console.log('\n==============================================');
   console.log('通过 ' + pass + ' 项，失败 ' + fail + ' 项');
   if (failures.length) console.log('失败：\n  - ' + failures.join('\n  - '));

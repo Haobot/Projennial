@@ -151,6 +151,7 @@ dsh web               # 重启 dsh；重启后**侧栏底部**会出现 Projenni
 
 **How to use it**: no need to remember a URL — at the bottom of the dsh sidebar (above the settings button) there is a **Projennial · 年轮** entry (the 年轮 p icon);
 click it to slide out a drawer from the right edge with the full interface inside; the drawer can go **fullscreen**, be resized by dragging, and is closed with ESC.
+The floating drawer auto-hides after about 8 seconds of inactivity only when the cursor has truly left and no text has been entered: it stays open while focus or the pointer is still inside the page, or while the Inspiration input contains text (including voice transcription). Unsubmitted Inspiration drafts are also saved to localStorage and restored after a reload.
 It is an overlay that does not squeeze the conversation area, so you can keep talking with the AI while looking at 年轮.
 The `/pm/` address still works (for bookmarking or sharing with others).
 
