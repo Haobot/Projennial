@@ -279,6 +279,7 @@ See `dsh-projennial/README.md` for details; contract test: `npm run test:dsh-plu
 - Anonymous, no sign-in: feedback is stored in `data/feedback.csv` (`id / content / source / created_at`) and never writes any AI tool files; it follows the service boundary (loopback only; `--lan` still needs the passcode).
 - Server APIs: `POST /api/feedback` (`content` 1–2000 chars; empty / too long → explicit 400) and `GET /api/feedback` (newest first, with time and content); export/import include the table.
 - The DSH drawer header now has a Send feedback button that switches the embedded page to the feedback view; typing in the feedback box also keeps the drawer open.
+- **Optional CloudBase public collection**: set `feedback.endpoint` in `config.default.json` (or `config.local.json` / env `PM_FEEDBACK_ENDPOINT`) to a CloudBase HTTP function URL; submissions go to the cloud database `feedback` collection first and are then written to the local `feedback.csv`. Cloud failures return 502 with a clear error and keep the input. See [`cloudbase/README.md`](cloudbase/README.md) for deployment. Without an endpoint the local inbox behaves as before.
 
 
 ### 11. Long-Term Roadmap (Not Implemented in This Release)
@@ -353,6 +354,7 @@ Projennial/
 ├── brand/projennial/ 品牌资料：BRAND-BOOK.md（最终口径）、成图、叙事页与生成工具（只读依据，不参与运行时）
 ├── dsh-projennial/  DeepSeek Harness 插件（侧栏入口 + 滑出抽屉 + 内嵌 pm/ 生成副本）
 ├── tools/           构建辅助脚本（make-brand-icons.py 生成品牌图标；make-icons.py 生成桌面图标；make-mac-icons.py 生成 macOS 图标；sync-dsh-plugin.js 同步 dsh 插件内嵌副本）
+├── cloudbase/       CloudBase public feedback backend (HTTP function + deploy guide; optional, see cloudbase/README.md)
 ├── docs/            方案与界面设计文档（MD）
 ├── tests/           测试（api-test.js 接口 / inspiration-unit.js 灵感逻辑与 DSH 桥 / desktop-embed.js 嵌入契约 / desktop-main-smoke.js 主进程无 GUI 冒烟 / copy-prompt-e2e.js 复制提示词端到端 / web-smoke.js 前端 DOM 仿真 / memory-smoke.js 记忆盘点 / brand-check.js 品牌口径）
 ├── data/            CSV 数据（默认不入库，见 .gitignore 说明）

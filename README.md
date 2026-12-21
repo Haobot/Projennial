@@ -281,6 +281,7 @@ dsh web               # 重启 dsh；重启后**侧栏底部**会出现 Projenni
 - 匿名提交，无需登录：反馈存 `data/feedback.csv`（`id / content / source / created_at`），不写任何 AI 工具文件；权限沿用服务边界（仅回环，`--lan` 需口令）。
 - 服务端 `POST /api/feedback`（`content` 1–2000 字，空 / 超长 400 明确报错）与 `GET /api/feedback`（倒序，含时间与内容）；导出 / 导入包含该表。
 - DSH 抽屉顶栏新增「反馈建议」按钮 → 内嵌页切到反馈视图；在反馈输入框里打字时，抽屉同样不会自动隐藏。
+- **可选 CloudBase 公网收集**：配置 `config.default.json` 的 `feedback.endpoint`（或 `config.local.json` / 环境变量 `PM_FEEDBACK_ENDPOINT`）为 CloudBase HTTP 云函数地址后，提交会先送云数据库 `feedback` 集合，成功后再写本机 `feedback.csv`；失败 502 + 明确错误并保留输入。部署步骤见 [`cloudbase/README.md`](cloudbase/README.md)。未配置时保持本机收件箱。
 
 
 ### 11. 远期规划（本期未实现）
@@ -356,6 +357,7 @@ Projennial/
 ├── dsh-projennial/  DeepSeek Harness 插件（侧栏入口 + 滑出抽屉 + 内嵌 pm/ 生成副本）
 ├── tools/           构建辅助脚本（make-brand-icons.py 生成品牌图标；make-icons.py 生成桌面图标；make-mac-icons.py 生成 macOS 图标；sync-dsh-plugin.js 同步 dsh 插件内嵌副本）
 ├── site/            介绍与下载页（index.html + assets；线上 https://dl.davenger.cloud/projennial/；发布工具 tools/publish_download_page.py）
+├── cloudbase/       CloudBase 公网反馈后端（HTTP 云函数 + 部署说明；可选，见 cloudbase/README.md）
 ├── docs/            方案与界面设计文档（MD）
 ├── tests/           测试（api-test.js 接口 / inspiration-unit.js 灵感逻辑与 DSH 桥 / desktop-embed.js 嵌入契约 / desktop-main-smoke.js 主进程无 GUI 冒烟 / copy-prompt-e2e.js 复制提示词端到端 / web-smoke.js 前端 DOM 仿真 / memory-smoke.js 记忆盘点 / brand-check.js 品牌口径）
 ├── data/            CSV 数据（默认不入库，见 .gitignore 说明）

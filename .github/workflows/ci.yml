@@ -37,6 +37,8 @@ jobs:
         run: node tests/i18n-unit.js
       - name: Run inspiration unit tests
         run: node tests/inspiration-unit.js
+      - name: Run CloudBase feedback function tests
+        run: node tests/cloudbase-feedback-function.js
       - name: Run web smoke test
         run: node tests/web-smoke.js
       - name: Run memory smoke test

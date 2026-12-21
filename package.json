@@ -16,6 +16,7 @@
     "test:web": "node tests/web-smoke.js",
     "test:memory": "node tests/memory-smoke.js",
     "test:inspiration": "node tests/inspiration-unit.js",
+    "test:cloudbase": "node tests/cloudbase-feedback-function.js",
     "test:copy-prompt": "node tests/copy-prompt-e2e.js",
     "test:brand": "node tests/brand-check.js",
     "test:site": "node tests/site-check.js",

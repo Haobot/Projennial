@@ -2157,6 +2157,45 @@ function section(t) { console.log(`\n── ${t} ──`); }
       check('导入支持 feedback 表', r.status === 200 && r.body.ok && r.body.data.imported === 1, JSON.stringify(r.body).slice(0, 200));
       r = await fbReqPort('GET', '/api/feedback');
       check('导入后的反馈可从列表读回', r.body.ok && r.body.data.total === 3 && r.body.data.items.some(x => x.content === '导入的反馈'), JSON.stringify(r.body.data).slice(0, 200));
+
+      // ---- 可选的 CloudBase 云端收集转发（feedback.endpoint / PM_FEEDBACK_ENDPOINT） ----
+      const fbCloudHits = [];
+      let fbCloudFail = false;
+      const fbCloud = http.createServer((creq, cres) => {
+        let d = '';
+        creq.on('data', c => d += c);
+        creq.on('end', () => {
+          let j = {};
+          try { j = JSON.parse(d); } catch (e) { }
+          fbCloudHits.push(j);
+          if (fbCloudFail) {
+            cres.writeHead(500, { 'Content-Type': 'application/json' });
+            cres.end(JSON.stringify({ ok: false, error: '模拟云端故障' }));
+            return;
+          }
+          cres.writeHead(200, { 'Content-Type': 'application/json' });
+          cres.end(JSON.stringify({ ok: true, data: { id: 'cloud-' + fbCloudHits.length, content: j.content, source: j.source, created_at: '2026-12-21 18:00:00' } }));
+        });
+      });
+      await new Promise((resolve) => fbCloud.listen(0, '127.0.0.1', resolve));
+      const fbPrevEnv = process.env.PM_FEEDBACK_ENDPOINT;
+      process.env.PM_FEEDBACK_ENDPOINT = 'http://127.0.0.1:' + fbCloud.address().port + '/feedback';
+      try {
+        r = await fbReqPort('POST', '/api/feedback', { content: '经云函数收集的反馈', source: 'dsh' });
+        check('配置反馈云端地址后：POST 先送 CloudBase 云函数（带 content/source）',
+          r.status === 200 && r.body.ok && fbCloudHits.length === 1 && fbCloudHits[0].content === '经云函数收集的反馈' && fbCloudHits[0].source === 'dsh', JSON.stringify(r.body).slice(0, 200));
+        r = await fbReqPort('GET', '/api/feedback');
+        check('云端成功后本机 feedback.csv 也落一条', r.body.ok && r.body.data.total === 4 && r.body.data.items[0].content === '经云函数收集的反馈', JSON.stringify(r.body.data).slice(0, 200));
+
+        fbCloudFail = true;
+        r = await fbReqPort('POST', '/api/feedback', { content: '云端故障时这条不应落库' });
+        check('云端失败 → 502 明确错误（云端反馈收集失败：…）', r.status === 502 && r.body.ok === false && /云端反馈收集失败/.test(String(r.body.error)) && /模拟云端故障/.test(String(r.body.error)), JSON.stringify(r.body).slice(0, 240));
+        r = await fbReqPort('GET', '/api/feedback');
+        check('云端失败不写本机 feedback.csv（总数仍为 4）', r.body.data.total === 4, JSON.stringify(r.body.data).slice(0, 120));
+      } finally {
+        if (fbPrevEnv === undefined) delete process.env.PM_FEEDBACK_ENDPOINT; else process.env.PM_FEEDBACK_ENDPOINT = fbPrevEnv;
+        await new Promise((resolve) => fbCloud.close(resolve));
+      }
     } finally {
       try { await fbSrv.close(); } catch (e) { }
       try { fbFs.rmSync(fbTmp, { recursive: true, force: true }); } catch (e) { }

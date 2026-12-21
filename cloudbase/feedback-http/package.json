@@ -1,0 +1,19 @@
+{
+  "name": "projennial-feedback-http",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Projennial · 年轮 用户反馈 CloudBase HTTP 云函数（写入 cloudbase 云数据库 feedback 集合）",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "test": "node ../../tests/cloudbase-feedback-function.js"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@cloudbase/js-sdk": "^3.11.4",
+    "@cloudbase/signature-nodejs": "^2.2.2"
+  },
+  "license": "GPL-3.0-only"
+}

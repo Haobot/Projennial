@@ -680,6 +680,34 @@ async function runInspirationStage(app, record, projects, info, settings) {
   return { ok: true, record: fresh, items: itemRows };
 }
 
+// ---------------- 用户反馈 → CloudBase 云函数（可选） ----------------
+/**
+ * 配置了 feedback.endpoint（config.default.json / config.local.json）或 PM_FEEDBACK_ENDPOINT 时，
+ * POST /api/feedback 先把反馈送到 CloudBase HTTP 云函数（公网集中收集），成功后再写本机 feedback.csv。
+ * 云端失败时返回 502 明确错误，不写本机记录（前端保留输入，可重试）。
+ */
+async function forwardFeedbackToCloud(app, content, source) {
+  const cfg = (app && app.config && app.config.feedback) || {};
+  const endpoint = String(cfg.endpoint || process.env.PM_FEEDBACK_ENDPOINT || '').trim();
+  if (!endpoint) return { configured: false, ok: true };
+  const timeoutMs = Math.max(1000, Math.min(60000, toInt(cfg.timeoutMs, 10000)));
+  try {
+    const r = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content, source }),
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+    let j = null;
+    try { j = await r.json(); } catch (e) { j = null; }
+    if (r.ok && j && j.ok === true) return { configured: true, ok: true };
+    const msg = (j && j.error) || ('HTTP ' + r.status);
+    return { configured: true, ok: false, error: String(msg) };
+  } catch (e) {
+    return { configured: true, ok: false, error: String((e && e.message) || e) };
+  }
+}
+
 // ---------------- 路由 ----------------
 async function handle(req, res, app, urlObj) {
   const method = (req.method || 'GET').toUpperCase();
@@ -1959,6 +1987,11 @@ async function handle(req, res, app, urlObj) {
       if (!content) return fail(res, '反馈内容不能为空');
       if (content.length > FEEDBACK_MAX) return fail(res, '反馈内容不能超过 ' + FEEDBACK_MAX + ' 个字符');
       const source = b.source === 'dsh' ? 'dsh' : 'web';
+      // 可选云端收集（CloudBase HTTP 云函数）：成功后才写本机反馈表。
+      const remote = await forwardFeedbackToCloud(app, content, source);
+      if (remote.configured && !remote.ok) {
+        return fail(res, '云端反馈收集失败：' + (remote.error || '请稍后重试'), 502);
+      }
       const row = { id: newId(), content, source, created_at: nowStr() };
       await app.store.append('feedback', [row]);
       return ok(res, row);
