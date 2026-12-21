@@ -1,6 +1,6 @@
 # Projennial · 年轮 — CloudBase 云托管（CloudRun）镜像
 # 只跑「用户反馈」HTTP 服务（cloudbase/feedback-http/index.js）；它同时也能作为 CloudBase HTTP 云函数运行。
-# 云托管平台按服务配置的端口 80 注入 PORT；CloudBase SDK 在云托管里自动读取临时凭证，无需 API Key。
+# 平台端口 80；实测 CloudRun 不会自动带 CloudBase 凭证，需在服务配置「API Key 设置」注入 CLOUDBASE_APIKEY。
 FROM node:24-slim
 
 WORKDIR /app

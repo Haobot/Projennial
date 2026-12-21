@@ -11,6 +11,7 @@
 - 云托管服务：`projennial-backend`；环境：`vibesounds-d7gchju7g350a512b`；默认域名 `https://projennial-backend-247789-8-1329978361.sh.run.tcloudbase.com`；端口 80；容器规格 0.5 核 1G。
 - **建集合**：云开发控制台 → 文档型数据库 → 新建集合 `feedback`（权限「所有用户不可读写」）；建议建 `created_at_ms` 降序索引。还没有集合时提交会 500。
 - **自动部署**：GitHub main push → 云托管克隆 main → 读根 Dockerfile → 构建并部署。2026-12-21 18:44:52 的首次部署（001）因 `open Dockerfile: no such file or directory` 构建失败；补 Dockerfile 后 push `9cefd9b`，19:01 仍 404，**002 于 19:47:20 部署完成**（是否 push 自动触发未能记录）。
+- **自动部署（23:39 启用）**：控制台「更新Git平台部署」选 `Haobot/Projennial` + `main` + 勾选「启用自动部署」→ 版本 **005**（23:41 正常，管理 API 200）。GitHub push webhook 已 active（id `728023519` → `http://webhook.tcloudbase.com/`）。之前 002 后 push 没有新版本，是因为自动部署未启用。
 - **当前状态（2026-12-21 23:17）**：已在控制台「API Key 设置」中选用服务端 API Key（`CLOUDBASE_APIKEY`）；部署版本 **003** 成功；`POST /feedback` 200 且写入 `feedback` 集合。仓库 `config.default.json` 的 `feedback.endpoint` 已设为 `https://projennial-backend-247789-8-1329978361.sh.run.tcloudbase.com/feedback`；`PM_FEEDBACK_ENDPOINT`（优先级最高）或 `config.local.json` 的 feedback 仍可覆盖。
 - 该 API Key 为 180 天（2027-06-19 失效）；到期前在「环境管理 → API Key 配置」重新创建，然后到云托管服务配置的「API Key 设置」改选即可。未写入仓库。
 
