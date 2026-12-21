@@ -2099,6 +2099,8 @@ function section(t) { console.log(`\n── ${t} ──`); }
       q.end();
     });
     let fbSrv = await createInsServer({ baseDir: fbTmp, port: 0, host: '127.0.0.1', noBrowser: true, quiet: true });
+    // config.default.json 已配置生产公网 endpoint；测试里清空，避免把测试反馈写到线上集合。
+    fbSrv.app.config.feedback.endpoint = '';
     let fbReqPort = fbReq(fbSrv.port);
     try {
       r = await fbReqPort('GET', '/api/feedback');
@@ -2149,6 +2151,7 @@ function section(t) { console.log(`\n── ${t} ──`); }
       // 模拟服务重启：同一数据目录起新实例，列表仍在
       await fbSrv.close();
       fbSrv = await createInsServer({ baseDir: fbTmp, port: 0, host: '127.0.0.1', noBrowser: true, quiet: true });
+      fbSrv.app.config.feedback.endpoint = '';
       fbReqPort = fbReq(fbSrv.port);
       r = await fbReqPort('GET', '/api/feedback');
       check('重启后反馈仍在（持久化读回两条）', r.body.ok && r.body.data.total === 2 && r.body.data.items[0].content === '第二条反馈（来自 DSH）', JSON.stringify(r.body).slice(0, 200));
@@ -2180,6 +2183,8 @@ function section(t) { console.log(`\n── ${t} ──`); }
       await new Promise((resolve) => fbCloud.listen(0, '127.0.0.1', resolve));
       const fbPrevEnv = process.env.PM_FEEDBACK_ENDPOINT;
       process.env.PM_FEEDBACK_ENDPOINT = 'http://127.0.0.1:' + fbCloud.address().port + '/feedback';
+      // 默认 config.default.json 现在指向生产 endpoint；这里设成不可达地址，验证环境变量优先级高于配置。
+      fbSrv.app.config.feedback.endpoint = 'http://127.0.0.1:1/never-used';
       try {
         r = await fbReqPort('POST', '/api/feedback', { content: '经云函数收集的反馈', source: 'dsh' });
         check('配置反馈云端地址后：POST 先送 CloudBase 云函数（带 content/source）',
@@ -2192,6 +2197,19 @@ function section(t) { console.log(`\n── ${t} ──`); }
         check('云端失败 → 502 明确错误（云端反馈收集失败：…）', r.status === 502 && r.body.ok === false && /云端反馈收集失败/.test(String(r.body.error)) && /模拟云端故障/.test(String(r.body.error)), JSON.stringify(r.body).slice(0, 240));
         r = await fbReqPort('GET', '/api/feedback');
         check('云端失败不写本机 feedback.csv（总数仍为 4）', r.body.data.total === 4, JSON.stringify(r.body.data).slice(0, 120));
+
+        // config.local.json 的 feedback.endpoint 可覆盖 config.default.json 的默认生产地址
+        delete process.env.PM_FEEDBACK_ENDPOINT;
+        const fbPrevLocal = fbSrv.app.configLocal;
+        fbSrv.app.configLocal = Object.assign({}, fbPrevLocal, { feedback: { endpoint: 'http://127.0.0.1:' + fbCloud.address().port + '/feedback' } });
+        fbCloudFail = false;
+        fbCloudHits.length = 0;
+        try {
+          r = await fbReqPort('POST', '/api/feedback', { content: 'config.local 覆盖 endpoint 的反馈', source: 'web' });
+          check('config.local.json 的 feedback.endpoint 可覆盖默认配置',
+            r.status === 200 && r.body.ok && fbCloudHits.length === 1 && fbCloudHits[0].content === 'config.local 覆盖 endpoint 的反馈',
+            JSON.stringify(r.body).slice(0, 200));
+        } finally { fbSrv.app.configLocal = fbPrevLocal; }
       } finally {
         if (fbPrevEnv === undefined) delete process.env.PM_FEEDBACK_ENDPOINT; else process.env.PM_FEEDBACK_ENDPOINT = fbPrevEnv;
         await new Promise((resolve) => fbCloud.close(resolve));

@@ -10,7 +10,7 @@
  *   GET  /health → { ok:true, data:{service,time} }
  *
  * 环境变量：
- *   CLOUDBASE_APIKEY        CloudBase 服务端 API Key（HTTP 云函数必须显式配置；函数配置里「开启 API Key 设置」会注入）
+ *   CLOUDBASE_APIKEY        CloudBase 服务端 API Key（HTTP 云函数 / CloudRun 都必须显式配置；控制台「API Key 设置」会注入）
  *   TCB_ENV                 CloudBase 环境 ID（云函数运行环境自动注入；也可在环境变量里显式设置）
  *   FEEDBACK_ADMIN_TOKEN    管理列表口令（不设置则 /feedback/list 不可用，看列表请用 CloudBase 控制台数据库）
  *   FEEDBACK_COLLECTION     集合名，默认 feedback
@@ -123,8 +123,8 @@ function createHandler(options) {
     const env = String(opts.env || process.env.TCB_ENV || process.env.TCB_ENV_ID || process.env.CLOUDBASE_ENV_ID || '').trim();
     const accessKey = String(opts.accessKey || process.env.CLOUDBASE_APIKEY || '').trim();
     if (!env) throw new Error('缺少 CloudBase 环境 ID：请在环境变量里设置 TCB_ENV');
-    // CloudRun 云托管：SDK 自动从环境变量读临时密钥（勿传 accessKey）；
-    // HTTP 云函数：控制台「API Key 设置」注入 CLOUDBASE_APIKEY，显式传给 SDK。
+    // 实测：CloudRun 云托管与 HTTP 云函数都不会自动带可用凭证（MISSING_CREDENTIALS）；
+    // 需在控制台「API Key 设置」启用并选择服务端 API Key，平台注入 CLOUDBASE_APIKEY，显式传给 SDK。
     const initOpts = { env };
     if (accessKey) initOpts.accessKey = accessKey;
     db = cloudbase.init(initOpts).database();

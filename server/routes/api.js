@@ -687,8 +687,10 @@ async function runInspirationStage(app, record, projects, info, settings) {
  * 云端失败时返回 502 明确错误，不写本机记录（前端保留输入，可重试）。
  */
 async function forwardFeedbackToCloud(app, content, source) {
-  const cfg = (app && app.config && app.config.feedback) || {};
-  const endpoint = String(cfg.endpoint || process.env.PM_FEEDBACK_ENDPOINT || '').trim();
+  const cfg = Object.assign({}, (app && app.config && app.config.feedback) || {},
+    (app && app.configLocal && app.configLocal.feedback) || {});
+  // 环境变量优先级最高（测试 / 临时覆盖）；config.local.json 的 feedback 覆盖默认配置。
+  const endpoint = String(process.env.PM_FEEDBACK_ENDPOINT || cfg.endpoint || '').trim();
   if (!endpoint) return { configured: false, ok: true };
   const timeoutMs = Math.max(1000, Math.min(60000, toInt(cfg.timeoutMs, 10000)));
   try {
