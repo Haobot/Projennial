@@ -120,11 +120,14 @@ function createHandler(options) {
   function getDb() {
     if (db) return db;
     const cloudbase = require('@cloudbase/js-sdk');
-    const env = String(opts.env || process.env.TCB_ENV || process.env.CLOUDBASE_ENV_ID || '').trim();
+    const env = String(opts.env || process.env.TCB_ENV || process.env.TCB_ENV_ID || process.env.CLOUDBASE_ENV_ID || '').trim();
     const accessKey = String(opts.accessKey || process.env.CLOUDBASE_APIKEY || '').trim();
     if (!env) throw new Error('缺少 CloudBase 环境 ID：请在环境变量里设置 TCB_ENV');
-    if (!accessKey) throw new Error('缺少 CLOUDBASE_APIKEY：请在云函数配置里开启 API Key 设置');
-    db = cloudbase.init({ env, accessKey }).database();
+    // CloudRun 云托管：SDK 自动从环境变量读临时密钥（勿传 accessKey）；
+    // HTTP 云函数：控制台「API Key 设置」注入 CLOUDBASE_APIKEY，显式传给 SDK。
+    const initOpts = { env };
+    if (accessKey) initOpts.accessKey = accessKey;
+    db = cloudbase.init(initOpts).database();
     return db;
   }
 
@@ -166,7 +169,7 @@ function createHandler(options) {
     if (method === 'OPTIONS') { res.writeHead(204, COMMON_HEADERS); res.end(); return; }
 
     // 健康检查
-    if (method === 'GET' && pathname === '/health') {
+    if (method === 'GET' && (pathname === '/health' || pathname === '/')) {
       return json(res, 200, { ok: true, data: { service: 'projennial-feedback', time: cnTime(new Date()) } });
     }
 
@@ -220,7 +223,8 @@ function createHandler(options) {
 
 function startServer(options) {
   const server = http.createServer(createHandler(options));
-  const port = Number(process.env.FEEDBACK_PORT || 9000);
+  // CloudRun 用 PORT（平台注入） / Dockerfile 里设 FEEDBACK_PORT=80；HTTP 云函数固定 9000。
+  const port = Number(process.env.FEEDBACK_PORT || process.env.PORT || 9000);
   server.listen(port, '0.0.0.0', () => {
     console.log('[projennial-feedback] HTTP listening on 0.0.0.0:' + port);
   });

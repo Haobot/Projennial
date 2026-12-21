@@ -1,0 +1,17 @@
+# CloudRun 构建上下文：只保留 cloudbase/feedback-http + Dockerfile
+.git
+node_modules
+dist
+data
+backups
+logs
+.workbuddy
+site
+brand
+desktop
+web
+server
+tests
+tools
+docs
+*.zip

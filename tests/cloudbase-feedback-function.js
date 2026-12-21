@@ -95,6 +95,8 @@ function listen(handler) {
 
   r = await request(port, 'GET', '/health');
   check('GET /health → 200 且返回服务名', r.status === 200 && r.body.ok === true && r.body.data.service === 'projennial-feedback', r.text.slice(0, 120));
+  r = await request(port, 'GET', '/');
+  check('GET / 也返回健康检查（CloudRun HTTP 探针）', r.status === 200 && r.body.ok === true && r.body.data.service === 'projennial-feedback', r.text.slice(0, 120));
 
   r = await request(port, 'OPTIONS', '/feedback');
   check('OPTIONS 预检 → 204 且 CORS 头齐全', r.status === 204 && r.headers['access-control-allow-origin'] === '*' && /POST/.test(r.headers['access-control-allow-methods'] || '') && /Authorization/.test(r.headers['access-control-allow-headers'] || ''), JSON.stringify(r.headers).slice(0, 200));

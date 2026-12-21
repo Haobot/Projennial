@@ -3,6 +3,18 @@
 > 用户反馈的「公网集中收集」部件：CloudBase **HTTP 云函数** + 云数据库 `feedback` 集合。
 > 不部署也不影响已有功能：未配置 `feedback.endpoint` 时，反馈照旧只写本机 `data/feedback.csv`。
 
+## 当前部署：CloudRun 云托管（GitHub main 自动部署）
+
+- 仓库根 **`Dockerfile`** 只打包 `cloudbase/feedback-http`：`node:24-slim` → `npm ci --omit=dev` → `node index.js`；`ENV FEEDBACK_PORT=80`，与云托管服务配置的端口 **80** 一致；`ENV TCB_ENV=vibesounds-d7gchju7g350a512b`。
+- **鉴权**：云托管里 `@cloudbase/js-sdk` 自动读取环境临时凭证（不需要 `CLOUDBASE_APIKEY`）；HTTP 云函数才需要在控制台开 API Key 设置。
+- `.dockerignore` 排除了 `dist/`（1.5GB）、`node_modules/` 等，只把 Dockerfile 与 `cloudbase/feedback-http/` 送进构建。
+- 云托管服务：`projennial-backend`；环境：`vibesounds-d7gchju7g350a512b`；默认域名 `https://projennial-backend-247789-8-1329978361.sh.run.tcloudbase.com`；端口 80；容器规格 0.5 核 1G。
+- **建集合**：云开发控制台 → 文档型数据库 → 新建集合 `feedback`（权限「所有用户不可读写」）；建议建 `created_at_ms` 降序索引。还没有集合时提交会 500。
+- **自动部署**：GitHub main push → 云托管克隆 main → 读根 Dockerfile → 构建并部署。2026-12-21 18:44:52 的首次部署（001）因 `open Dockerfile: no such file or directory` 构建失败；补 Dockerfile 后 push main 会再次自动部署。
+- 成功后可把 `config.default.json` 的 `feedback.endpoint` 设为 `https://projennial-backend-247789-8-1329978361.sh.run.tcloudbase.com/feedback`（或写到 `config.local.json`）。
+
+> 下面是路线 A（CloudBase HTTP 云函数，端口 9000，原批准时的方案）的部署手册；CloudRun 路线复用同一份 `cloudbase/feedback-http/index.js`。
+
 ## 架构
 
 ```
