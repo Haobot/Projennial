@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="perennial" class="fba-html">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#102E27">
+<meta name="robots" content="noindex,nofollow">
+<title>反馈管理台 · 年轮</title>
+<script>try { var fbaTheme = localStorage.getItem("pm_theme"); if (fbaTheme) document.documentElement.setAttribute("data-theme", fbaTheme); } catch (e) { }</script>
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="/feedback-admin.css">
+</head>
+<body class="fba-body">
+<div class="bg-layer" aria-hidden="true"><div class="bg-spot3"></div></div>
+<div class="fba-app">
+  <header class="fba-header glass">
+    <div class="fba-brand">
+      <div class="fba-logo" aria-hidden="true">
+        <svg viewBox="0 0 512 512" role="img" aria-label="Projennial · 年轮">
+          <rect width="512" height="512" rx="116" fill="#123C32"/>
+          <g fill="none"><circle cx="264.4" cy="249" r="128.3" stroke="#F4ECD8" stroke-width="23.5"/><circle cx="264.4" cy="249" r="83.3" stroke="#A9C685" stroke-width="19.7"/><circle cx="264.4" cy="249" r="44.9" stroke="#D9A953" stroke-width="16.5"/></g>
+          <circle cx="264.4" cy="249" r="16.5" fill="#F4ECD8"/><path d="M128.5 122V398" fill="none" stroke="#F4ECD8" stroke-width="41" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <div><div class="fba-brand-name">年轮 · 反馈管理台</div><div class="fba-brand-sub">FEEDBACK INBOX</div></div>
+    </div>
+    <div class="fba-head-right">
+      <span class="fba-sync" id="faSync" aria-live="polite">正在读取…</span>
+      <button class="btn btn-sm" id="btnRefresh" type="button">刷新</button>
+      <a class="btn btn-sm fba-toplink" href="/?view=feedback">返回工作台</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="fba-hero">
+      <div>
+        <div class="fba-eyebrow">PROJENNIAL · FEEDBACK ADMIN</div>
+        <h1>用户反馈管理台</h1>
+        <p class="fba-sub">查看来自网页控制台与 DSH 插件的反馈，按处理状态、优先级与内部备注跟进每一条建议。</p>
+      </div>
+      <div class="fba-hero-actions"><button class="btn btn-sm" id="btnExport" type="button">导出当前列表 CSV</button></div>
+    </section>
+
+    <div class="fba-notice glass" id="faNotice" role="alert" hidden></div>
+    <section class="fba-stats" id="faStats" aria-label="反馈统计"></section>
+
+    <section class="glass fba-tools" aria-label="搜索与筛选反馈">
+      <div class="fba-searchrow">
+        <label class="fba-search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+          <input class="input" id="faSearch" type="search" placeholder="搜索反馈正文、备注、标签…" autocomplete="off" aria-label="搜索反馈">
+        </label>
+        <select class="select fba-select" id="faSource" aria-label="筛选来源">
+          <option value="all">全部来源</option><option value="web">网页控制台</option><option value="dsh">DSH 插件</option>
+        </select>
+        <select class="select fba-select" id="faPriority" aria-label="筛选优先级">
+          <option value="all">全部优先级</option><option value="p0">P0 紧急</option><option value="p1">P1 高</option><option value="p2">P2 普通</option><option value="p3">P3 低</option><option value="none">未分级</option>
+        </select>
+        <select class="select fba-select" id="faSort" aria-label="排序">
+          <option value="newest">最新优先</option><option value="oldest">最早优先</option><option value="priority">高优先级优先</option>
+        </select>
+      </div>
+      <div class="fba-tabs" id="faTabs" role="tablist" aria-label="按处理状态筛选"></div>
+    </section>
+
+    <section class="fba-bulk" id="faBulk" aria-label="批量操作" hidden>
+      <strong id="faBulkCount">已选 0 条</strong>
+      <span class="sp"></span>
+      <button class="btn btn-sm" type="button" data-bulk-status="doing">标为处理中</button>
+      <button class="btn btn-sm" type="button" data-bulk-status="done">标为已解决</button>
+      <button class="btn btn-sm" type="button" data-bulk-status="ignored">标为已忽略</button>
+      <button class="btn btn-sm btn-danger" type="button" id="faBulkDelete">删除所选</button>
+      <button class="btn btn-sm" type="button" id="faBulkClear">取消选择</button>
+    </section>
+
+    <div class="fba-list-top"><span id="faResultCount" aria-live="polite">正在读取反馈…</span><span id="faLoadedAt"></span></div>
+    <div class="fba-loading" id="faLoading"><span class="fba-spinner" aria-hidden="true"></span><span>正在读取云端反馈…</span></div>
+    <section class="fba-list" id="faList" aria-label="反馈列表"></section>
+    <section class="glass fba-empty" id="faEmpty" hidden>
+      <div class="fba-empty-art" aria-hidden="true">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H8l-4 3V12a8 8 0 0 1 16 0z"/><path d="M8.5 10h8M8.5 14h5"/></svg>
+      </div>
+      <h2 id="faEmptyTitle">还没有反馈</h2>
+      <p id="faEmptyText">当用户从网页控制台或 DSH 插件提交反馈后，会出现在这里。</p>
+      <button class="btn btn-sm" type="button" id="faEmptyReset">清除筛选</button>
+    </section>
+  </main>
+</div>
+
+<div class="fba-scrim" id="faScrim" hidden></div>
+<aside class="fba-drawer" id="faDrawer" role="dialog" aria-modal="true" aria-label="反馈详情" aria-hidden="true"></aside>
+
+<dialog class="fba-confirm" id="faConfirm" aria-labelledby="faConfirmTitle">
+  <div class="fba-confirm-in"><h2 id="faConfirmTitle">确认删除</h2><p id="faConfirmText"></p></div>
+  <div class="fba-confirm-actions"><button class="btn btn-sm" type="button" id="faConfirmCancel">取消</button><button class="btn btn-sm btn-danger" type="button" id="faConfirmOk">删除</button></div>
+</dialog>
+<div class="fba-toast" id="faToast" role="status" aria-live="polite"></div>
+<script src="/feedback-admin.js"></script>
+</body>
+</html>

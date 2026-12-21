@@ -686,13 +686,20 @@ async function runInspirationStage(app, record, projects, info, settings) {
  * POST /api/feedback 先把反馈送到 CloudBase HTTP 云函数（公网集中收集），成功后再写本机 feedback.csv。
  * 云端失败时返回 502 明确错误，不写本机记录（前端保留输入，可重试）。
  */
-async function forwardFeedbackToCloud(app, content, source) {
+function feedbackSettings(app) {
   const cfg = Object.assign({}, (app && app.config && app.config.feedback) || {},
     (app && app.configLocal && app.configLocal.feedback) || {});
   // 环境变量优先级最高（测试 / 临时覆盖）；config.local.json 的 feedback 覆盖默认配置。
-  const endpoint = String(process.env.PM_FEEDBACK_ENDPOINT || cfg.endpoint || '').trim();
+  return {
+    endpoint: String(process.env.PM_FEEDBACK_ENDPOINT || cfg.endpoint || '').trim(),
+    adminToken: String(process.env.PM_FEEDBACK_ADMIN_TOKEN || cfg.adminToken || '').trim(),
+    timeoutMs: Math.max(1000, Math.min(60000, toInt(cfg.timeoutMs, 10000)))
+  };
+}
+
+async function forwardFeedbackToCloud(app, content, source) {
+  const { endpoint, timeoutMs } = feedbackSettings(app);
   if (!endpoint) return { configured: false, ok: true };
-  const timeoutMs = Math.max(1000, Math.min(60000, toInt(cfg.timeoutMs, 10000)));
   try {
     const r = await fetch(endpoint, {
       method: 'POST',
@@ -707,6 +714,39 @@ async function forwardFeedbackToCloud(app, content, source) {
     return { configured: true, ok: false, error: String(msg) };
   } catch (e) {
     return { configured: true, ok: false, error: String((e && e.message) || e) };
+  }
+}
+
+function feedbackAdminBase(endpoint) {
+  try {
+    const u = new URL(endpoint);
+    u.search = ''; u.hash = '';
+    u.pathname = u.pathname.replace(/\/(?:api\/)?feedback\/?$/i, '') || '/';
+    return u.toString().replace(/\/+$/, '');
+  } catch (e) { return ''; }
+}
+
+/** 本地管理员页面 → CloudRun /feedback/admin/*（口令只在本地服务端，绝不下发到浏览器）。 */
+async function feedbackAdminCall(app, method, action, body, queryString) {
+  const s = feedbackSettings(app);
+  if (!s.endpoint) return { status: 503, json: { ok: false, error: '未配置 feedback.endpoint，反馈管理后台不可用' } };
+  if (!s.adminToken) return { status: 503, json: { ok: false, error: '未配置反馈管理口令：请在 config.local.json 的 feedback.adminToken 填入云托管 FEEDBACK_ADMIN_TOKEN 的值并重启服务' } };
+  const base = feedbackAdminBase(s.endpoint);
+  if (!base) return { status: 500, json: { ok: false, error: 'feedback.endpoint 不是合法 URL' } };
+  const url = base + '/feedback/admin/' + action + (queryString ? ('?' + queryString) : '');
+  try {
+    const r = await fetch(url, {
+      method,
+      headers: Object.assign({ Authorization: 'Bearer ' + s.adminToken }, body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(s.timeoutMs)
+    });
+    let j = null;
+    try { j = await r.json(); } catch (e) { j = null; }
+    if (!j || typeof j !== 'object') return { status: 502, json: { ok: false, error: '反馈管理服务返回无效响应（HTTP ' + r.status + '）' } };
+    return { status: r.status, json: j };
+  } catch (e) {
+    return { status: 502, json: { ok: false, error: '反馈管理服务连接失败：' + String((e && e.message) || e) } };
   }
 }
 
@@ -1997,6 +2037,25 @@ async function handle(req, res, app, urlObj) {
       const row = { id: newId(), content, source, created_at: nowStr() };
       await app.store.append('feedback', [row]);
       return ok(res, row);
+    }
+
+    // 反馈管理后台：本地页面走这几个代理接口（口令仅保存在服务端 config.local.json）。
+    if (pathname === '/api/feedback/admin/list' && method === 'GET') {
+      const r = await feedbackAdminCall(app, 'GET', 'list', undefined, urlObj.searchParams.toString());
+      if (!r.json || r.json.ok !== true) return fail(res, (r.json && r.json.error) || '反馈管理服务暂时不可用', r.status || 502);
+      return ok(res, r.json.data);
+    }
+    if (pathname === '/api/feedback/admin/update' && method === 'POST') {
+      const b = await readBody(req, 64 * 1024);
+      const r = await feedbackAdminCall(app, 'POST', 'update', b);
+      if (!r.json || r.json.ok !== true) return fail(res, (r.json && r.json.error) || '反馈管理服务暂时不可用', r.status || 502);
+      return ok(res, r.json.data);
+    }
+    if (pathname === '/api/feedback/admin/delete' && method === 'POST') {
+      const b = await readBody(req, 64 * 1024);
+      const r = await feedbackAdminCall(app, 'POST', 'delete', b);
+      if (!r.json || r.json.ok !== true) return fail(res, (r.json && r.json.error) || '反馈管理服务暂时不可用', r.status || 502);
+      return ok(res, r.json.data);
     }
 
     // ============ 数据管理 ============

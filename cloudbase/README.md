@@ -14,6 +14,20 @@
 - **当前状态（2026-12-21 23:17）**：已在控制台「API Key 设置」中选用服务端 API Key（`CLOUDBASE_APIKEY`）；部署版本 **003** 成功；`POST /feedback` 200 且写入 `feedback` 集合。仓库 `config.default.json` 的 `feedback.endpoint` 已设为 `https://projennial-backend-247789-8-1329978361.sh.run.tcloudbase.com/feedback`；`PM_FEEDBACK_ENDPOINT`（优先级最高）或 `config.local.json` 的 feedback 仍可覆盖。
 - 该 API Key 为 180 天（2027-06-19 失效）；到期前在「环境管理 → API Key 配置」重新创建，然后到云托管服务配置的「API Key 设置」改选即可。未写入仓库。
 
+## 反馈管理后台（`/admin/feedback`）
+
+- 启动本地 Projennial 后打开 **`http://127.0.0.1:8787/admin/feedback`**（或从「反馈」视图右上角「反馈管理台 ↗」进入）。这是一个独立页面：状态统计、全文搜索、来源/优先级/状态筛选、详情抽屉（改状态、优先级、标签、内部备注）、批量状态/删除、CSV 导出。
+- 页面只调用本地 `/api/feedback/admin/list|update|delete` 代理；代理用 `config.local.json` 的 `feedback.adminToken`（与云托管环境变量 `FEEDBACK_ADMIN_TOKEN` 同值）向云托管发 `Authorization: Bearer …`。**口令只在本地服务端读取，不会下发到浏览器，也不入库**。
+- 云托管管理接口：`GET /feedback/admin/list`、`POST /feedback/admin/update`、`POST /feedback/admin/delete`（`ids` 最多 100）。未设置 `FEEDBACK_ADMIN_TOKEN` 时这些路径返回 404，口令错误返回 401。
+- 后台字段（老记录默认值）：`status`（`new` / `doing` / `done` / `ignored`）、`priority`（`p0` / `p1` / `p2` / `p3` / 空）、`admin_note`（≤4000 字）、`tags`（≤12 个字符串）、`updated_at` / `updated_at_ms`。`content` / `source` / `created_at` 不可改。
+- 在云托管 → 服务配置 → 环境变量新增 `FEEDBACK_ADMIN_TOKEN`（随机长字符串）并保存，然后在本地（gitignored）配置：
+
+  ```json
+  { "feedback": { "adminToken": "<与云托管 FEEDBACK_ADMIN_TOKEN 相同的值>" } }
+  ```
+
+  保存后重启/刷新服务即可。`PM_FEEDBACK_ADMIN_TOKEN` 环境变量可临时覆盖本地配置。
+
 > 下面是路线 A（CloudBase HTTP 云函数，端口 9000，原批准时的方案）的部署手册；CloudRun 路线复用同一份 `cloudbase/feedback-http/index.js`。
 
 ## 架构

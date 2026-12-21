@@ -489,6 +489,20 @@ async function createServer(opts = {}) {
         return;
       }
 
+      // 反馈管理台（独立页面，不经过前端 SPA）
+      if (pathname === '/admin/feedback' || pathname === '/admin/feedback/' || pathname === '/admin') {
+        try {
+          const html = await fsp.readFile(path.join(WEB_DIR, 'feedback-admin.html'), 'utf8');
+          res.writeHead(200, { 'Content-Type': MIME['.html'] || 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+          res.end(html);
+          log(`${req.method} ${pathname} 200 ${Date.now() - t0}ms`);
+        } catch (e) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Not Found');
+        }
+        return;
+      }
+
       // 静态文件
       let rel = pathname === '/' ? '/index.html' : pathname;
       if (rel.includes('..')) { res.writeHead(403); res.end('Forbidden'); return; }

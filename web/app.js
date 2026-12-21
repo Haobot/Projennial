@@ -1632,11 +1632,11 @@
 
     let html = '<div class="page-head"><div>' +
       '<div class="page-title">用户反馈</div>' +
-      '<div class="page-sub">写下使用建议：提交后保存在本机反馈收件箱，在下方列表查看提交时间与内容</div>' +
-      '</div></div>';
+      '<div class="page-sub">写下使用建议：提交后会送到 CloudBase 反馈收件箱，并同时记到本机 data/feedback.csv</div>' +
+      '</div><div class="head-actions"><a class="btn btn-sm" href="/admin/feedback" target="_blank" rel="noopener">' + icon('list', 15) + ' 反馈管理台 ↗</a></div></div>';
 
     html += '<div class="glass set-group"><div class="set-title">' + icon('feedback', 17) + '写一条反馈</div>' +
-      '<div class="set-desc">可以是使用中遇到的问题、希望新增的能力，或任何建议。反馈只保存在本机的 data/feedback.csv，不会上传到外部服务。</div>' +
+      '<div class="set-desc">可以是使用中遇到的问题、希望新增的能力，或任何建议。提交后会写入 CloudBase feedback 集合（管理员可在上方「反馈管理台」跟进），并同时存一份到本机 data/feedback.csv。</div>' +
       '<div class="field"><label class="field-label" for="fbContent">反馈内容</label>' +
       '<textarea class="textarea" id="fbContent" maxlength="2000" rows="5" placeholder="写下你的使用建议…">' +
       '\n' + esc(draft) + '</textarea>' +
@@ -1650,7 +1650,7 @@
 
     html += '<div class="glass set-group"><div class="set-title">' + icon('list', 17) + '已提交的反馈' +
       '<span class="pill" style="margin-left:6px">' + items.length + '</span></div>' +
-      '<div class="set-desc">按提交时间倒序排列，最新提交的在最前。数据来自本机 GET /api/feedback。</div>';
+      '<div class="set-desc">按提交时间倒序排列，最新提交的在最前。这里显示本机 data/feedback.csv 的副本（完整反馈与管理操作在反馈管理台）。</div>';
     if (!items.length) {
       html += '<div class="empty">' + icon('feedback', 30) +
         '<div class="empty-text">还没有提交过反馈</div><div class="hint">在上面的输入框写下第一条建议。</div></div>';

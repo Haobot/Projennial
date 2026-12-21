@@ -25,10 +25,15 @@ const crypto = require('node:crypto');
 
 const MAX_CONTENT = 2000;
 const MAX_BODY_BYTES = 32 * 1024;
-const MAX_LIST_LIMIT = 200;
+const MAX_LIST_LIMIT = 500;
 const DEFAULT_COLLECTION = 'feedback';
 const RATE_WINDOW_MS = 60 * 1000;
 const RATE_MAX = 20;
+const ADMIN_STATUSES = ['new', 'doing', 'done', 'ignored'];
+const ADMIN_PRIORITIES = ['p0', 'p1', 'p2', 'p3'];
+const MAX_ADMIN_NOTE = 4000;
+const MAX_TAGS = 12;
+const MAX_ADMIN_BATCH = 100;
 
 const COMMON_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -94,8 +99,69 @@ function timingSafeEqualText(a, b) {
   return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);
 }
 
-function isListPath(p) { return p === '/list' || p === '/feedback/list' || p === '/api/feedback/list'; }
+function isListPath(p) { return p === '/list' || p === '/feedback/list' || p === '/api/feedback/list' || p === '/feedback/admin/list'; }
 function isSubmitPath(p) { return p === '/' || p === '/feedback' || p === '/api/feedback' || p.endsWith('/feedback'); }
+function isAdminActionPath(p) { return p === '/feedback/admin/update' || p === '/feedback/admin/delete'; }
+
+function firstDoc(r) {
+  if (!r) return null;
+  if (Array.isArray(r.data)) return r.data[0] || null;
+  return r.data && typeof r.data === 'object' ? r.data : null;
+}
+
+/** 后台返回时补齐默认值：老记录没有 status / priority / admin_note / tags。 */
+function normalizeAdminItem(x) {
+  const rec = x || {};
+  return {
+    id: String(rec._id || rec.id || ''),
+    content: String(rec.content || ''),
+    source: rec.source === 'dsh' ? 'dsh' : 'web',
+    created_at: String(rec.created_at || ''),
+    created_at_ms: Number(rec.created_at_ms) || 0,
+    status: ADMIN_STATUSES.includes(rec.status) ? rec.status : 'new',
+    priority: ADMIN_PRIORITIES.includes(rec.priority) ? rec.priority : '',
+    admin_note: String(rec.admin_note || ''),
+    tags: Array.isArray(rec.tags) ? rec.tags.filter((t) => typeof t === 'string' && t.trim()).map((t) => t.trim()).slice(0, MAX_TAGS) : [],
+    updated_at: String(rec.updated_at || ''),
+    updated_at_ms: Number(rec.updated_at_ms) || 0
+  };
+}
+
+/** 只接受后台可改字段（不碰 content / source / created_at），并校验取值。 */
+function normalizeAdminPatch(body, at) {
+  const patch = {};
+  if (Object.prototype.hasOwnProperty.call(body, 'status')) {
+    if (!ADMIN_STATUSES.includes(body.status)) return { error: 'status 不合法（new / doing / done / ignored）' };
+    patch.status = body.status;
+  }
+  if (Object.prototype.hasOwnProperty.call(body, 'priority')) {
+    if (body.priority !== '' && !ADMIN_PRIORITIES.includes(body.priority)) return { error: 'priority 不合法（p0 / p1 / p2 / p3 / 空字符串）' };
+    patch.priority = body.priority;
+  }
+  if (Object.prototype.hasOwnProperty.call(body, 'admin_note')) {
+    if (body.admin_note !== null && body.admin_note !== undefined && typeof body.admin_note !== 'string') return { error: 'admin_note 必须是字符串' };
+    const note = String(body.admin_note == null ? '' : body.admin_note).trim();
+    if (note.length > MAX_ADMIN_NOTE) return { error: 'admin_note 不能超过 ' + MAX_ADMIN_NOTE + ' 个字符' };
+    patch.admin_note = note;
+  }
+  if (Object.prototype.hasOwnProperty.call(body, 'tags')) {
+    if (body.tags !== null && body.tags !== undefined && !Array.isArray(body.tags)) return { error: 'tags 必须是字符串数组' };
+    const tags = [];
+    for (const raw of (body.tags || [])) {
+      if (typeof raw !== 'string') return { error: 'tags 必须是字符串数组' };
+      const t = raw.trim();
+      if (!t) continue;
+      if (t.length > 24) return { error: '单个 tag 不能超过 24 个字符' };
+      if (!tags.includes(t)) tags.push(t);
+    }
+    if (tags.length > MAX_TAGS) return { error: 'tags 最多 ' + MAX_TAGS + ' 个' };
+    patch.tags = tags;
+  }
+  if (!Object.keys(patch).length) return { error: '没有可更新的字段（status / priority / admin_note / tags）' };
+  patch.updated_at = cnTime(at);
+  patch.updated_at_ms = at.getTime();
+  return { patch };
+}
 
 /**
  * 创建请求处理器（测试可注入 db / now / adminToken；生产用环境变量）。
@@ -173,26 +239,68 @@ function createHandler(options) {
       return json(res, 200, { ok: true, data: { service: 'projennial-feedback', time: cnTime(new Date()) } });
     }
 
-    // 管理列表（只读；必须带口令，否则视为不存在）
-    if (isListPath(pathname)) {
-      if (method !== 'GET') return json(res, 405, { ok: false, error: '不支持的请求方法' }, { Allow: 'GET, OPTIONS' });
+    // 管理接口统一鉴权：未配置口令 → 视为不存在（404）；口令错 → 401。
+    if (isListPath(pathname) || isAdminActionPath(pathname)) {
       if (!adminToken) return json(res, 404, { ok: false, error: '接口不存在：' + pathname });
       if (!isAdmin(req)) return json(res, 401, { ok: false, error: '需要管理员口令' }, { 'WWW-Authenticate': 'Bearer' });
+    }
+
+    // 管理列表（含后台需要的 status / priority / admin_note / tags）
+    if (isListPath(pathname)) {
+      if (method !== 'GET') return json(res, 405, { ok: false, error: '不支持的请求方法' }, { Allow: 'GET, OPTIONS' });
       try {
         let limit = parseInt(url.searchParams.get('limit') || '', 10);
         if (!Number.isFinite(limit) || limit <= 0) limit = 100;
         limit = Math.min(MAX_LIST_LIMIT, limit);
         const r = await getDb().collection(collectionName).orderBy('created_at_ms', 'desc').limit(limit).get();
         const rows = Array.isArray(r && r.data) ? r.data : [];
-        const items = rows.map((x) => ({
-          id: String(x._id || x.id || ''),
-          content: String(x.content || ''),
-          source: x.source === 'dsh' ? 'dsh' : 'web',
-          created_at: String(x.created_at || ''),
-          created_at_ms: x.created_at_ms || 0
-        }));
+        const items = rows.map(normalizeAdminItem);
         return json(res, 200, { ok: true, data: { items, total: items.length } });
       } catch (e) { return handleError(res, e, 'list'); }
+    }
+
+    // 后台：更新状态 / 优先级 / 内部备注 / 标签（只允许白名单字段）
+    if (pathname === '/feedback/admin/update') {
+      if (method !== 'POST') return json(res, 405, { ok: false, error: '不支持的请求方法' }, { Allow: 'POST, OPTIONS' });
+      let body;
+      try { body = await readJsonBody(req); } catch (e) { return json(res, e.statusCode || 400, { ok: false, error: e.message || '请求体无效' }); }
+      const id = typeof body.id === 'string' ? body.id.trim() : '';
+      if (!id) return json(res, 400, { ok: false, error: '缺少反馈 id' });
+      const at = now();
+      const np = normalizeAdminPatch(body, at);
+      if (np.error) return json(res, 400, { ok: false, error: np.error });
+      try {
+        const col = getDb().collection(collectionName);
+        const before = firstDoc(await col.doc(id).get());
+        if (!before) return json(res, 404, { ok: false, error: '反馈不存在' });
+        await col.doc(id).update(np.patch);
+        const after = firstDoc(await col.doc(id).get()) || Object.assign({}, before, np.patch);
+        return json(res, 200, { ok: true, data: normalizeAdminItem(after) });
+      } catch (e) { return handleError(res, e, 'admin-update'); }
+    }
+
+    // 后台：批量删除反馈（ids 最多 100 个；不存在的 id 不计入 deleted）
+    if (pathname === '/feedback/admin/delete') {
+      if (method !== 'POST') return json(res, 405, { ok: false, error: '不支持的请求方法' }, { Allow: 'POST, OPTIONS' });
+      let body;
+      try { body = await readJsonBody(req); } catch (e) { return json(res, e.statusCode || 400, { ok: false, error: e.message || '请求体无效' }); }
+      const raw = Array.isArray(body.ids) ? body.ids : (body.id ? [body.id] : []);
+      const ids = Array.from(new Set(raw.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim())));
+      if (!ids.length) return json(res, 400, { ok: false, error: '缺少要删除的反馈 id' });
+      if (ids.length > MAX_ADMIN_BATCH) return json(res, 400, { ok: false, error: '一次最多删除 ' + MAX_ADMIN_BATCH + ' 条' });
+      try {
+        const col = getDb().collection(collectionName);
+        let deleted = 0;
+        const failed = [];
+        for (const id of ids) {
+          try {
+            const rr = await col.doc(id).remove();
+            const n = Number(rr && rr.deleted);
+            deleted += Number.isFinite(n) ? n : 1;
+          } catch (e) { failed.push(id); }
+        }
+        return json(res, 200, { ok: true, data: { requested: ids.length, deleted, failed } });
+      } catch (e) { return handleError(res, e, 'admin-delete'); }
     }
 
     // 提交反馈（公开、匿名）

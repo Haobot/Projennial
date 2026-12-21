@@ -44,6 +44,26 @@ function makeFakeDb() {
           let list = rows.slice();
           if (api._field) list.sort((a, b) => api._dir === 'desc' ? (b[api._field] - a[api._field]) : (a[api._field] - b[api._field]));
           return Promise.resolve({ data: list.slice(0, api._limit || 1000) });
+        },
+        doc(id) {
+          return {
+            get() {
+              const row = rows.find((r) => r._id === id);
+              return Promise.resolve({ data: row ? [row] : [] });
+            },
+            update(patch) {
+              const row = rows.find((r) => r._id === id);
+              if (!row) return Promise.reject(new Error('doc not found'));
+              Object.assign(row, patch);
+              return Promise.resolve({ updated: 1 });
+            },
+            remove() {
+              const i = rows.findIndex((r) => r._id === id);
+              if (i < 0) return Promise.resolve({ deleted: 0 });
+              rows.splice(i, 1);
+              return Promise.resolve({ deleted: 1 });
+            }
+          };
         }
       };
       return api;
@@ -139,11 +159,56 @@ function listen(handler) {
   r = await request(port, 'GET', '/feedback/list?limit=1', undefined, { Authorization: 'Bearer s3cret-token' });
   check('管理列表 ?limit=1 生效', r.status === 200 && r.body.data.items.length === 1 && r.body.data.items[0].content === '网关根路径也能提交', r.text.slice(0, 200));
 
+  // 管理后台：字段默认值 / 更新 / 校验 / 删除（共用上面的假数据库与管理员口令）
+  const AUTH = { Authorization: 'Bearer s3cret-token' };
+  r = await request(port, 'GET', '/feedback/admin/list', undefined, AUTH);
+  check('admin/list 返回后台字段默认值（status=new / priority 空 / tags=[] / admin_note 空）',
+    r.status === 200 && r.body.ok === true && r.body.data.total === 3 &&
+    r.body.data.items.every((x) => x.status === 'new' && x.priority === '' && x.admin_note === '' && Array.isArray(x.tags) && x.tags.length === 0), r.text.slice(0, 300));
+
+  r = await request(port, 'POST', '/feedback/admin/update', { id: 'fb1', status: 'doing' });
+  check('admin/update 不带管理员口令 → 401', r.status === 401 && r.body.ok === false, r.text.slice(0, 200));
+
+  r = await request(port, 'POST', '/feedback/admin/update', { id: 'fb1', status: 'doing', priority: 'p1', admin_note: '  已复现，准备排期  ', tags: [' 导出 ', '导出', ' UI '] }, AUTH);
+  check('admin/update 更新 status / priority / admin_note / tags 并 trim、去重',
+    r.status === 200 && r.body.ok === true && r.body.data.status === 'doing' && r.body.data.priority === 'p1' &&
+    r.body.data.admin_note === '已复现，准备排期' && JSON.stringify(r.body.data.tags) === JSON.stringify(['导出', 'UI']) && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(String(r.body.data.updated_at)), r.text.slice(0, 400));
+  check('admin/update 已写进假数据库（status=doing）', fake.rows.find((x) => x._id === 'fb1').status === 'doing', JSON.stringify(fake.rows[0]).slice(0, 200));
+
+  r = await request(port, 'POST', '/feedback/admin/update', { id: 'fb1', content: 'hacked', created_at: 'x', status: 'done' }, AUTH);
+  const fb1After = fake.rows.find((x) => x._id === 'fb1');
+  check('admin/update 只改白名单字段（content / created_at 不变）',
+    r.status === 200 && fb1After.content === '建议增加一个导出按钮' && fb1After.created_at === '2026-12-21 18:00:00' && fb1After.status === 'done', JSON.stringify(fb1After).slice(0, 300));
+
+  r = await request(port, 'POST', '/feedback/admin/update', { id: 'fb1', status: 'bogus' }, AUTH);
+  check('admin/update 非法 status → 400', r.status === 400 && r.body.ok === false, r.text.slice(0, 200));
+  r = await request(port, 'POST', '/feedback/admin/update', { id: 'fb1', priority: 'urgent' }, AUTH);
+  check('admin/update 非法 priority → 400', r.status === 400 && r.body.ok === false, r.text.slice(0, 200));
+  r = await request(port, 'POST', '/feedback/admin/update', { id: 'fb1' }, AUTH);
+  check('admin/update 没有可更新字段 → 400', r.status === 400 && r.body.ok === false, r.text.slice(0, 200));
+  r = await request(port, 'POST', '/feedback/admin/update', { status: 'doing' }, AUTH);
+  check('admin/update 缺 id → 400', r.status === 400 && r.body.ok === false, r.text.slice(0, 200));
+  r = await request(port, 'POST', '/feedback/admin/update', { id: 'not-exist', status: 'doing' }, AUTH);
+  check('admin/update 不存在的反馈 → 404', r.status === 404 && r.body.ok === false, r.text.slice(0, 200));
+
+  r = await request(port, 'POST', '/feedback/admin/delete', { ids: ['fb1'] });
+  check('admin/delete 不带管理员口令 → 401', r.status === 401 && r.body.ok === false, r.text.slice(0, 200));
+  r = await request(port, 'POST', '/feedback/admin/delete', { ids: [] }, AUTH);
+  check('admin/delete 缺 ids → 400', r.status === 400 && r.body.ok === false, r.text.slice(0, 200));
+  r = await request(port, 'POST', '/feedback/admin/delete', { ids: ['fb1'] }, AUTH);
+  check('admin/delete 单条 → 200 deleted=1 且从假 DB 删掉', r.status === 200 && r.body.ok === true && r.body.data.deleted === 1 && !fake.rows.some((x) => x._id === 'fb1'), r.text.slice(0, 200));
+  r = await request(port, 'POST', '/feedback/admin/delete', { ids: ['fb2', 'fb3', 'not-exist'] }, AUTH);
+  check('admin/delete 批量 → 200 且实际删除 2 条、不存在的 id 不计入', r.status === 200 && r.body.ok === true && r.body.data.deleted === 2 && fake.rows.length === 0, r.text.slice(0, 200));
+  r = await request(port, 'GET', '/feedback/admin/list', undefined, AUTH);
+  check('管理员列表在删除后为空（total=0）', r.status === 200 && r.body.data.total === 0, r.text.slice(0, 200));
+
   // 没有配置管理口令时，管理列表应视为不存在（404），不泄露接口
   const noAdminFake = makeFakeDb();
   const noAdmin = await listen(createHandler({ db: noAdminFake.db, adminToken: '' }));
   r = await request(noAdmin.port, 'GET', '/feedback/list', undefined, { Authorization: 'Bearer anything' });
   check('未设 FEEDBACK_ADMIN_TOKEN 时 /feedback/list 返回 404', r.status === 404, r.text.slice(0, 200));
+  r = await request(noAdmin.port, 'POST', '/feedback/admin/update', { id: 'fb1', status: 'doing' }, { Authorization: 'Bearer anything' });
+  check('未设 FEEDBACK_ADMIN_TOKEN 时 /feedback/admin/update 也 404', r.status === 404, r.text.slice(0, 200));
   await new Promise((res) => noAdmin.srv.close(res));
 
   // 单实例 IP 限流：每窗口 2 条 → 第 3 条 429

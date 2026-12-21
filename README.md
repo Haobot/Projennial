@@ -282,6 +282,7 @@ dsh web               # 重启 dsh；重启后**侧栏底部**会出现 Projenni
 - 服务端 `POST /api/feedback`（`content` 1–2000 字，空 / 超长 400 明确报错）与 `GET /api/feedback`（倒序，含时间与内容）；导出 / 导入包含该表。
 - DSH 抽屉顶栏新增「反馈建议」按钮 → 内嵌页切到反馈视图；在反馈输入框里打字时，抽屉同样不会自动隐藏。
 - **可选 CloudBase 公网收集**：配置 `config.default.json` 的 `feedback.endpoint`（或 `config.local.json` / 环境变量 `PM_FEEDBACK_ENDPOINT`）为 CloudBase HTTP 云函数地址后，提交会先送云数据库 `feedback` 集合，成功后再写本机 `feedback.csv`；失败 502 + 明确错误并保留输入。部署步骤见 [`cloudbase/README.md`](cloudbase/README.md)。未配置时保持本机收件箱。**2026-12-21 已上线默认云收集**：`config.default.json` 的 endpoint 指向 CloudRun `projennial-backend`（003，公网提交验收通过）。
+- **反馈管理台**：启动本地服务后打开 `/admin/feedback`：状态统计、全文搜索、来源/优先级/状态筛选、详情抽屉内修改状态/优先级/标签/内部备注、批量操作与 CSV 导出。管理口令只保存在本地 `config.local.json` 的 `feedback.adminToken`（与云托管 `FEEDBACK_ADMIN_TOKEN` 相同，不下发到浏览器）；反馈页右上角有「反馈管理台 ↗」入口。
 
 
 ### 11. 远期规划（本期未实现）
