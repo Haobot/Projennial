@@ -6,7 +6,7 @@
 ## 当前部署：CloudRun 云托管（GitHub main 自动部署）
 
 - 仓库根 **`Dockerfile`** 只打包 `cloudbase/feedback-http`：`node:24-slim` → `npm ci --omit=dev` → `node index.js`；`ENV FEEDBACK_PORT=80`，与云托管服务配置的端口 **80** 一致；`ENV TCB_ENV=vibesounds-d7gchju7g350a512b`。
-- **鉴权**：云托管里 `@cloudbase/js-sdk` 自动读取环境临时凭证（不需要 `CLOUDBASE_APIKEY`）；HTTP 云函数才需要在控制台开 API Key 设置。
+- **鉴权（实测修正）**：CloudRun 容器**不会**自动带 CloudBase 凭证（002 部署日志 `MISSING_CREDENTIALS`）。请在「环境管理 → API Key 配置 → 服务端 API Key」创建一个服务端 API Key，并把它加为云托管服务的环境变量 `CLOUDBASE_APIKEY`；代码的 `getDb()` 会自动读取它传给 SDK。（HTTP 云函数的 API Key 设置同理。）
 - `.dockerignore` 排除了 `dist/`（1.5GB）、`node_modules/` 等，只把 Dockerfile 与 `cloudbase/feedback-http/` 送进构建。
 - 云托管服务：`projennial-backend`；环境：`vibesounds-d7gchju7g350a512b`；默认域名 `https://projennial-backend-247789-8-1329978361.sh.run.tcloudbase.com`；端口 80；容器规格 0.5 核 1G。
 - **建集合**：云开发控制台 → 文档型数据库 → 新建集合 `feedback`（权限「所有用户不可读写」）；建议建 `created_at_ms` 降序索引。还没有集合时提交会 500。
