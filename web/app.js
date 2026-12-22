@@ -802,7 +802,21 @@
   function syncNavOrderUi() {
     document.body.classList.toggle('nav-ordering', !!state.navOrderEditing);
     const b2 = $('#btnNavOrder2');
-    if (b2) b2.innerHTML = icon(state.navOrderEditing ? 'check' : 'list', 15) + (state.navOrderEditing ? ' 完成排序' : ' 调整标签顺序');
+    if (b2) {
+      const editing = !!state.navOrderEditing;
+      const label = editing ? '完成排序' : '调整标签顺序';
+      b2.classList.toggle('btn-icon', !editing);
+      b2.innerHTML = icon(editing ? 'check' : 'list', 15) + (editing ? ' 完成排序' : '');
+      b2.title = label;
+      b2.setAttribute('aria-label', label);
+    }
+  }
+  /** 设置页排序入口：默认仅是图标（悬停 title 显示「调整标签顺序」），排序模式才显示「完成排序」文字 */
+  function navOrder2BtnHtml() {
+    const editing = !!state.navOrderEditing;
+    const label = editing ? '完成排序' : '调整标签顺序';
+    return '<button class="btn ' + (editing ? 'btn-sm' : 'btn-icon btn-sm') + '" id="btnNavOrder2" type="button" title="' + label + '" aria-label="' + label + '">' +
+      icon(editing ? 'check' : 'list', 15) + (editing ? ' 完成排序' : '') + '</button>';
   }
   function setNavOrderEditing(on) {
     on = !!on;
@@ -3214,7 +3228,7 @@
     // 导航标签
     html += '<div class="glass set-group"><div class="set-title">' + icon('list', 17) + '导航标签</div>' +
       '<div class="set-desc">开启排序模式后，按住标签上的把手拖动即可调整顺序，点「完成」回到锁定状态。顺序自动保存在服务端设置中，刷新或重新打开控制台后保持。第 1 位栏目是打开控制台时的默认首页，未保存过顺序时默认打开总览。</div>' +
-      '<div class="row-wrap"><button class="btn btn-sm" id="btnNavOrder2" type="button">' + icon(state.navOrderEditing ? 'check' : 'list', 15) + (state.navOrderEditing ? ' 完成排序' : ' 调整标签顺序') + '</button></div></div>';
+      '<div class="row-wrap">' + navOrder2BtnHtml() + '</div></div>';
 
     // 扫描
     html += '<div class="glass set-group"><div class="set-title">' + icon('scan', 17) + '自动扫描</div>' +

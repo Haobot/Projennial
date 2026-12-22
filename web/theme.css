@@ -369,9 +369,9 @@ body { position: relative; }
 .sidebar-foot { margin-top: auto; padding-top: 14px; }
 
 .nav-order-btn {
-  display: flex; align-items: center; gap: 8px;
-  width: 100%; margin-bottom: 8px;
-  padding: 8px 10px;
+  display: flex; align-items: center; justify-content: center;
+  width: 36px; height: 36px; margin-bottom: 8px;
+  padding: 0;
   border: 1px dashed var(--glass-brd);
   border-radius: 10px;
   background: transparent;
