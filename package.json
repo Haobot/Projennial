@@ -19,6 +19,7 @@
     "test:cloudbase": "node tests/cloudbase-feedback-function.js",
     "test:copy-prompt": "node tests/copy-prompt-e2e.js",
     "test:brand": "node tests/brand-check.js",
+    "test:gear": "node tests/settings-gear-icon.js",
     "test:site": "node tests/site-check.js",
     "dsh:sync": "node tools/sync-dsh-plugin.js",
     "desktop": "electron .",
