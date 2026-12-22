@@ -806,17 +806,18 @@
       const editing = !!state.navOrderEditing;
       const label = editing ? '完成排序' : '调整标签顺序';
       b2.classList.toggle('btn-icon', !editing);
-      b2.innerHTML = icon(editing ? 'check' : 'list', 15) + (editing ? ' 完成排序' : '');
-      b2.title = label;
+      b2.innerHTML = icon(editing ? 'check' : 'list', 15) +
+        (editing ? ' 完成排序' : '<span class="nav-order-label">调整标签顺序</span>');
+      b2.removeAttribute('title');
       b2.setAttribute('aria-label', label);
     }
   }
-  /** 设置页排序入口：默认仅是图标（悬停 title 显示「调整标签顺序」），排序模式才显示「完成排序」文字 */
+  /** 设置页排序入口：默认仅图标（悬停时在图标旁展开「调整标签顺序」文字），排序模式才显示「完成排序」文字 */
   function navOrder2BtnHtml() {
     const editing = !!state.navOrderEditing;
     const label = editing ? '完成排序' : '调整标签顺序';
-    return '<button class="btn ' + (editing ? 'btn-sm' : 'btn-icon btn-sm') + '" id="btnNavOrder2" type="button" title="' + label + '" aria-label="' + label + '">' +
-      icon(editing ? 'check' : 'list', 15) + (editing ? ' 完成排序' : '') + '</button>';
+    return '<button class="btn ' + (editing ? 'btn-sm' : 'btn-icon btn-sm') + '" id="btnNavOrder2" type="button" aria-label="' + label + '">' +
+      icon(editing ? 'check' : 'list', 15) + (editing ? ' 完成排序' : '<span class="nav-order-label">调整标签顺序</span>') + '</button>';
   }
   function setNavOrderEditing(on) {
     on = !!on;

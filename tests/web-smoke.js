@@ -1126,17 +1126,21 @@ async function waitFor(fn, ms) {
     check(kind + '：重复执行结果一致，无未处理异常', globalErrors.length === 0, globalErrors[0]);
   }
 
-  // ---------- 11. 「调整标签顺序」入口：默认仅图标，悬停 title 提示 ----------
-  console.log('\n── 11. 调整标签顺序入口：默认仅图标 + 悬停提示 ──');
+  // ---------- 11. 「调整标签顺序」入口：默认仅图标，悬停时图标旁展开文字 ----------
+  console.log('\n── 11. 调整标签顺序入口：默认仅图标 + 悬停图标旁展开文字 ──');
   {
     globalErrors.length = 0;
     const sideTag = (HTML_SRC.match(/<button[^>]*id="btnNavOrder"[^>]*>/) || [''])[0];
     const sideBody = (HTML_SRC.match(/<button[^>]*id="btnNavOrder"[^>]*>([\s\S]*?)<\/button>/) || ['', ''])[1];
-    check('侧栏入口默认仅图标：没有「调整标签顺序」常驻文字，title/aria-label 提供悬停说明',
-      !!sideTag && sideTag.includes('title="调整标签顺序"') && sideTag.includes('aria-label="调整标签顺序"')
-      && sideBody.includes('<svg') && !sideBody.includes('调整标签顺序'), sideTag + ' | ' + sideBody.slice(0, 120));
-    check('侧栏入口收起为 36px 图标按钮（.nav-order-btn 不再占满整行）',
-      /\.nav-order-btn\s*\{[^}]*width:\s*36px;[^}]*height:\s*36px;/.test(CSS_SRC));
+    check('侧栏入口默认仅图标：文字在 .nav-order-label 内（非 title 浮窗），aria-label 保留',
+      !!sideTag && !sideTag.includes('title=') && sideTag.includes('aria-label="调整标签顺序"')
+      && sideBody.includes('<svg') && sideBody.includes('<span class="nav-order-label">调整标签顺序</span>'),
+      sideTag + ' | ' + sideBody.slice(0, 160));
+    check('侧栏入口收起为 36px 图标按钮，悬停时展开整行并显示 .nav-order-label',
+      /\.nav-order-btn\s*\{[^}]*width:\s*36px;[^}]*height:\s*36px;/.test(CSS_SRC)
+      && /\.nav-order-btn\s+\.nav-order-label\s*\{[^}]*display:\s*none;/.test(CSS_SRC)
+      && /\.nav-order-btn:hover[^{]*\{[^}]*width:\s*100%;/.test(CSS_SRC)
+      && /\.nav-order-btn:hover\s+\.nav-order-label[^{]*\{[^}]*display:\s*inline;/.test(CSS_SRC));
 
     const env = makeEnv({ search: '?view=settings' });
     run(env);
@@ -1146,32 +1150,37 @@ async function waitFor(fn, ms) {
     const b2Html = (hostHtml.match(/<button[^>]*id="btnNavOrder2"[^>]*>[\s\S]*?<\/button>/) || [''])[0];
     const b2Tag = (b2Html.match(/^<button[^>]*>/) || [''])[0];
     const b2Inner = b2Html.replace(/^<button[^>]*>/, '').replace(/<\/button>$/, '');
-    check('设置页入口默认仅图标：btn-icon + title/aria-label「调整标签顺序」',
-      b2Tag.includes('btn-icon') && b2Tag.includes('title="调整标签顺序"') && b2Tag.includes('aria-label="调整标签顺序"')
-      && b2Inner.includes('<svg') && !b2Inner.includes('调整标签顺序'), b2Tag + ' | ' + b2Inner.slice(0, 120));
+    check('设置页入口默认仅图标：btn-icon + .nav-order-label，不使用 title 浮窗',
+      b2Tag.includes('btn-icon') && !b2Tag.includes('title=') && b2Tag.includes('aria-label="调整标签顺序"')
+      && b2Inner.includes('<svg') && b2Inner.includes('<span class="nav-order-label">调整标签顺序</span>'),
+      b2Tag + ' | ' + b2Inner.slice(0, 160));
+    check('设置页入口悬停样式：图标旁展开文字（btn-icon:hover 宽 auto + 显示 label）',
+      /#btnNavOrder2\.btn-icon\s+\.nav-order-label\s*\{[^}]*display:\s*none;/.test(CSS_SRC)
+      && /#btnNavOrder2\.btn-icon:hover[^{]*\{[^}]*width:\s*auto;/.test(CSS_SRC)
+      && /#btnNavOrder2\.btn-icon:hover\s+\.nav-order-label[^{]*\{[^}]*display:\s*inline;/.test(CSS_SRC));
 
     const b2 = env.registry.get('btnNavOrder2');
     const b2Target = () => ({ closest: (sel) => (sel === '#btnNavOrder2' ? b2 : null) });
     fire(env, 'click', { target: b2Target(), preventDefault() {} });
     await sleep(50);
     check('点击设置页图标仍可进入排序模式（body.nav-ordering）', env.document.body.classList.contains('nav-ordering'));
-    check('排序模式设置页按钮才显示「完成排序」文字，title 同步为「完成排序」',
-      b2.innerHTML.includes('完成排序') && !b2.classList.contains('btn-icon') && b2.title === '完成排序');
+    check('排序模式设置页按钮显示「完成排序」文字（无 btn-icon / nav-order-label）',
+      b2.innerHTML.includes('完成排序') && !b2.innerHTML.includes('nav-order-label') && !b2.classList.contains('btn-icon'));
     fire(env, 'click', { target: b2Target(), preventDefault() {} });
     await sleep(50);
-    check('再次点击「完成排序」退出模式：恢复纯图标与「调整标签顺序」悬停提示',
+    check('再次点击「完成排序」退出模式：恢复纯图标 + 悬停展开文字，不写 title',
       !env.document.body.classList.contains('nav-ordering') && b2.classList.contains('btn-icon')
-      && b2.innerHTML.includes('<svg') && !b2.innerHTML.includes('调整标签顺序') && b2.title === '调整标签顺序');
+      && b2.innerHTML.includes('<svg') && b2.innerHTML.includes('<span class="nav-order-label">调整标签顺序</span>')
+      && !b2.title);
 
     const sideBtn = env.registry.get('btnNavOrder');
     fire(env, 'click', { target: { closest: (sel) => (sel === '#btnNavOrder' ? sideBtn : null) }, preventDefault() {} });
     await sleep(50);
     check('点击侧栏图标仍可进入排序模式', env.document.body.classList.contains('nav-ordering'));
     check('从侧栏图标进入后设置页按钮同步为「完成排序」（btn-icon 已移除）',
-      b2.innerHTML.includes('完成排序') && !b2.classList.contains('btn-icon') && b2.title === '完成排序');
+      b2.innerHTML.includes('完成排序') && !b2.innerHTML.includes('nav-order-label') && !b2.classList.contains('btn-icon'));
     check('排序入口图标化后无未处理异常', globalErrors.length === 0, globalErrors[0]);
   }
-
   console.log('\n==============================================');
   console.log('通过 ' + pass + ' 项，失败 ' + fail + ' 项');
   if (failures.length) console.log('失败：\n  - ' + failures.join('\n  - '));

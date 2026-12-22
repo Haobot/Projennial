@@ -369,7 +369,7 @@ body { position: relative; }
 .sidebar-foot { margin-top: auto; padding-top: 14px; }
 
 .nav-order-btn {
-  display: flex; align-items: center; justify-content: center;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
   width: 36px; height: 36px; margin-bottom: 8px;
   padding: 0;
   border: 1px dashed var(--glass-brd);
@@ -378,10 +378,18 @@ body { position: relative; }
   color: var(--text-3);
   font-family: inherit; font-size: 12px;
   cursor: pointer;
+  white-space: nowrap;
   transition: all .16s ease;
 }
 .nav-order-btn:hover { background: var(--glass-bg-hover); color: var(--text-1); }
 .nav-order-btn svg { flex: 0 0 auto; }
+/* 默认只露图标；悬停 / 键盘聚焦时在图标旁展开「调整标签顺序」文字（不用 title 浮窗） */
+.nav-order-btn .nav-order-label { display: none; }
+.nav-order-btn:hover, .nav-order-btn:focus-visible { width: 100%; justify-content: flex-start; padding: 0 10px; }
+.nav-order-btn:hover .nav-order-label, .nav-order-btn:focus-visible .nav-order-label { display: inline; }
+#btnNavOrder2.btn-icon .nav-order-label { display: none; }
+#btnNavOrder2.btn-icon:hover, #btnNavOrder2.btn-icon:focus-visible { display: inline-flex; width: auto; padding: 0 12px; gap: 7px; }
+#btnNavOrder2.btn-icon:hover .nav-order-label, #btnNavOrder2.btn-icon:focus-visible .nav-order-label { display: inline; }
 
 /* 排序模式：原界面内拖动把手；平时把手隐藏、导航保持锁定 */
 .nav-order-tip {
