@@ -7,6 +7,8 @@
  * 路由（HTTP 网关把 URL 原样交给函数）：
  *   POST /feedback 或 /api/feedback （或网关根路径 /）  body { content, source? } → { ok:true, data:{id,content,source,created_at} }
  *   GET  /feedback/list （Authorization: Bearer <FEEDBACK_ADMIN_TOKEN>） → { ok:true, data:{items,total} }
+ *   GET  /admin → 开发者反馈管理台（静态登录页；所有数据仍需 Bearer 口令）
+ *   GET  /admin/admin.{css,js} · /admin/admin-theme.css · /admin/admin-icon.svg → 管理台静态资源
  *   GET  /health → { ok:true, data:{service,time} }
  *
  * 环境变量：
@@ -22,6 +24,8 @@
 
 const http = require('node:http');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const MAX_CONTENT = 2000;
 const MAX_BODY_BYTES = 32 * 1024;
@@ -34,6 +38,23 @@ const ADMIN_PRIORITIES = ['p0', 'p1', 'p2', 'p3'];
 const MAX_ADMIN_NOTE = 4000;
 const MAX_TAGS = 12;
 const MAX_ADMIN_BATCH = 100;
+
+// 公开托管的管理台静态壳：页面本身只有登录框；数据全部走 /feedback/admin/* 的 Bearer 鉴权。
+const ADMIN_ASSETS = {
+  '/admin': ['admin.html', 'text/html; charset=utf-8'],
+  '/admin/admin.css': ['admin.css', 'text/css; charset=utf-8'],
+  '/admin/admin-theme.css': ['admin-theme.css', 'text/css; charset=utf-8'],
+  '/admin/admin.js': ['admin.js', 'application/javascript; charset=utf-8'],
+  '/admin/admin-icon.svg': ['admin-icon.svg', 'image/svg+xml']
+};
+const ADMIN_SECURITY_HEADERS = {
+  'Cache-Control': 'no-store',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'X-Robots-Tag': 'noindex, nofollow',
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+};
 
 const COMMON_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -237,6 +258,21 @@ function createHandler(options) {
     // 健康检查
     if (method === 'GET' && (pathname === '/health' || pathname === '/')) {
       return json(res, 200, { ok: true, data: { service: 'projennial-feedback', time: cnTime(new Date()) } });
+    }
+
+    // 公开的开发者反馈管理台：只返回静态壳；登录与所有数据读写都依赖 Bearer 管理口令。
+    if (method === 'GET' && ADMIN_ASSETS[pathname]) {
+      const asset = ADMIN_ASSETS[pathname];
+      try {
+        const body = fs.readFileSync(path.join(__dirname, asset[0]));
+        res.writeHead(200, Object.assign({}, ADMIN_SECURITY_HEADERS, { 'Content-Type': asset[1] }));
+        res.end(body);
+      } catch (e) {
+        console.error('[projennial-feedback] admin-asset: ' + String((e && e.stack) || e));
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Not Found');
+      }
+      return;
     }
 
     // 管理接口统一鉴权：未配置口令 → 视为不存在（404）；口令错 → 401。

@@ -34,7 +34,7 @@
   },
   "feedback": {
     "endpoint": "https://projennial-backend-247789-8-1329978361.sh.run.tcloudbase.com/feedback",
-    "timeoutMs": 10000
+    "timeoutMs": 30000
   },
   "note": "本文件为默认配置，入库。敏感项（API Key 等）请写入 config.local.json，该文件已被 .gitignore 忽略。"
 }

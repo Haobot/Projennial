@@ -39,8 +39,6 @@ jobs:
         run: node tests/inspiration-unit.js
       - name: Run CloudBase feedback function tests
         run: node tests/cloudbase-feedback-function.js
-      - name: Run feedback admin page smoke test
-        run: node tests/feedback-admin-page.js
       - name: Run web smoke test
         run: node tests/web-smoke.js
       - name: Run memory smoke test

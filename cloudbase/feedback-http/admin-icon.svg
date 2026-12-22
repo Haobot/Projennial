@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Projennial · 年轮">
+  <defs>
+    <radialGradient id="bg" cx="26%" cy="18%" r="105%">
+      <stop offset="0" stop-color="#184A3C"/>
+      <stop offset="0.58" stop-color="#123C32"/>
+      <stop offset="1" stop-color="#0E2A24"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="116.0" fill="url(#bg)"/>
+  <g fill="none" stroke-linecap="round">
+    <circle cx="264.4" cy="249.0" r="128.3" stroke="#F4ECD8" stroke-width="23.5"/>
+    <circle cx="264.4" cy="249.0" r="83.3" stroke="#A9C685" stroke-width="19.7"/>
+    <circle cx="264.4" cy="249.0" r="44.9" stroke="#D9A953" stroke-width="16.5"/>
+  </g>
+  <circle cx="264.4" cy="249.0" r="16.5" fill="#F4ECD8"/>
+  <path d="M128.5 122.0V398.0" fill="none" stroke="#F4ECD8" stroke-width="41.0" stroke-linecap="round"/>
+</svg>

@@ -118,6 +118,19 @@ function listen(handler) {
   r = await request(port, 'GET', '/');
   check('GET / 也返回健康检查（CloudRun HTTP 探针）', r.status === 200 && r.body.ok === true && r.body.data.service === 'projennial-feedback', r.text.slice(0, 120));
 
+  // 公开托管的开发者反馈管理台：静态壳只有登录框；数据仍必须 Bearer 管理口令（见下方 401 测试）。
+  r = await request(port, 'GET', '/admin');
+  check('GET /admin → 200 管理台登录页（公开可读的只有登录壳）', r.status === 200 && r.text.includes('开发者入口') && r.text.includes('id="faToken"') && r.text.includes('/admin/admin.js') && !r.text.includes('href="/?view=feedback"'), r.text.slice(0, 200));
+  check('管理台页有 noindex / CSP / 禁止 iframe 安全头', r.headers['x-robots-tag'] === 'noindex, nofollow' && /frame-ancestors 'none'/.test(r.headers['content-security-policy'] || '') && r.headers['x-frame-options'] === 'DENY' && r.headers['cache-control'] === 'no-store', JSON.stringify(r.headers).slice(0, 300));
+  r = await request(port, 'GET', '/admin/admin.js');
+  check('GET /admin/admin.js → 200：同源管理 API + sessionStorage 口令门，不含旧本地代理 /api 路径', r.status === 200 && r.text.includes('/feedback/admin/list') && r.text.includes('/feedback/admin/update') && r.text.includes('/feedback/admin/delete') && r.text.includes('sessionStorage') && !r.text.includes('/api/feedback/admin'), r.text.slice(0, 200));
+  r = await request(port, 'GET', '/admin/admin-theme.css');
+  check('GET /admin/admin-theme.css → 200 且有主题变量', r.status === 200 && r.text.includes('--bg-base'), r.text.slice(0, 120));
+  r = await request(port, 'GET', '/admin/admin.css');
+  check('GET /admin/admin.css → 200 且有登录门样式', r.status === 200 && r.text.includes('.fba-login'), r.text.slice(0, 120));
+  r = await request(port, 'GET', '/admin/admin-icon.svg');
+  check('GET /admin/admin-icon.svg → 200', r.status === 200 && r.text.includes('<svg'), r.text.slice(0, 100));
+
   r = await request(port, 'OPTIONS', '/feedback');
   check('OPTIONS 预检 → 204 且 CORS 头齐全', r.status === 204 && r.headers['access-control-allow-origin'] === '*' && /POST/.test(r.headers['access-control-allow-methods'] || '') && /Authorization/.test(r.headers['access-control-allow-headers'] || ''), JSON.stringify(r.headers).slice(0, 200));
 

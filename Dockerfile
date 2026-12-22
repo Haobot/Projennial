@@ -14,5 +14,6 @@ COPY cloudbase/feedback-http/package.json cloudbase/feedback-http/package-lock.j
 RUN npm ci --omit=dev --no-audit --no-fund
 
 COPY cloudbase/feedback-http/index.js ./
+COPY cloudbase/feedback-http/admin.html cloudbase/feedback-http/admin.css cloudbase/feedback-http/admin-theme.css cloudbase/feedback-http/admin.js cloudbase/feedback-http/admin-icon.svg ./
 EXPOSE 80
 CMD ["node", "index.js"]

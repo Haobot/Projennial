@@ -15,19 +15,18 @@
 - **当前状态（2026-12-21 23:17）**：已在控制台「API Key 设置」中选用服务端 API Key（`CLOUDBASE_APIKEY`）；部署版本 **003** 成功；`POST /feedback` 200 且写入 `feedback` 集合。仓库 `config.default.json` 的 `feedback.endpoint` 已设为 `https://projennial-backend-247789-8-1329978361.sh.run.tcloudbase.com/feedback`；`PM_FEEDBACK_ENDPOINT`（优先级最高）或 `config.local.json` 的 feedback 仍可覆盖。
 - 该 API Key 为 180 天（2027-06-19 失效）；到期前在「环境管理 → API Key 配置」重新创建，然后到云托管服务配置的「API Key 设置」改选即可。未写入仓库。
 
-## 反馈管理后台（`/admin/feedback`）
+## 开发者反馈管理台（公开网页 `/admin`）
 
-- 启动本地 Projennial 后打开 **`http://127.0.0.1:8787/admin/feedback`**（或从「反馈」视图右上角「反馈管理台 ↗」进入）。这是一个独立页面：状态统计、全文搜索、来源/优先级/状态筛选、详情抽屉（改状态、优先级、标签、内部备注）、批量状态/删除、CSV 导出。
-- 页面只调用本地 `/api/feedback/admin/list|update|delete` 代理；代理用 `config.local.json` 的 `feedback.adminToken`（与云托管环境变量 `FEEDBACK_ADMIN_TOKEN` 同值）向云托管发 `Authorization: Bearer …`。**口令只在本地服务端读取，不会下发到浏览器，也不入库**。
-- 云托管管理接口：`GET /feedback/admin/list`、`POST /feedback/admin/update`、`POST /feedback/admin/delete`（`ids` 最多 100）。未设置 `FEEDBACK_ADMIN_TOKEN` 时这些路径返回 404，口令错误返回 401。
+- **地址**：`https://projennial-backend-247789-8-1329978361.sh.run.tcloudbase.com/admin`。由 CloudRun 服务同源托管，不依赖本地服务。普通用户的反馈页/侧栏没有任何入口；旧版本地 `/admin/feedback`、本地管理代理、本地页面文件与反馈页链接已全部移除。
+- 页面默认只有「开发者入口」登录框，不含任何反馈数据；未登录时不会请求管理接口。输入 `FEEDBACK_ADMIN_TOKEN` 后口令只存当前标签页的 `sessionStorage`，可退出登录。静态壳带 `X-Robots-Tag: noindex, nofollow`、CSP（禁止 iframe）与 `X-Frame-Options: DENY`。
+- 管理能力：状态统计、全文搜索、来源/优先级/状态/排序筛选、详情抽屉编辑状态/优先级/标签/内部备注、批量状态/删除、CSV 导出。
+- 同源管理接口：`GET /feedback/admin/list`、`POST /feedback/admin/update`、`POST /feedback/admin/delete`（`ids` 最多 100）。都要求 `Authorization: Bearer <FEEDBACK_ADMIN_TOKEN>`；未配置口令 404，口令错误 401。
+- 静态资源：`GET /admin` → `admin.html`，`/admin/admin.css`、`/admin/admin-theme.css`、`/admin/admin.js`、`/admin/admin-icon.svg`。Dockerfile 已把这 5 个文件打进镜像。
 - 后台字段（老记录默认值）：`status`（`new` / `doing` / `done` / `ignored`）、`priority`（`p0` / `p1` / `p2` / `p3` / 空）、`admin_note`（≤4000 字）、`tags`（≤12 个字符串）、`updated_at` / `updated_at_ms`。`content` / `source` / `created_at` 不可改。
-- 在云托管 → 服务配置 → 环境变量新增 `FEEDBACK_ADMIN_TOKEN`（随机长字符串）并保存，然后在本地（gitignored）配置：
+- 开发者的口令值只保存在本地 gitignored 的 `config.local.json` → `feedback.adminToken`（作为笔记，不参与本地代理）。登录 `/admin` 时从那里复制粘贴。
 
-  ```json
-  { "feedback": { "adminToken": "<与云托管 FEEDBACK_ADMIN_TOKEN 相同的值>" } }
-  ```
 
-  保存后重启/刷新服务即可。`PM_FEEDBACK_ADMIN_TOKEN` 环境变量可临时覆盖本地配置。
+**冷启动超时（2026-12-22 修复）**：CloudRun 闲置后会缩到 0。日志实证：隔夜首次 `POST /api/feedback` 在 `10004ms` 被旧默认 10s 超时中止（`The operation was aborted due to timeout`），随后人工 `/health` 与提交都 <1s；是冷启动首请求等待。现在默认 `feedback.timeoutMs=30000`，超时或云端 5xx 时自动重试 1 次（首请求通常已把实例唤醒），两次都超时返回中文 502「云端反馈服务响应超时（可能正在唤醒服务），请稍后重试」，不再暴露英文 AbortError。
 
 > 下面是路线 A（CloudBase HTTP 云函数，端口 9000，原批准时的方案）的部署手册；CloudRun 路线复用同一份 `cloudbase/feedback-http/index.js`。
 

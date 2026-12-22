@@ -19,10 +19,15 @@
     items: [], total: 0, loaded: false, loading: false, error: '',
     q: '', status: 'all', source: 'all', priority: 'all', sort: 'newest',
     selected: new Set(), activeId: null, draft: null, origDraft: null,
-    dirty: false, saving: false, bulkBusy: false, lastLoaded: null
+    dirty: false, saving: false, bulkBusy: false, lastLoaded: null,
+    adminToken: '', errorStatus: 0
   };
+  const TOKEN_KEY = 'pm_fbadmin_token';
   let pendingConfirm = null;
   let toastTimer = null;
+
+  function storedToken() { try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
+  function storeToken(v) { try { if (v) sessionStorage.setItem(TOKEN_KEY, v); else sessionStorage.removeItem(TOKEN_KEY); } catch (e) { } }
 
   function esc(v) {
     return String(v == null ? '' : v).replace(/[&<>"\']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -37,12 +42,19 @@
       init.body = JSON.stringify(init.body);
       init.headers = Object.assign({ 'Content-Type': 'application/json' }, init.headers || {});
     }
+    const headers = Object.assign({}, init.headers || {});
+    if (state.adminToken) headers.Authorization = 'Bearer ' + state.adminToken;
+    init.headers = headers;
     let r;
     try { r = await fetch(url, init); }
-    catch (e) { throw new Error('无法连接本地服务：' + ((e && e.message) || e)); }
+    catch (e) { throw new Error('无法连接反馈管理服务：' + ((e && e.message) || e)); }
     let j = null;
     try { j = await r.json(); } catch (e) { j = null; }
-    if (!r.ok || !j || j.ok !== true) throw new Error((j && j.error) || ('请求失败（HTTP ' + r.status + '）'));
+    if (!r.ok || !j || j.ok !== true) {
+      const err = new Error((j && j.error) || ('请求失败（HTTP ' + r.status + '）'));
+      err.status = r.status;
+      throw err;
+    }
     return j.data;
   }
 
@@ -83,10 +95,8 @@
     const el = $('#faNotice');
     if (!state.error) { el.hidden = true; el.innerHTML = ''; return; }
     el.hidden = false;
-    if (/adminToken|管理口令|FEEDBACK_ADMIN_TOKEN|反馈管理口令/i.test(state.error)) {
-      el.innerHTML = '<b>还没有配置反馈管理口令</b><br>请把云托管服务的 <code>FEEDBACK_ADMIN_TOKEN</code> 填进本地 <code>config.local.json</code> 的 <code>feedback.adminToken</code>，重启 Projennial 服务后点重试。' +
-        '<br>格式示例：<code>{"feedback":{"adminToken":"…"}}</code>' +
-        ' <button class="btn btn-sm" type="button" id="faRetry">重试</button>';
+    if (state.errorStatus === 404) {
+      el.innerHTML = '<b>管理接口未启用</b>　请确认云托管环境变量 <code>FEEDBACK_ADMIN_TOKEN</code> 已配置并重新部署。 <button class="btn btn-sm" type="button" id="faRetry">重试</button>';
     } else {
       el.innerHTML = '<b>加载失败</b>　' + esc(state.error) + ' <button class="btn btn-sm" type="button" id="faRetry">重试</button>';
     }
@@ -186,13 +196,14 @@
 
   async function load(silent) {
     if (state.loading) return;
+    if (!state.adminToken) { showLogin(''); return; }
     state.loading = true;
     if (!state.loaded) renderAll(); else renderSync();
     try {
-      const data = await request('/api/feedback/admin/list?limit=500');
+      const data = await request('/feedback/admin/list?limit=500');
       state.items = Array.isArray(data.items) ? data.items : [];
       state.total = num(data.total) || state.items.length;
-      state.error = ''; state.loaded = true; state.lastLoaded = new Date();
+      state.error = ''; state.errorStatus = 0; state.loaded = true; state.lastLoaded = new Date();
       const ids = new Set(state.items.map((x) => x.id));
       state.selected = new Set(Array.from(state.selected).filter((id) => ids.has(id)));
       if (state.activeId) {
@@ -201,6 +212,8 @@
         else if (!state.dirty && !state.saving) { state.draft = draftFrom(still); state.origDraft = draftFrom(still); renderDetail(); }
       }
     } catch (err) {
+      if (err && err.status === 401) { state.loading = false; logout('管理口令已失效，请重新登录。'); return; }
+      state.errorStatus = Number((err && err.status) || 0);
       state.error = String((err && err.message) || err);
     } finally {
       state.loading = false;
@@ -318,7 +331,7 @@
     state.saving = true; updateDirtyUI();
     try {
       const payload = { id: state.activeId, status: state.draft.status, priority: state.draft.priority, admin_note: state.draft.admin_note, tags: tagList(state.draft.tags) };
-      const updated = await request('/api/feedback/admin/update', { method: 'POST', body: payload });
+      const updated = await request('/feedback/admin/update', { method: 'POST', body: payload });
       const idx = state.items.findIndex((x) => x.id === state.activeId);
       if (idx >= 0) state.items[idx] = updated;
       state.draft = draftFrom(updated); state.origDraft = draftFrom(updated);
@@ -337,7 +350,7 @@
     const ok = await askConfirm({ title: '删除这条反馈？', text: '将从 CloudBase feedback 集合永久删除，无法恢复。', confirmText: '删除', danger: true });
     if (!ok) return;
     try {
-      const r = await request('/api/feedback/admin/delete', { method: 'POST', body: { ids: [id] } });
+      const r = await request('/feedback/admin/delete', { method: 'POST', body: { ids: [id] } });
       if (r.failed && r.failed.length) throw new Error('服务端未能删除该条反馈');
       state.items = state.items.filter((x) => x.id !== id);
       state.selected.delete(id);
@@ -352,7 +365,7 @@
     if (!ids.length) return;
     state.bulkBusy = true;
     try {
-      const results = await Promise.allSettled(ids.map((id) => request('/api/feedback/admin/update', { method: 'POST', body: { id, status } })));
+      const results = await Promise.allSettled(ids.map((id) => request('/feedback/admin/update', { method: 'POST', body: { id, status } })));
       const bad = results.filter((r) => r.status === 'rejected').length;
       state.selected.clear(); state.bulkBusy = false;
       await load(true);
@@ -368,7 +381,7 @@
     if (!ok) return;
     state.bulkBusy = true;
     try {
-      const r = await request('/api/feedback/admin/delete', { method: 'POST', body: { ids } });
+      const r = await request('/feedback/admin/delete', { method: 'POST', body: { ids } });
       state.selected.clear(); state.bulkBusy = false;
       await load(true);
       toast(r.failed && r.failed.length ? ('删除完成，但有 ' + r.failed.length + ' 条失败') : ('已删除 ' + (r.deleted || 0) + ' 条反馈'), (r.failed && r.failed.length) ? 'err' : 'ok');
@@ -420,7 +433,58 @@
     });
   }
 
+  function showLogin(message) {
+    const login = $('#faLogin'); if (login) login.hidden = false;
+    $('#faMain').hidden = true;
+    $('#faSync').hidden = true; $('#btnRefresh').hidden = true; $('#faLogout').hidden = true;
+    const err = $('#faLoginError');
+    if (err) { err.textContent = message || ''; err.hidden = !message; }
+    const input = $('#faToken'); if (input) input.value = '';
+    setTimeout(() => { const t = $('#faToken'); if (t) t.focus(); }, 30);
+  }
+
+  function showApp() {
+    $('#faLogin').hidden = true;
+    $('#faMain').hidden = false;
+    $('#faSync').hidden = false; $('#btnRefresh').hidden = false; $('#faLogout').hidden = false;
+    const err = $('#faLoginError'); if (err) err.hidden = true;
+    const input = $('#faToken'); if (input) input.value = '';
+  }
+
+  function logout(message) {
+    state.adminToken = ''; storeToken('');
+    state.items = []; state.total = 0; state.loaded = false; state.loading = false; state.error = ''; state.errorStatus = 0; state.lastLoaded = null;
+    state.selected = new Set(); state.activeId = null; state.draft = null; state.origDraft = null; state.dirty = false; state.saving = false; state.bulkBusy = false;
+    hideDetail();
+    showLogin(message || '');
+    renderAll(); renderSync();
+  }
+
+  async function submitLogin(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    const input = $('#faToken');
+    const btn = $('#faLoginBtn');
+    const errEl = $('#faLoginError');
+    const token = String((input && input.value) || '').trim();
+    if (!token) { if (errEl) { errEl.textContent = '请输入管理口令'; errEl.hidden = false; } if (input) input.focus(); return; }
+    if (btn) btn.disabled = true;
+    if (errEl) errEl.hidden = true;
+    state.adminToken = token;
+    try {
+      await request('/feedback/admin/list?limit=1');
+      storeToken(token); state.error = ''; state.errorStatus = 0;
+      showApp();
+      await load(false);
+    } catch (err) {
+      state.adminToken = ''; storeToken('');
+      const m = err && err.status === 401 ? '管理口令不正确。' : (err && err.status === 404 ? '服务端尚未启用管理口令（FEEDBACK_ADMIN_TOKEN）。' : ('验证失败：' + ((err && err.message) || err)));
+      if (errEl) { errEl.textContent = m; errEl.hidden = false; }
+    } finally { if (btn) btn.disabled = false; }
+  }
+
   function init() {
+    $('#faLoginForm').addEventListener('submit', submitLogin);
+    $('#faLogout').addEventListener('click', () => logout(''));
     $('#faConfirmCancel').addEventListener('click', () => $('#faConfirm').close('cancel'));
     $('#faConfirmOk').addEventListener('click', () => $('#faConfirm').close('ok'));
     $('#faConfirm').addEventListener('close', () => { if (pendingConfirm) { const f = pendingConfirm; pendingConfirm = null; f($('#faConfirm').returnValue === 'ok'); } });
@@ -444,7 +508,9 @@
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.activeId && !$('#faConfirm').open) closeDetail(); });
     window.addEventListener('beforeunload', (e) => { if (state.dirty) { e.preventDefault(); e.returnValue = ''; } });
     renderAll();
-    load(false);
+    const saved = storedToken();
+    if (saved) { state.adminToken = saved; showApp(); load(false); }
+    else showLogin('');
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

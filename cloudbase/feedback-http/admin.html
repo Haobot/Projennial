@@ -7,10 +7,9 @@
 <meta name="robots" content="noindex,nofollow">
 <title>反馈管理台 · 年轮</title>
 <script>try { var fbaTheme = localStorage.getItem("pm_theme"); if (fbaTheme) document.documentElement.setAttribute("data-theme", fbaTheme); } catch (e) { }</script>
-<link rel="icon" href="/favicon.ico" sizes="any">
-<link rel="icon" type="image/svg+xml" href="/icon.svg">
-<link rel="stylesheet" href="/theme.css">
-<link rel="stylesheet" href="/feedback-admin.css">
+<link rel="icon" type="image/svg+xml" href="/admin/admin-icon.svg">
+<link rel="stylesheet" href="/admin/admin-theme.css">
+<link rel="stylesheet" href="/admin/admin.css">
 </head>
 <body class="fba-body">
 <div class="bg-layer" aria-hidden="true"><div class="bg-spot3"></div></div>
@@ -27,13 +26,27 @@
       <div><div class="fba-brand-name">年轮 · 反馈管理台</div><div class="fba-brand-sub">FEEDBACK INBOX</div></div>
     </div>
     <div class="fba-head-right">
-      <span class="fba-sync" id="faSync" aria-live="polite">正在读取…</span>
-      <button class="btn btn-sm" id="btnRefresh" type="button">刷新</button>
-      <a class="btn btn-sm fba-toplink" href="/?view=feedback">返回工作台</a>
+      <span class="fba-dev-badge">DEVELOPER ONLY · 开发者专用</span>
+      <span class="fba-sync" id="faSync" aria-live="polite" hidden>正在读取…</span>
+      <button class="btn btn-sm" id="btnRefresh" type="button" hidden>刷新</button>
+      <button class="btn btn-sm" id="faLogout" type="button" hidden>退出登录</button>
     </div>
   </header>
 
-  <main>
+  <section class="fba-login glass" id="faLogin" aria-labelledby="faLoginTitle">
+    <div class="fba-eyebrow">DEVELOPER ACCESS</div>
+    <h1 id="faLoginTitle">开发者入口</h1>
+    <p class="fba-login-copy">反馈管理台仅限开发者使用。请输入 <strong>FEEDBACK_ADMIN_TOKEN</strong> 管理口令后查看反馈数据。</p>
+    <form id="faLoginForm" class="fba-login-form" novalidate>
+      <label class="fba-label" for="faToken">管理口令</label>
+      <input class="input" id="faToken" type="password" autocomplete="current-password" placeholder="粘贴管理口令" required>
+      <div class="fba-login-error" id="faLoginError" role="alert" hidden></div>
+      <button class="btn btn-primary" id="faLoginBtn" type="submit">进入管理台</button>
+    </form>
+    <p class="hint">口令仅保存在此标签页的 sessionStorage，关闭标签页即清除。普通用户无需访问此页面。</p>
+  </section>
+
+  <main id="faMain" hidden>
     <section class="fba-hero">
       <div>
         <div class="fba-eyebrow">PROJENNIAL · FEEDBACK ADMIN</div>
@@ -97,6 +110,6 @@
   <div class="fba-confirm-actions"><button class="btn btn-sm" type="button" id="faConfirmCancel">取消</button><button class="btn btn-sm btn-danger" type="button" id="faConfirmOk">删除</button></div>
 </dialog>
 <div class="fba-toast" id="faToast" role="status" aria-live="polite"></div>
-<script src="/feedback-admin.js"></script>
+<script src="/admin/admin.js"></script>
 </body>
 </html>

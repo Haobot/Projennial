@@ -2163,42 +2163,16 @@ function section(t) { console.log(`\n── ${t} ──`); }
 
       // ---- 可选的 CloudBase 云端收集转发（feedback.endpoint / PM_FEEDBACK_ENDPOINT） ----
       const fbCloudHits = [];
-      const fbAdminHits = [];
-      const FB_ADMIN_TOKEN = 'test-admin-token-123';
       let fbCloudFail = false;
+      let fbCloudHang = 0;
       const fbCloud = http.createServer((creq, cres) => {
         let d = '';
         creq.on('data', c => d += c);
         creq.on('end', () => {
           let j = {};
           try { j = JSON.parse(d); } catch (e) { }
-          const reqPath = String(creq.url || '');
-          const routePath = reqPath.split('?')[0];
-          if (routePath.startsWith('/feedback/admin/')) {
-            fbAdminHits.push({ method: creq.method, url: reqPath, auth: creq.headers.authorization || '', body: j });
-            if (creq.headers.authorization !== 'Bearer ' + FB_ADMIN_TOKEN) {
-              cres.writeHead(401, { 'Content-Type': 'application/json' });
-              cres.end(JSON.stringify({ ok: false, error: '需要管理员口令' }));
-              return;
-            }
-            if (routePath === '/feedback/admin/list') {
-              cres.writeHead(200, { 'Content-Type': 'application/json' });
-              cres.end(JSON.stringify({ ok: true, data: { total: 1, items: [{ id: 'c1', content: '云端反馈 A', source: 'web', status: 'new', priority: '', admin_note: '', tags: [], created_at: '2026-12-21 18:00:00', created_at_ms: 1 }] } }));
-              return;
-            }
-            if (routePath === '/feedback/admin/update') {
-              cres.writeHead(200, { 'Content-Type': 'application/json' });
-              cres.end(JSON.stringify({ ok: true, data: Object.assign({ id: j.id, content: '云端反馈 A', source: 'web', created_at: '2026-12-21 18:00:00', created_at_ms: 1, updated_at: '2026-12-21 18:05:00' }, j) }));
-              return;
-            }
-            if (routePath === '/feedback/admin/delete') {
-              const ids = Array.isArray(j.ids) ? j.ids : [];
-              cres.writeHead(200, { 'Content-Type': 'application/json' });
-              cres.end(JSON.stringify({ ok: true, data: { requested: ids.length, deleted: ids.length, failed: [] } }));
-              return;
-            }
-          }
           fbCloudHits.push(j);
+          if (fbCloudHang > 0) { fbCloudHang--; return; }
           if (fbCloudFail) {
             cres.writeHead(500, { 'Content-Type': 'application/json' });
             cres.end(JSON.stringify({ ok: false, error: '模拟云端故障' }));
@@ -2211,8 +2185,6 @@ function section(t) { console.log(`\n── ${t} ──`); }
       await new Promise((resolve) => fbCloud.listen(0, '127.0.0.1', resolve));
       const fbPrevEnv = process.env.PM_FEEDBACK_ENDPOINT;
       process.env.PM_FEEDBACK_ENDPOINT = 'http://127.0.0.1:' + fbCloud.address().port + '/feedback';
-      const fbPrevAdminEnv = process.env.PM_FEEDBACK_ADMIN_TOKEN;
-      delete process.env.PM_FEEDBACK_ADMIN_TOKEN;
       // 默认 config.default.json 现在指向生产 endpoint；这里设成不可达地址，验证环境变量优先级高于配置。
       fbSrv.app.config.feedback.endpoint = 'http://127.0.0.1:1/never-used';
       try {
@@ -2241,35 +2213,27 @@ function section(t) { console.log(`\n── ${t} ──`); }
             JSON.stringify(r.body).slice(0, 200));
         } finally { fbSrv.app.configLocal = fbPrevLocal; }
 
-        // 反馈管理后台本地代理：/api/feedback/admin/* → CloudRun /feedback/admin/*（Bearer 口令只在服务端）
-        const fbAdminBase = 'http://127.0.0.1:' + fbCloud.address().port + '/feedback';
-        fbSrv.app.configLocal = Object.assign({}, fbPrevLocal, { feedback: { endpoint: fbAdminBase, adminToken: FB_ADMIN_TOKEN } });
-        fbAdminHits.length = 0;
-        r = await fbReqPort('GET', '/api/feedback/admin/list?limit=50');
-        check('管理列表代理：带 Bearer 口令请求 /feedback/admin/list 并透传 items',
-          r.status === 200 && r.body.ok === true && r.body.data.total === 1 && r.body.data.items[0].id === 'c1' &&
-          fbAdminHits.some((h) => h.method === 'GET' && h.url === '/feedback/admin/list?limit=50' && h.auth === 'Bearer ' + FB_ADMIN_TOKEN), JSON.stringify(r.body).slice(0, 240));
-        r = await fbReqPort('POST', '/api/feedback/admin/update', { id: 'c1', status: 'doing', priority: 'p1', admin_note: '跟进', tags: ['x'] });
-        check('管理更新代理：透传 body 到 /feedback/admin/update 并返回更新后的条目',
-          r.status === 200 && r.body.ok === true && r.body.data.status === 'doing' && r.body.data.priority === 'p1' &&
-          fbAdminHits.some((h) => h.method === 'POST' && h.url === '/feedback/admin/update' && h.body.id === 'c1' && h.body.status === 'doing'), JSON.stringify(r.body).slice(0, 240));
-        r = await fbReqPort('POST', '/api/feedback/admin/delete', { ids: ['c1'] });
-        check('管理删除代理：透传 ids 到 /feedback/admin/delete',
-          r.status === 200 && r.body.ok === true && r.body.data.deleted === 1 &&
-          fbAdminHits.some((h) => h.method === 'POST' && h.url === '/feedback/admin/delete' && Array.isArray(h.body.ids) && h.body.ids[0] === 'c1'), JSON.stringify(r.body).slice(0, 240));
+        // 隔夜闲置后 CloudRun 会缩到 0：旧默认 10s 超时会误报提交失败。现在默认 30s 并在超时后重试一次。
+        // 单测把超时压到 1s：第一次“挂起”→ 超时 → 自动重试成功。
+        fbSrv.app.config.feedback.endpoint = 'http://127.0.0.1:' + fbCloud.address().port + '/feedback';
+        fbSrv.app.config.feedback.timeoutMs = 1000;
+        fbCloudHits.length = 0; fbCloudFail = false; fbCloudHang = 1;
+        r = await fbReqPort('POST', '/api/feedback', { content: '首个云端请求超时后自动重试成功的反馈', source: 'web' });
+        check('云端首请求超时 → 自动重试成功（不触发提交失败）',
+          r.status === 200 && r.body.ok === true && fbCloudHits.length === 2 && fbCloudHits[1].content === '首个云端请求超时后自动重试成功的反馈', JSON.stringify(r.body).slice(0, 240));
+        r = await fbReqPort('GET', '/api/feedback');
+        check('超时重试成功后本机 feedback.csv 落一条', r.body.ok && r.body.data.total === 6 && r.body.data.items[0].content === '首个云端请求超时后自动重试成功的反馈', JSON.stringify(r.body.data).slice(0, 200));
+        fbCloudHits.length = 0; fbCloudHang = 2;
+        r = await fbReqPort('POST', '/api/feedback', { content: '两次都超时的反馈' });
+        check('两次云端请求都超时 → 502 中文提示「响应超时…稍后重试」而非英文 AbortError',
+          r.status === 502 && r.body.ok === false && /云端反馈收集失败/.test(String(r.body.error)) && /响应超时/.test(String(r.body.error)) && /稍后重试/.test(String(r.body.error)) && !/aborted/i.test(String(r.body.error)), JSON.stringify(r.body).slice(0, 240));
+        r = await fbReqPort('GET', '/api/feedback');
+        check('两次超时都不写本机 feedback.csv（总数仍为 6）', r.body.data.total === 6, JSON.stringify(r.body.data).slice(0, 120));
+        fbSrv.app.config.feedback.timeoutMs = 30000;
+        fbCloudHang = 0; fbCloudHits.length = 0;
 
-        fbSrv.app.configLocal = Object.assign({}, fbPrevLocal, { feedback: { endpoint: fbAdminBase, adminToken: 'wrong-token' } });
-        r = await fbReqPort('GET', '/api/feedback/admin/list');
-        check('管理代理透传云端 401 与错误信息（口令不对）', r.status === 401 && r.body.ok === false && /管理员口令/.test(String(r.body.error)), JSON.stringify(r.body).slice(0, 240));
-        const fbAdminHitsBefore = fbAdminHits.length;
-        fbSrv.app.configLocal = Object.assign({}, fbPrevLocal, { feedback: { endpoint: fbAdminBase } });
-        r = await fbReqPort('GET', '/api/feedback/admin/list');
-        check('未配置 feedback.adminToken → 503 + 明确提示（不会请求云端）',
-          r.status === 503 && r.body.ok === false && /adminToken|管理口令/.test(String(r.body.error)) && fbAdminHits.length === fbAdminHitsBefore, JSON.stringify(r.body).slice(0, 240));
-        fbSrv.app.configLocal = fbPrevLocal;
       } finally {
         if (fbPrevEnv === undefined) delete process.env.PM_FEEDBACK_ENDPOINT; else process.env.PM_FEEDBACK_ENDPOINT = fbPrevEnv;
-        if (fbPrevAdminEnv === undefined) delete process.env.PM_FEEDBACK_ADMIN_TOKEN; else process.env.PM_FEEDBACK_ADMIN_TOKEN = fbPrevAdminEnv;
         await new Promise((resolve) => fbCloud.close(resolve));
       }
     } finally {

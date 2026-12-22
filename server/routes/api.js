@@ -692,62 +692,62 @@ function feedbackSettings(app) {
   // 环境变量优先级最高（测试 / 临时覆盖）；config.local.json 的 feedback 覆盖默认配置。
   return {
     endpoint: String(process.env.PM_FEEDBACK_ENDPOINT || cfg.endpoint || '').trim(),
-    adminToken: String(process.env.PM_FEEDBACK_ADMIN_TOKEN || cfg.adminToken || '').trim(),
-    timeoutMs: Math.max(1000, Math.min(60000, toInt(cfg.timeoutMs, 10000)))
+    timeoutMs: Math.max(1000, Math.min(60000, toInt(cfg.timeoutMs, 30000)))
   };
 }
 
+function isTimeoutError(e) {
+  const name = e && e.name;
+  const msg = String((e && e.message) || e || '');
+  return name === 'TimeoutError' || name === 'AbortError' || /aborted|timeout/i.test(msg);
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * POST 到 CloudRun 反馈端点。CloudRun 闲置后会缩到 0：首次提交可能要等实例冷启动，
+ * 固定 10s 超时曾在隔夜首次提交时准确卡在 10004ms（日志实证）。
+ * 现在默认 30s 超时，并在超时/5xx 时重试一次（首个请求通常已经把实例唤醒）。
+ */
 async function forwardFeedbackToCloud(app, content, source) {
   const { endpoint, timeoutMs } = feedbackSettings(app);
   if (!endpoint) return { configured: false, ok: true };
-  try {
-    const r = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content, source }),
-      signal: AbortSignal.timeout(timeoutMs)
-    });
-    let j = null;
-    try { j = await r.json(); } catch (e) { j = null; }
-    if (r.ok && j && j.ok === true) return { configured: true, ok: true };
-    const msg = (j && j.error) || ('HTTP ' + r.status);
-    return { configured: true, ok: false, error: String(msg) };
-  } catch (e) {
-    return { configured: true, ok: false, error: String((e && e.message) || e) };
+  let lastError = '';
+  let lastStatus = 0;
+  let timedOut = false;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const r = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content, source }),
+        signal: AbortSignal.timeout(timeoutMs)
+      });
+      let j = null;
+      try { j = await r.json(); } catch (e) { j = null; }
+      if (r.ok && j && j.ok === true) return { configured: true, ok: true };
+      lastStatus = r.status;
+      lastError = String((j && j.error) || ('HTTP ' + r.status));
+      if (attempt === 1 && r.status >= 500) {
+        console.warn('[feedback] 云端提交 5xx，重试一次：' + lastError);
+        await sleep(600);
+        continue;
+      }
+      return { configured: true, ok: false, error: lastError };
+    } catch (e) {
+      lastError = String((e && e.message) || e);
+      lastStatus = 0;
+      timedOut = isTimeoutError(e);
+      if (attempt === 1 && timedOut) {
+        console.warn('[feedback] 云端提交超时（timeout=' + timeoutMs + 'ms，可能冷启动），正在重试一次');
+        await sleep(800);
+        continue;
+      }
+      break;
+    }
   }
-}
-
-function feedbackAdminBase(endpoint) {
-  try {
-    const u = new URL(endpoint);
-    u.search = ''; u.hash = '';
-    u.pathname = u.pathname.replace(/\/(?:api\/)?feedback\/?$/i, '') || '/';
-    return u.toString().replace(/\/+$/, '');
-  } catch (e) { return ''; }
-}
-
-/** 本地管理员页面 → CloudRun /feedback/admin/*（口令只在本地服务端，绝不下发到浏览器）。 */
-async function feedbackAdminCall(app, method, action, body, queryString) {
-  const s = feedbackSettings(app);
-  if (!s.endpoint) return { status: 503, json: { ok: false, error: '未配置 feedback.endpoint，反馈管理后台不可用' } };
-  if (!s.adminToken) return { status: 503, json: { ok: false, error: '未配置反馈管理口令：请在 config.local.json 的 feedback.adminToken 填入云托管 FEEDBACK_ADMIN_TOKEN 的值并重启服务' } };
-  const base = feedbackAdminBase(s.endpoint);
-  if (!base) return { status: 500, json: { ok: false, error: 'feedback.endpoint 不是合法 URL' } };
-  const url = base + '/feedback/admin/' + action + (queryString ? ('?' + queryString) : '');
-  try {
-    const r = await fetch(url, {
-      method,
-      headers: Object.assign({ Authorization: 'Bearer ' + s.adminToken }, body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(s.timeoutMs)
-    });
-    let j = null;
-    try { j = await r.json(); } catch (e) { j = null; }
-    if (!j || typeof j !== 'object') return { status: 502, json: { ok: false, error: '反馈管理服务返回无效响应（HTTP ' + r.status + '）' } };
-    return { status: r.status, json: j };
-  } catch (e) {
-    return { status: 502, json: { ok: false, error: '反馈管理服务连接失败：' + String((e && e.message) || e) } };
-  }
+  if (timedOut) return { configured: true, ok: false, error: '云端反馈服务响应超时（可能正在唤醒服务），请稍后重试', timedOut: true };
+  return { configured: true, ok: false, error: lastError };
 }
 
 // ---------------- 路由 ----------------
@@ -2037,25 +2037,6 @@ async function handle(req, res, app, urlObj) {
       const row = { id: newId(), content, source, created_at: nowStr() };
       await app.store.append('feedback', [row]);
       return ok(res, row);
-    }
-
-    // 反馈管理后台：本地页面走这几个代理接口（口令仅保存在服务端 config.local.json）。
-    if (pathname === '/api/feedback/admin/list' && method === 'GET') {
-      const r = await feedbackAdminCall(app, 'GET', 'list', undefined, urlObj.searchParams.toString());
-      if (!r.json || r.json.ok !== true) return fail(res, (r.json && r.json.error) || '反馈管理服务暂时不可用', r.status || 502);
-      return ok(res, r.json.data);
-    }
-    if (pathname === '/api/feedback/admin/update' && method === 'POST') {
-      const b = await readBody(req, 64 * 1024);
-      const r = await feedbackAdminCall(app, 'POST', 'update', b);
-      if (!r.json || r.json.ok !== true) return fail(res, (r.json && r.json.error) || '反馈管理服务暂时不可用', r.status || 502);
-      return ok(res, r.json.data);
-    }
-    if (pathname === '/api/feedback/admin/delete' && method === 'POST') {
-      const b = await readBody(req, 64 * 1024);
-      const r = await feedbackAdminCall(app, 'POST', 'delete', b);
-      if (!r.json || r.json.ok !== true) return fail(res, (r.json && r.json.error) || '反馈管理服务暂时不可用', r.status || 502);
-      return ok(res, r.json.data);
     }
 
     // ============ 数据管理 ============
