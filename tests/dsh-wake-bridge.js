@@ -493,8 +493,14 @@ function testAppWiring() {
     src.includes("'pm:wake-task'") && src.includes('folderPath:') && src.includes('workspace: target.workspace'));
   ok('成功后只回写 session_id / last_run_at / run_count / status',
     src.includes('session_id: res.sessionId') && src.includes('last_run_at: dshNowStr()') && src.includes('run_count: num(t.run_count) + 1'));
-  ok('状态展示：pm:session-status 轮询 + 切回任务窗口 pm:open-session + 收起抽屉 pm:collapse-drawer',
+  ok('状态展示：pm:session-status 轮询 + 切回任务窗口 pm:open-session + pm:collapse-drawer',
     src.includes("'pm:session-status'") && src.includes("'pm:open-session'") && src.includes("'pm:collapse-drawer'"));
+  const dispatchAt = src.indexOf("$('#btnDispatch').onclick");
+  const writeBackAt = src.indexOf('async function writeBack', dispatchAt);
+  const dispatchBlock = dispatchAt >= 0 ? src.slice(dispatchAt, writeBackAt > dispatchAt ? writeBackAt : src.length) : '';
+  ok('DSH 执行成功只 close() 任务执行面板，不再 pm:collapse-drawer（整个年轮浮窗保持打开）',
+    /\n\s+close\(\);\n/.test(dispatchBlock) && !dispatchBlock.includes("type: 'pm:collapse-drawer'"),
+    'dispatchBlock.length=' + dispatchBlock.length);
   ok('独立版保留通道下拉框 chSelect（DSH 抽屉内不显示）', src.includes('id="chSelect"') && src.includes('chanOpts((state.settings || {}).dispatch_channel'));
   ok('独立版派发完成仍会刷新列表（与上游 P3 空引用守卫兼容）', src.includes("toast(okk ? '执行成功' : '执行失败'") && src.includes('refreshAll();'));
 }

@@ -191,7 +191,17 @@ function makeEnv(opts = {}) {
       this.type = '';
       this.focusCount = 0;
       this.handlers = {};
-      this.classList = { add() {}, remove() {}, toggle() {}, contains() { return false; } };
+      this._classes = new Set();
+      this.classList = {
+        add: (c) => { this._classes.add(c); },
+        remove: (c) => { this._classes.delete(c); },
+        toggle: (c, force) => {
+          const on = force === undefined ? !this._classes.has(c) : !!force;
+          if (on) this._classes.add(c); else this._classes.delete(c);
+          return on;
+        },
+        contains: (c) => this._classes.has(c),
+      };
       this._n = ++seq;
     }
     set innerHTML(v) {
@@ -295,7 +305,18 @@ function makeEnv(opts = {}) {
 
   const location = { search: opts.search || '', hostname: '127.0.0.1', href: 'http://127.0.0.1:8787/', pathname: '/' };
   const navigator = { onLine: true, clipboard: { writeText: async () => {} } };
-  const windowObj = { prompt: () => null, mermaid: undefined, addEventListener() {}, removeEventListener() {}, location, localStorage, navigator };
+  const winListeners = {};   // window.addEventListener 的监听（message / resize 等）
+  const topPosted = [];      // DSH 双层 iframe 时内页发给 window.top 的桥消息
+  const windowObj = { prompt: () => null, mermaid: undefined, location, localStorage, navigator };
+  windowObj.addEventListener = (type, fn) => { (winListeners[type] = winListeners[type] || []).push(fn); };
+  windowObj.removeEventListener = (type, fn) => {
+    const a = winListeners[type] || []; const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1);
+  };
+  if (opts.dshNested) {
+    // DSH 双层 iframe 场景：window.top / window.parent 是另两个对象，dshBridgeNested() 才为 true
+    windowObj.top = { postMessage: (msg) => { topPosted.push(msg); if (typeof opts.onTopMessage === 'function') opts.onTopMessage(msg); } };
+    windowObj.parent = {};
+  }
 
   const sandbox = {
     window: windowObj, document, location, navigator, localStorage, fetch,
@@ -306,7 +327,7 @@ function makeEnv(opts = {}) {
   sandbox.globalThis = sandbox;
   sandbox.self = sandbox;
 
-  return { sandbox, registry, listeners, htmlLog, fetchLog, document, window: windowObj, El };
+  return { sandbox, registry, listeners, htmlLog, fetchLog, document, window: windowObj, El, winListeners, topPosted };
 }
 
 function run(env) {
@@ -316,6 +337,14 @@ function run(env) {
 function fire(env, type, event) {
   const errs = [];
   for (const fn of (env.listeners[type] || []).slice()) {
+    try { fn(event); } catch (e) { errs.push(e); }
+  }
+  return errs;
+}
+
+function fireWindow(env, type, event) {
+  const errs = [];
+  for (const fn of (env.winListeners[type] || []).slice()) {
     try { fn(event); } catch (e) { errs.push(e); }
   }
   return errs;
@@ -1017,6 +1046,83 @@ async function waitFor(fn, ms) {
       insSelectedProject(envRetry) === 'p2' && envRetry.sandbox.localStorage.getItem('pm_hot_project') === 'p2',
       insSelectedProject(envRetry) + ' / ' + envRetry.sandbox.localStorage.getItem('pm_hot_project'));
     check('热点项目测试无未处理异常', globalErrors.length === 0, globalErrors[0]);
+  }
+  // ---------- 10. DSH 中「在 DSH 中执行」：只关任务执行小浮窗，留在灵感捕捉 ----------
+  console.log('\n── 10. DSH 执行 bug / todo：只关任务执行面板，年轮浮窗保持打开 ──');
+  for (const kind of ['bug', 'todo']) {
+    globalErrors.length = 0;
+    const task = Object.assign({}, T1, {
+      id: kind === 'bug' ? 'tbug' : 'ttodo',
+      type: kind === 'bug' ? 'bug' : 'requirement',
+      title: kind === 'bug' ? '验收 Bug 提示词' : '验收 ToDo 提示词'
+    });
+    const aiInfo = { available: true, channel: 'dsh', provider: 'deepseek', model: 'mock', label: 'DSH · mock', reason: '' };
+    let env = null;
+    const route = (u, init) => {
+      const method = (init && init.method) || 'GET';
+      if (u === '/api/tasks') return { data: { ok: true, data: [task] } };
+      if (u === '/api/tasks/' + task.id) {
+        if (method === 'PUT') {
+          Object.assign(task, JSON.parse(init.body));
+          return { data: { ok: true, data: Object.assign({}, task) } };
+        }
+        return { data: { ok: true, data: task } };
+      }
+      if (u.endsWith('/dsh-target')) return { data: { ok: true, data: {
+        available: true, prompt: 'PROMPT_' + kind, folderPath: '/tmp/p1',
+        workspace: { workspaceId: 'ws-1', path: '/tmp/p1', title: '示例项目' }
+      } } };
+      if (u.endsWith('/prompt')) return { data: { ok: true, data: { prompt: 'PROMPT_' + kind, style: 'continue' } } };
+      if (u.startsWith('/api/inspirations')) return { data: { ok: true, data: { records: [], ai: aiInfo } } };
+      if (u.startsWith('/api/notes')) return { data: { ok: true, data: [] } };
+      return defaultRoute(u, init);
+    };
+    let topMessageHandler = null;
+    env = makeEnv({
+      search: '?view=inspiration', route, dshNested: true, ls: { pm_hot_project: 'p1' },
+      onTopMessage: (msg) => { if (topMessageHandler) topMessageHandler(msg); }
+    });
+    const viewShown = (id) => { const el = env.registry.get(id); return !!el && !el.classList.contains('hide'); };
+    topMessageHandler = (msg) => {
+      if (!msg || msg.source !== 'projectmonitor' || !msg.requestId) return;
+      let reply = null;
+      if (msg.type === 'pm:wake-task') {
+        reply = { type: 'pm:wake-result', requestId: msg.requestId, ok: true, sessionId: 'sess-' + kind,
+          workspaceId: 'ws-1', workspacePath: '/tmp/p1', workspaceTitle: '示例项目', reusedSession: false };
+      } else if (msg.type === 'pm:session-status') {
+        reply = { type: 'pm:session-status-result', requestId: msg.requestId, ok: true, sessionId: 'sess-' + kind,
+          exists: true, running: false, blank: false, updatedAt: 1, title: task.title, lastAgentError: '', promptError: '', openState: '' };
+      }
+      if (!reply) return;
+      setTimeout(() => { fireWindow(env, 'message', { source: env.window.top, data: Object.assign({ source: 'projectmonitor' }, reply) }); }, 0);
+    };
+    run(env);
+    await waitFor(() => env.registry.get('view-inspiration') && env.registry.get('view-inspiration').innerHTML.includes('灵感捕捉'), 4000);
+    if (kind === 'todo') {
+      fire(env, 'click', { target: { closest: (sel) => (sel === '[data-ins-tab]' ? { getAttribute: () => 'todo' } : null) }, preventDefault() {} });
+    }
+    const cardShown = await waitFor(() => env.registry.get('view-inspiration').innerHTML.includes(task.title), 4000);
+    check(kind + '：灵感捕捉页归档区已渲染对应任务卡片', !!cardShown, env.registry.get('view-inspiration').innerHTML.slice(-200));
+
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      fire(env, 'click', { target: { closest: (sel) => (sel === '[data-open-task]' ? { dataset: { openTask: task.id } } : null) }, preventDefault() {} });
+      await waitFor(() => env.registry.get('btnDispatch'), 3000);
+      const btn = env.registry.get('btnDispatch');
+      check(kind + ' #' + attempt + '：任务执行小浮窗已打开', !!btn);
+      if (btn) await btn.onclick();
+      await sleep(80);
+      const dh = env.registry.get('drawerHost');
+      const wakePosts = env.topPosted.filter(m => m && m.type === 'pm:wake-task');
+      check(kind + ' #' + attempt + '：成功后任务执行小浮窗已关闭', !dh || dh.innerHTML === '');
+      check(kind + ' #' + attempt + '：没有发出 pm:collapse-drawer（整个年轮浮窗保持打开）',
+        !env.topPosted.some(m => m && m.type === 'pm:collapse-drawer'));
+      check(kind + ' #' + attempt + '：界面仍停留在灵感捕捉页',
+        viewShown('view-inspiration') && !viewShown('view-tasks'));
+      check(kind + ' #' + attempt + '：只发出一次 pm:wake-task', wakePosts.length === attempt);
+      check(kind + ' #' + attempt + '：session_id 已回写',
+        task.session_id === 'sess-' + kind && task.run_count === attempt, JSON.stringify({ sid: task.session_id, run: task.run_count }));
+    }
+    check(kind + '：重复执行结果一致，无未处理异常', globalErrors.length === 0, globalErrors[0]);
   }
   console.log('\n==============================================');
   console.log('通过 ' + pass + ' 项，失败 ' + fail + ' 项');

@@ -4104,8 +4104,9 @@
         '<div class="result-box">' + esc(wsText + '\n会话 ' + res.sessionId + '\n任务已在原 DSH 窗口中运行；Projennial 只展示状态与结果。') + '</div>';
         renderDshTaskBlock();
         refreshAll();
-        // 收起 PM 浮层，露出原 DSH 窗口里的任务对话；右缘拉杆可随时拉回查看状态
-        try { window.top.postMessage({ source: DSH_BRIDGE_SOURCE, type: 'pm:collapse-drawer' }, '*'); } catch (e) { }
+        // 只收起本次任务执行的小浮窗，回到并停留在下层的「灵感捕捉」页；
+        // 不要发 pm:collapse-drawer —— 那会把整个年轮浮窗一起关掉。
+        close();
       } catch (e) {
         area.innerHTML = '<div class="result-box" style="color:var(--danger)">未启动：' + esc(e.message || String(e)) + '</div>';
         toast('执行失败：' + (e.message || String(e)), 'err');
