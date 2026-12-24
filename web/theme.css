@@ -136,13 +136,13 @@
   --glass-hi: rgba(255, 255, 255, 0.9);
   --text-1: #16202F;
   --text-2: #4A5568;
-  --text-3: #8492A6;
+  --text-3: #5B6B7F;
   --accent: #2563EB;
   --accent-2: #60A5FA;
   --accent-soft: rgba(37, 99, 235, 0.10);
-  --ok: #059669;
-  --warn: #D97706;
-  --danger: #DC2626;
+  --ok: #047857;
+  --warn: #B45309;
+  --danger: #B91C1C;
   --info: #2563EB;
   --shadow: 0 8px 32px rgba(31, 45, 61, 0.12);
   --scrim: rgba(31, 45, 61, 0.35);
@@ -896,6 +896,8 @@ html[lang="en"] .brand-about-en-slogan { display: none; }
   background: radial-gradient(circle at 25% 30%, var(--tp1) 0%, transparent 62%),
               radial-gradient(circle at 78% 72%, var(--tp2) 0%, transparent 62%);
 }
+/* 「跟随系统」预览：左浅右深（浅色 → 极简浅色，深色 → 年轮） */
+.theme-preview-auto { background: linear-gradient(90deg, #F2F4F8 0 50%, #102E27 50% 100%); }
 .theme-name { font-size: 13px; font-weight: 580; }
 .theme-desc { font-size: 11px; color: var(--text-3); margin-top: 2px; }
 .theme-check {

@@ -2118,7 +2118,7 @@
       await loadMermaid();
       mermaid.initialize({
         startOnLoad: false,
-        theme: state.theme === 'light' ? 'default' : 'dark',
+        theme: themeIsLight(state.theme) ? 'default' : 'dark',
         securityLevel: 'loose'
       });
       const pre = document.createElement('pre');
@@ -3207,13 +3207,20 @@
 
     // 外观
     html += '<div class="glass set-group"><div class="set-title">' + icon('wand', 17) + '外观</div>' +
-      '<div class="set-desc">共 ' + ths.length + ' 套主题，切换即时生效并自动保存。默认「年轮」—— 深松绿、燕麦纸与赭金；其余主题保留给不同场景。</div>' +
+      '<div class="set-desc">共 ' + ths.length + ' 套主题，切换即时生效并自动保存。默认「年轮」—— 深松绿、燕麦纸与赭金；其余主题保留给不同场景。选「跟随系统」会随操作系统的浅色 / 深色模式自动切换（浅色 → 极简浅色，深色 → 年轮），无需刷新或重启。</div>' +
       '<div class="theme-grid">';
     const tpv = {
       perennial: ['#D9A953', '#123C32'],
       oled: ['#7C5CFF', '#2d0a3d'], eyecare: ['#6FB98F', '#2a3020'], cyber: ['#FF2E88', '#00E5FF'],
       midnight: ['#3B82F6', '#1c2a4d'], light: ['#2563EB', '#E8DEFF'], sepia: ['#A16207', '#F2E4D0']
     };
+    // 「跟随系统」卡：不是具体配色，按操作系统的 prefers-color-scheme 解析
+    html += '<div class="theme-card' + (state.theme === THEME_AUTO ? ' active' : '') + '" data-theme-pick="auto">' +
+      '<div class="theme-preview theme-preview-auto" style="--tp1:#2563EB;--tp2:#D9A953"></div>' +
+      '<div class="theme-name">跟随系统</div>' +
+      '<div class="theme-desc">浅色 → 极简浅色 · 深色 → 年轮</div>' +
+      (state.theme === THEME_AUTO ? '<div class="theme-check"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></div>' : '') +
+      '</div>';
     ths.forEach(t => {
       const c = tpv[t.id] || [t.color, t.color];
       const previewBg = t.id === 'perennial' ? '#102E27' : (t.id === 'sepia' ? '#F5EFE6' : (t.dark ? '#0d0d12' : '#F2F4F8'));
@@ -5740,12 +5747,48 @@
     perennial: '#102E27', oled: '#000000', eyecare: '#1A1F1C', cyber: '#0A0616',
     midnight: '#0B1220', light: '#F2F4F8', sepia: '#F5EFE6'
   };
+  // 「跟随系统」不是一个具体配色：按操作系统的 prefers-color-scheme 在既有主题间自动切换
+  // （浅色 → 极简浅色 light；深色 → 年轮 perennial）。切换无需刷新，data-theme 直接改。
+  const THEME_AUTO = 'auto';
+  const THEME_AUTO_PAIR = { dark: 'perennial', light: 'light' };
+  let systemThemeMedia = null;
+
+  function systemPrefersDark() {
+    try { return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches; }
+    catch (e) { return false; }
+  }
+  /** 设置值 → 实际生效的 data-theme（auto 时看系统当前深浅） */
+  function resolvedTheme(id) {
+    if (id !== THEME_AUTO) return id;
+    return systemPrefersDark() ? THEME_AUTO_PAIR.dark : THEME_AUTO_PAIR.light;
+  }
+  function themeIsLight(id) {
+    const eff = resolvedTheme(id);
+    return eff === 'light' || eff === 'sepia';
+  }
+  function paintTheme(id) {
+    const eff = resolvedTheme(id);
+    document.documentElement.setAttribute('data-theme', eff);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', THEME_META_COLORS[eff] || '#102E27');
+    return eff;
+  }
+  // 系统浅 / 深色切换时：matchMedia 的 change 事件直接改 data-theme（不刷新、不重启）
+  function watchSystemTheme() {
+    if (systemThemeMedia || typeof window.matchMedia !== 'function') return;
+    try { systemThemeMedia = window.matchMedia('(prefers-color-scheme: dark)'); } catch (e) { return; }
+    const onChange = () => {
+      if (state.theme !== THEME_AUTO) return;
+      const eff = paintTheme(THEME_AUTO);
+      toast('已随系统切换到「' + themeName(eff) + '」主题', 'ok');
+    };
+    if (typeof systemThemeMedia.addEventListener === 'function') systemThemeMedia.addEventListener('change', onChange);
+    else if (typeof systemThemeMedia.addListener === 'function') systemThemeMedia.addListener(onChange);
+  }
   function applyTheme(id, persist) {
     state.theme = id;
-    document.documentElement.setAttribute('data-theme', id);
+    paintTheme(id);
     try { localStorage.setItem('pm_theme', id); } catch (e) { }
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', THEME_META_COLORS[id] || '#102E27');
     if (persist) {
       api('/api/settings', { method: 'POST', body: { theme: id } }).then(() => {
         toast('已切换到「' + themeName(id) + '」主题', 'ok');
@@ -5754,20 +5797,18 @@
     }
   }
   function themeName(id) {
+    if (id === THEME_AUTO) return '跟随系统';
     const t = (state.themes || []).find(x => x.id === id);
     return t ? t.name : id;
   }
 
   // ---------------- 初始化 ----------------
   async function init() {
+    watchSystemTheme();
     // 先应用本地缓存主题，避免闪烁
     let cached = null;
     try { cached = localStorage.getItem('pm_theme'); } catch (e) { }
-    if (cached) {
-      state.theme = cached; document.documentElement.setAttribute('data-theme', cached);
-      const metaCached = document.querySelector('meta[name="theme-color"]');
-      if (metaCached) metaCached.setAttribute('content', THEME_META_COLORS[cached] || '#102E27');
-    }
+    if (cached) { state.theme = cached; paintTheme(cached); }
     // 导航顺序同样先用本地缓存，随后以服务端 settings.nav_order 为准
     let cachedNav = null;
     try { cachedNav = localStorage.getItem('pm_nav_order'); } catch (e) { }
@@ -5792,9 +5833,7 @@
     // 默认落地页跟随导航顺序的第 1 位（未保存顺序 → 总览）；显式 ?view= 优先
     state.view = urlViewValid ? urlView : landingViewFor(cachedNav);
     if (urlTheme) {
-      state.theme = urlTheme; document.documentElement.setAttribute('data-theme', urlTheme);
-      const metaUrl = document.querySelector('meta[name="theme-color"]');
-      if (metaUrl) metaUrl.setAttribute('content', THEME_META_COLORS[urlTheme] || '#102E27');
+      state.theme = urlTheme; paintTheme(urlTheme);
     }
 
     initNavGrips();

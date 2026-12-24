@@ -59,6 +59,8 @@ function section(t) { console.log('\n── ' + t + ' ──'); }
   eq('主 Slogan 第二行英文译文 = 品牌手册', I18N.translate('一年年养下去。'), 'Kept for years.');
   ok('主 Slogan 英文词典不含 Nurture 旧译变体', !Object.keys(EN).some(k => /Nurture/i.test(EN[k])));
   ok('新增界面语言文案已翻译', I18N.translate('界面语言') !== '界面语言' && I18N.translate('跟随系统（自动）') !== '跟随系统（自动）');
+  ok('「跟随系统」主题文案已翻译', I18N.translate('跟随系统') === 'Follow system' && I18N.translate('浅色 → 极简浅色 · 深色 → 年轮') === 'Light → Minimal Light · Dark → Projennial');
+  ok('「跟随系统」切换提示已翻译（无中文残留）', I18N.translate('已随系统切换到「年轮」主题') === 'Switched to the “Projennial” theme following the system' && I18N.translate('已切换到「跟随系统」主题') === 'Switched to “Follow system” theme');
   ok('「中文」不再被片段误译为 Medium文', I18N.translate('中文') !== 'Medium文', JSON.stringify(I18N.translate('中文')));
   // 允许少量译文仍含中文（文档路径 / 占位符 / 品牌名），但不能大面积漏翻。
   const cjkVals = keys.filter((k) => /[\u4e00-\u9fff]/.test(EN[k]));

@@ -260,7 +260,9 @@ function makeEnv(opts = {}) {
 
   const body = new El('', true);
   const htmlRoot = new El('', true);
-  htmlRoot.setAttribute = () => {};
+  htmlRoot.attrs = {};
+  htmlRoot.setAttribute = (k, v) => { htmlRoot.attrs[k] = String(v); };
+  htmlRoot.getAttribute = (k) => (Object.prototype.hasOwnProperty.call(htmlRoot.attrs, k) ? htmlRoot.attrs[k] : null);
   const headEl = new El('__head', true);
 
   Object.assign(document, {
@@ -309,6 +311,8 @@ function makeEnv(opts = {}) {
   const winListeners = {};   // window.addEventListener 的监听（message / resize 等）
   const topPosted = [];      // DSH 双层 iframe 时内页发给 window.top 的桥消息
   const windowObj = { prompt: () => null, mermaid: undefined, location, localStorage, navigator };
+  // 主题跟随系统：测试可注入 matchMedia 桩（默认不注入 → app.js 走无 matchMedia 的降级路径）
+  if (typeof opts.matchMedia === 'function') windowObj.matchMedia = opts.matchMedia;
   windowObj.addEventListener = (type, fn) => { (winListeners[type] = winListeners[type] || []).push(fn); };
   windowObj.removeEventListener = (type, fn) => {
     const a = winListeners[type] || []; const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1);
@@ -1180,6 +1184,79 @@ async function waitFor(fn, ms) {
     check('从侧栏图标进入后设置页按钮同步为「完成排序」（btn-icon 已移除）',
       b2.innerHTML.includes('完成排序') && !b2.innerHTML.includes('nav-order-label') && !b2.classList.contains('btn-icon'));
     check('排序入口图标化后无未处理异常', globalErrors.length === 0, globalErrors[0]);
+  }
+  // ---------- 12. 跟随系统主题：prefers-color-scheme 实时解析，无需刷新 ----------
+  console.log('\n── 12. 跟随系统主题（prefers-color-scheme 实时切换）──');
+  {
+    globalErrors.length = 0;
+    let dark = false;
+    const mqFns = [];
+    const mq = {
+      media: '(prefers-color-scheme: dark)',
+      get matches() { return dark; },
+      addEventListener(type, fn) { if (type === 'change') mqFns.push(fn); },
+      removeEventListener() {},
+      addListener(fn) { mqFns.push(fn); },
+    };
+    const themeList = [
+      { id: 'perennial', name: '年轮', desc: '深松绿 · 燕麦纸 · 赭金', dark: true, color: '#D9A953' },
+      { id: 'light', name: '极简浅色', desc: '白天/投屏', dark: false, color: '#2563EB' },
+      { id: 'oled', name: '纯黑', desc: 'OLED 夜间省电', dark: true, color: '#7C5CFF' },
+    ];
+    const settingsPosts = [];
+    const route = (u, init) => {
+      if (u.startsWith('/api/bootstrap')) return { data: { ok: true, data: { settings: Object.assign({}, SETTINGS, { theme: 'auto' }), counts: {}, hasProjects: true, themes: themeList, cap: { pickFolder: { supported: false } } } } };
+      if (u === '/api/settings' && init && init.method === 'POST') { settingsPosts.push(JSON.parse(init.body)); return { data: { ok: true, data: SETTINGS } }; }
+      return defaultRoute(u, init);
+    };
+    const env = makeEnv({ search: '?view=settings', route, matchMedia: () => mq });
+    run(env);
+    await waitFor(() => env.registry.get('view-settings') && env.registry.get('view-settings').innerHTML.includes('data-theme-pick="auto"'), 4000);
+    await sleep(80);
+    const attr = () => env.document.documentElement.attrs['data-theme'];
+    const st = () => env.registry.get('view-settings').innerHTML;
+
+    check('设置页出现「跟随系统」主题卡（data-theme-pick="auto"）', st().includes('data-theme-pick="auto"') && st().includes('跟随系统'));
+    check('auto + 系统浅色 → data-theme=light', attr() === 'light', attr());
+    check('「跟随系统」卡为选中态', /class="theme-card active" data-theme-pick="auto"/.test(st()));
+    check('注册了 prefers-color-scheme 的 change 监听', mqFns.length > 0, 'fns=' + mqFns.length);
+
+    dark = true; mqFns.slice().forEach(fn => fn({ matches: true, media: mq.media }));
+    await sleep(30);
+    check('系统切深色：同一页面内 data-theme 立即变 perennial（未重跑 app.js）', attr() === 'perennial', attr());
+    check('系统切深色：弹出「已随系统切换」提示', env.htmlLog.some(x => x.html.includes('已随系统切换到「年轮」主题')));
+    check('系统切深色：设置仍保持「跟随系统」选中', /class="theme-card active" data-theme-pick="auto"/.test(st()));
+
+    dark = false; mqFns.slice().forEach(fn => fn({ matches: false, media: mq.media }));
+    await sleep(30);
+    check('系统切回浅色：data-theme 立即变 light', attr() === 'light', attr());
+
+    const themeTarget = (id) => ({ closest: (sel) => (sel === '[data-theme-pick]' ? { dataset: { themePick: id } } : null) });
+    fire(env, 'click', { target: themeTarget('oled'), preventDefault() {} });
+    await sleep(80);
+    check('点击具体主题卡 → data-theme=oled', attr() === 'oled', attr());
+    check('POST /api/settings 保存 theme=oled', settingsPosts.some(p => p.theme === 'oled'), JSON.stringify(settingsPosts));
+    check('localStorage pm_theme=oled', env.sandbox.localStorage.getItem('pm_theme') === 'oled');
+    dark = true; mqFns.slice().forEach(fn => fn({ matches: true, media: mq.media }));
+    await sleep(30);
+    check('手动选定的具体主题不受系统深浅切换影响', attr() === 'oled', attr());
+
+    fire(env, 'click', { target: themeTarget('auto'), preventDefault() {} });
+    await sleep(80);
+    check('点回「跟随系统」→ 立即按当前系统深色解析为 perennial 并保存', attr() === 'perennial' && settingsPosts.some(p => p.theme === 'auto'), attr());
+    check('localStorage pm_theme=auto', env.sandbox.localStorage.getItem('pm_theme') === 'auto');
+
+    check('Mermaid 图也按解析后的主题判明暗', APP_SRC.includes('themeIsLight(state.theme)'));
+    check('CSS 有「跟随系统」左浅右深预览的样式', /\.theme-preview-auto\s*\{[^}]*linear-gradient/.test(CSS_SRC));
+
+    dark = true;
+    const envUrl = makeEnv({ search: '?view=settings&theme=auto', route, matchMedia: () => mq });
+    run(envUrl);
+    await waitFor(() => envUrl.registry.get('view-settings') && envUrl.registry.get('view-settings').innerHTML.includes('data-theme-pick="auto"'), 4000);
+    await sleep(60);
+    check('?theme=auto 也跟随系统（深色 → perennial）', envUrl.document.documentElement.attrs['data-theme'] === 'perennial', envUrl.document.documentElement.attrs['data-theme']);
+
+    check('跟随系统主题无未处理异常', globalErrors.length === 0, globalErrors[0]);
   }
   console.log('\n==============================================');
   console.log('通过 ' + pass + ' 项，失败 ' + fail + ' 项');
