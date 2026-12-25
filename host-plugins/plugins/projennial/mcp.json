@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "projennial": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "${CODEBUDDY_PLUGIN_ROOT}/mcp/server.js"
+      ],
+      "cwd": "${CODEBUDDY_PROJECT_DIR}",
+      "env": {
+        "PROJENNIAL_HOST": "workbuddy",
+        "CODEBUDDY_PROJECT_DIR": "${CODEBUDDY_PROJECT_DIR}"
+      }
+    }
+  }
+}

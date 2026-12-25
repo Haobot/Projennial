@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "projennial": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "${ZCODE_PLUGIN_ROOT}/mcp/server.js"
+      ],
+      "cwd": "${ZCODE_PROJECT_DIR}",
+      "env": {
+        "PROJENNIAL_HOST": "zcode",
+        "ZCODE_PROJECT_DIR": "${ZCODE_PROJECT_DIR}"
+      },
+      "enabled": true,
+      "timeoutMs": 200000
+    }
+  }
+}

@@ -189,6 +189,19 @@ dsh web               # 重启 dsh；重启后**侧栏底部**会出现 Projenni
 
 详见 `dsh-projennial/README.md`；契约测试：`npm run test:dsh-plugin`。
 
+### 🌱 Kimi Code / ZCode / WorkBuddy 插件（v0.1）
+
+同一套核心（共享 MCP server + 技能）打包成三份宿主 manifest：`host-plugins/plugins/projennial/`。
+三家都通过 `~/.projectmonitor/instance.json` 连接**本机常驻**的 Projennial 桌面版 / CLI 实例
+（瘦客户端，只走 127.0.0.1 REST，不直接写 CSV），提供 12 个 `projennial_*` MCP 工具、
+`/projennial:status|recap|inspire|task` 命令与技能。
+
+- **Kimi Code**：`kimi.plugin.json`（skills / commands / sessionStart / MCP；没有 UI 槽位）
+- **ZCode**：`.zcode-plugin/plugin.json` + `.mcp.json`
+- **WorkBuddy**：`.codebuddy-plugin/plugin.json` + `mcp.json`
+
+前置：Projennial 实例在运行、PATH 上有 Node.js ≥ 18。安装、工具表与验收：`host-plugins/README.md`；测试：`npm run test:host-plugins`。
+
 ---
 
 ## 它做什么
@@ -357,6 +370,7 @@ Projennial/
 │   └── theme.css    液态玻璃设计系统 + 7 套主题（含年轮品牌主题）
 ├── brand/projennial/ 品牌资料：BRAND-BOOK.md（最终口径）、成图、叙事页与生成工具（只读依据，不参与运行时）
 ├── dsh-projennial/  DeepSeek Harness 插件（侧栏入口 + 滑出抽屉 + 内嵌 pm/ 生成副本）
+├── host-plugins/    Kimi Code / ZCode / WorkBuddy 共享 MCP 插件（host-plugins/README.md）
 ├── tools/           构建辅助脚本（make-brand-icons.py 生成品牌图标；make-icons.py 生成桌面图标；make-mac-icons.py 生成 macOS 图标；sync-dsh-plugin.js 同步 dsh 插件内嵌副本）
 ├── site/            介绍与下载页（index.html + assets；线上 https://dl.davenger.cloud/projennial/；发布工具 tools/publish_download_page.py）
 ├── cloudbase/       CloudBase 公网反馈后端（HTTP 云函数 + 部署说明；可选，见 cloudbase/README.md）

@@ -1,0 +1,26 @@
+{
+  "displayName": "Projennial",
+  "shortDescription": "Care for projects AI wrote",
+  "longDescription": "Bring Projennial · 年轮 into Kimi Code: read a local project’s goal, next step, health and open tasks, capture inspirations, and update tasks through the Projennial MCP tools. Connects only to the Projennial desktop/CLI instance on this computer via 127.0.0.1; it never writes CSV files directly.",
+  "developerName": "Haobot",
+  "tryPrompts": [
+    "Show my project status from Projennial",
+    "Capture this inspiration in Projennial"
+  ],
+  "mcpOverrides": {
+    "projennial": {
+      "displayName": "Projennial · 年轮",
+      "description": "The shared Projennial MCP server: status, projects, tasks, inspirations, notes, commits, queue and memory search."
+    }
+  },
+  "skillOverrides": {
+    "projennial": {
+      "displayName": "Projennial · 年轮",
+      "description": "Use Projennial project context: goals, next actions, tasks, inspirations and memory."
+    },
+    "projennial-start": {
+      "displayName": "Projennial session check",
+      "description": "On session start, read the Projennial brief for the current directory if it is a registered project."
+    }
+  }
+}

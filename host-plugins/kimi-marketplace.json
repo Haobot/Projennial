@@ -1,0 +1,10 @@
+{
+  "version": "2",
+  "plugins": [
+    {
+      "id": "projennial",
+      "displayName": "Projennial · 年轮",
+      "source": "./plugins/projennial"
+    }
+  ]
+}

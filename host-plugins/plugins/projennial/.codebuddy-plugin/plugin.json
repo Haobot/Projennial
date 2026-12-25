@@ -1,0 +1,54 @@
+{
+  "name": "projennial",
+  "version": "0.1.0",
+  "description": "Projennial · 年轮：读取本机项目的目标、下一步、健康度与待办，捕捉灵感，更新任务。",
+  "author": {
+    "name": "Haobot",
+    "email": "",
+    "url": "https://github.com/Haobot/Projennial"
+  },
+  "homepage": "https://github.com/Haobot/Projennial",
+  "repository": "https://github.com/Haobot/Projennial",
+  "license": "GPL-3.0-only",
+  "keywords": [
+    "projennial",
+    "年轮",
+    "project-care",
+    "tasks",
+    "inspiration",
+    "memory",
+    "mcp"
+  ],
+  "skills": [
+    "./skills/projennial",
+    "./skills/projennial-start"
+  ],
+  "commands": "./commands/",
+  "extensions": {
+    "ai.workbuddy": {
+      "schemaVersion": "1.0.0",
+      "display": {
+        "name": "Projennial · 年轮",
+        "name_zh": "Projennial · 年轮",
+        "name_en": "Projennial",
+        "description_zh": "读取本机项目的目标、下一步、健康度与待办，捕捉灵感，更新任务。",
+        "description_en": "Read a local project’s goal, next step, health and tasks; capture inspirations; update tasks.",
+        "examples_zh": [
+          "看看年轮里我项目的近况",
+          "把这条灵感记到年轮"
+        ],
+        "examples_en": [
+          "Show my project status from Projennial",
+          "Capture this inspiration in Projennial"
+        ]
+      },
+      "policy": {
+        "mcpServers": {
+          "projennial": {
+            "timeout": 200000
+          }
+        }
+      }
+    }
+  }
+}

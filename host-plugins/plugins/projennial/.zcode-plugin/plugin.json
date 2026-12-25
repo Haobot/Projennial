@@ -1,0 +1,27 @@
+{
+  "name": "projennial",
+  "version": "0.1.0",
+  "description": "Projennial · 年轮：读取本机项目的目标、下一步、健康度与待办，捕捉灵感，更新任务。",
+  "author": {
+    "name": "Haobot",
+    "url": "https://github.com/Haobot/Projennial"
+  },
+  "homepage": "https://github.com/Haobot/Projennial",
+  "repository": "https://github.com/Haobot/Projennial",
+  "license": "GPL-3.0-only",
+  "keywords": [
+    "projennial",
+    "年轮",
+    "project-care",
+    "tasks",
+    "inspiration",
+    "memory",
+    "mcp"
+  ],
+  "skills": [
+    "./skills/projennial",
+    "./skills/projennial-start"
+  ],
+  "commands": "./commands",
+  "mcpServers": ".mcp.json"
+}

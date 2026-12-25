@@ -1,0 +1,76 @@
+{
+  "$schema": "https://statics.kimi.ai/catalog/schemas/kimi.plugin.schema.json",
+  "name": "projennial",
+  "version": "0.1.0",
+  "description": "Projennial · 年轮：读取本机项目的目标、下一步、健康度与待办，捕捉灵感，更新任务。",
+  "keywords": [
+    "projennial",
+    "年轮",
+    "project-care",
+    "tasks",
+    "inspiration",
+    "memory",
+    "mcp"
+  ],
+  "author": "Haobot",
+  "homepage": "https://github.com/Haobot/Projennial",
+  "license": "GPL-3.0-only",
+  "skills": [
+    "./skills/projennial",
+    "./skills/projennial-start"
+  ],
+  "commands": "./commands/",
+  "sessionStart": {
+    "skill": "projennial-start"
+  },
+  "mcpServers": {
+    "projennial": {
+      "command": "node",
+      "args": [
+        "./mcp/server.js"
+      ],
+      "cwd": "./",
+      "env": {
+        "PROJENNIAL_HOST": "kimi-code"
+      },
+      "startupTimeoutMs": 20000,
+      "toolTimeoutMs": 200000
+    }
+  },
+  "interface": {
+    "defaultLocale": "zh-CN",
+    "locales": "./locales/",
+    "displayName": "Projennial · 年轮",
+    "shortDescription": "照料 AI 写出来的项目",
+    "longDescription": "把 Projennial · 年轮接入 Kimi Code：读取本机项目的目标、下一步、健康度与待办，捕捉灵感，并更新任务。通过本机 127.0.0.1 的 MCP 工具连接桌面版 / CLI 年轮实例，不直接写 CSV。",
+    "developerName": "Haobot",
+    "websiteURL": "https://github.com/Haobot/Projennial",
+    "iconUrl": "https://raw.githubusercontent.com/Haobot/Projennial/main/web/icon-192.png",
+    "category": "PRODUCTIVITY",
+    "hostKind": "local",
+    "tryPrompts": [
+      "看看年轮里我项目的近况",
+      "把这条灵感记到年轮"
+    ],
+    "brandColor": {
+      "light": "#102E27",
+      "dark": "#A9C685"
+    },
+    "mcpOverrides": {
+      "projennial": {
+        "displayName": "Projennial · 年轮",
+        "description": "年轮 MCP server：状态、项目、任务、灵感、备注、提交、目标队列与记忆检索。"
+      }
+    },
+    "skillOverrides": {
+      "projennial": {
+        "displayName": "Projennial · 年轮",
+        "description": "用年轮里的项目目标、下一步、任务、灵感与记忆做长期照料。"
+      },
+      "projennial-start": {
+        "displayName": "年轮会话启动检查",
+        "description": "会话启动时，如果当前目录在年轮登记过，读取项目简报作为背景。"
+      }
+    }
+  }
+}

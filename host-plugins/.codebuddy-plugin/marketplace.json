@@ -1,0 +1,21 @@
+{
+  "name": "projennial-host-plugins",
+  "description": "Projennial · 年轮 的 Kimi Code / ZCode / WorkBuddy 插件",
+  "owner": {
+    "name": "Haobot"
+  },
+  "plugins": [
+    {
+      "name": "projennial",
+      "source": "./plugins/projennial",
+      "version": "0.1.0",
+      "description": "Projennial · 年轮：读取本机项目的目标、下一步、健康度与待办，捕捉灵感，更新任务。",
+      "category": "productivity",
+      "author": {
+        "name": "Haobot",
+        "url": "https://github.com/Haobot/Projennial"
+      },
+      "homepage": "https://github.com/Haobot/Projennial"
+    }
+  ]
+}
