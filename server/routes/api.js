@@ -28,6 +28,7 @@ const crypto = require('crypto');
 const inspiration = require('../lib/inspiration');
 const harness = require('../lib/harness');
 const peerApi = require('./peer-api');
+const dshBridge = require('../lib/dshBridge');
 const { newId, nowStr, fmtDate, todayStr, toInt, toBool, safeJson, trunc, normPath, daysBetween, relTime, mapLimit } = require('../lib/util');
 
 // ---------------- 默认设置（扁平键，与 docs/02-数据字典.md 一致）----------------
@@ -442,11 +443,23 @@ function normalizeAiInfo(x) {
   };
 }
 
-/** 当前灵感 AI 后端：DSH 注入优先，否则回退到现有 api/cli 派发通道 */
+/**
+ * 当前可用的 DSH 灵感 AI 提供者：
+ *   1. 内嵌模式下由 createServer({ inspirationAi }) 注入的 app.inspirationAi；
+ *   2. DSH 桌面客户端模式下，读取 DSH 插件发布在本机回环的模型桥（dshBridge）。
+ */
+function activeInspirationAi(app) {
+  if (app.inspirationAi) return app.inspirationAi;
+  try { if (dshBridge.readDescriptor()) return dshBridge.provider(); } catch (e) { /* 读不到桥就回退 */ }
+  return null;
+}
+
+/** 当前灵感 AI 后端：DSH 注入/本机桥接优先，否则回退到现有 api/cli 派发通道 */
 async function inspirationAiInfo(app, settings) {
-  if (app.inspirationAi) {
+  const provider = activeInspirationAi(app);
+  if (provider) {
     try {
-      return normalizeAiInfo(await app.inspirationAi.info());
+      return normalizeAiInfo(await provider.info());
     } catch (e) {
       return normalizeAiInfo({ available: false, channel: 'dsh', label: 'DSH · 不可用', reason: String((e && e.message) || e) });
     }
@@ -491,11 +504,12 @@ async function inspirationAiInfo(app, settings) {
 
 async function callInspirationAi(app, settings, prompt, info) {
   if (info.channel === 'dsh') {
-    if (!app.inspirationAi || typeof app.inspirationAi.generate !== 'function') {
+    const provider = activeInspirationAi(app);
+    if (!provider || typeof provider.generate !== 'function') {
       return { ok: false, text: '', output: '', error: '未注入 DSH AI 桥', channel: 'dsh', provider: info.provider, model: info.model, durationMs: 0 };
     }
     let r = null;
-    try { r = await app.inspirationAi.generate(prompt); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
+    try { r = await provider.generate(prompt); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
     const text = String(r && r.text !== undefined && r.text !== null ? r.text : ((r && r.output) || ''));
     return {
       ok: !!(r && r.ok) && !!text.trim(),

@@ -4093,10 +4093,18 @@
         '<div class="result-box">正在定位工作区并打开任务…</div>';
       try {
         // 1) 只读：服务端给出提示词、项目目录和能定位到的 DSH 工作区（不派发、不执行）
-        const target = await api('/api/tasks/' + t.id + '/dsh-target', {
+        let target = await api('/api/tasks/' + t.id + '/dsh-target', {
           method: 'POST', body: { style: state.promptState.style }
-        });
-        if (!target.available) throw new Error(target.error || '当前不在 DSH 插件里运行，无法唤醒 DSH 任务窗口；请从 DSH 侧栏的 Projennial · 年轮抽屉中执行');
+        }).catch(() => null);
+        // 桌面实例客户端模式：桌面服务没有注入 DSH workspaceResolver，dsh-target 会
+        // 返回 available:false；提示词仍可用普通 prompt 接口拿，工作区交给 DSH 窗口侧
+        // 按 folderPath 匹配 / 创建（client.js 的 wakeDshTask 支持 workspace:null）。
+        if (!target || !target.available) {
+          const pr = await api('/api/tasks/' + t.id + '/prompt', {
+            method: 'POST', body: { style: state.promptState.style }
+          });
+          target = { available: true, prompt: (pr && pr.prompt) || '', folderPath: (proj && proj.folder_path) || '', workspace: null, error: '' };
+        }
         if (target.error) throw new Error(target.error);
         state.promptState.prompt = target.prompt || state.promptState.prompt;
         if (promptBox) promptBox.value = state.promptState.prompt || '';

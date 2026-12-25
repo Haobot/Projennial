@@ -3,79 +3,91 @@
 **简体中文** | [English](README.en.md)
 
 把 **Projennial · 年轮** 作为插件嵌入 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（dsh）的 Web UI。
+**客户端模式（v2.0.1+）**：它是**桌面实例的全界面客户端** —— 不自带服务、不写自己的数据目录；通过
+`~/.projectmonitor/instance.json` 找到正在运行的 Projennial 桌面版 / CLI 实例，把那份实例的完整界面放进 DSH 侧栏抽屉。
 
 > 一瞬间写出来，一年年养下去。Built in a flash. Kept for years.
-> Projennial · 年轮是给 AI 时代写出来的项目，做长期照料的平台。插件里的界面、入口与外壳页都沿用 [品牌手册](https://github.com/Haobot/Projennial/blob/main/brand/projennial/BRAND-BOOK.md) 的年轮 p 图标、深松绿 / 燕麦纸 / 赭金配色与克制的语气。
+> 插件里的界面、入口与外壳页都沿用 [品牌手册](https://github.com/Haobot/Projennial/blob/main/brand/projennial/BRAND-BOOK.md) 的年轮 p 图标、深松绿 / 燕麦纸 / 赭金配色与克制的语气。
 
 **DSH 插件页**：中文界面显示 **Projennial · 年轮**，英文界面显示 **Projennial**；卡片、详情和插件行使用与 `/pm/` 相同的年轮 p 图标（`pm/web/icon.svg`）。标题和说明来自 `locale/en.json`、`locale/zh.json` 的 `meta`，`package.json` 的 `icon` 指向该图标；这些展示元信息不启用插件也会被 DSH 读取。
 
-> **界面语言**：内嵌界面提供中文 / English 切换（设置 → 界面语言，默认跟随系统语言，存 `settings.csv` 的 `ui_lang`）。
+> **界面语言**：界面提供中文 / English 切换（设置 → 界面语言，默认跟随系统语言，存桌面实例的 `settings.csv` 的 `ui_lang`）。
 
 ## 它做什么
+
+**这是「桌面实例的全界面客户端」**：插件不启动内嵌服务，也不写自己的数据目录。它从
+`~/.projectmonitor/instance.json` 发现正在运行的 **Projennial 桌面版 / CLI 实例**，把后者的完整界面嵌进 dsh 的侧栏抽屉。
+**唯一的数据写者 = 桌面实例**。插件卸载时只注销路由 / 关模型桥，绝不关闭桌面实例。
 
 **浏览器侧（一键入口 + 滑出抽屉）** —— 不用记 URL、不用敲地址栏：
 
 - 在**侧栏底部、设置按钮上方**加一个 **Projennial · 年轮** 入口（年轮 p 图标；侧栏收起成 56px 轨道时只显示图标，
-  宽栏时显示图标 + 「Projennial · 年轮」+ 内嵌服务健康点）
-- 点开后从**右缘滑出抽屉**，里面就是完整界面；抽屉是浮层，不挤压会话区
+  宽栏时显示图标 + 「Projennial · 年轮」+ 桌面实例健康点）
+- 点开后从**右缘滑出抽屉**，里面就是桌面实例的完整界面；抽屉是浮层，不挤压会话区
 - 抽屉顶栏是**五个图标按钮**（不占文字宽度）：反馈建议（切到内嵌页的「反馈」视图并聚焦输入框）/ 刷新（重建 iframe）/ 在新标签打开 / 全屏（再点还原）/ 关闭。
-- **用户反馈**：「反馈」页可提交使用建议并查看本机反馈收件箱（来源 + 提交时间 + 正文）；存 `data/feedback.csv`，匿名、无需登录，失败时行内 + toast 显示明确错误。
-  悬停有中文说明，`aria-label` 保留，读屏认得出
+- **用户反馈**：反馈页可提交使用建议并查看本机反馈收件箱；存桌面实例的 `data/feedback.csv`，匿名、无需登录
 - **点抽屉以外的任何地方就自动折叠**（左侧会话区、侧栏都算）；在年轮界面里操作**不会**误关 ——
   iframe 里的点击不冒泡到外层文档
-- 折叠后**右缘正中留一个拉杆**（15×66，半透明，悬停变亮），点它就能把抽屉拉回来，
-  不必绕回左下角的侧栏入口
+- 折叠后**右缘正中留一个拉杆**（15×66，半透明，悬停变亮），点它就能把抽屉拉回来
 - 左缘可拖拽调宽，宽度记在 localStorage；窗口变窄时自动收进可视区
-- 悬浮抽屉静置约 8 秒会自动收起，但必须同时满足「光标确实离开」且「没有输入文字」：焦点 / 指针还在内页，或灵感输入框已有未提交文字（含语音转写）时都不隐藏；灵感草稿另存 localStorage，重载后恢复
-- 抽屉里的界面走 `/pm/?embed=1`，省掉包装页那条顶栏（否则抽屉里会有两条杠）
+- 悬浮抽屉静置约 8 秒会自动收起，但必须同时满足「光标确实离开」且「没有输入文字」；灵感草稿另存 localStorage，重载后恢复
+- 抽屉里的界面走 `/pm/?embed=1`，省掉包装页那条顶栏
 
-**服务端侧（内嵌服务 + 兜底）**：
+**服务端侧（桌面实例客户端 + 兜底）**：
 
-- 插件加载时在 dsh 进程内启动完整的 Projennial 服务（`127.0.0.1:<系统分配端口>`，`port:0` 永不冲突）
-- 在 dsh Web UI 同域注册 `/pm` 路由：iframe 包装页 + 一条 30px 顶栏（状态点 / 版本 / 「在新标签页打开」），
-  直接承载 Projennial 完整界面（前端跑在独立源上，零改动）
-- 两层 iframe（抽屉里的 `/pm/?embed=1` 与 `/pm/` 包装页的内层）都声明 `allow="clipboard-write"`：
-  跨源 iframe 里点击「复制提示词」也能用 Clipboard API 直接写系统剪贴板；被权限策略拒绝时前端 `copyText()`
-  还会用隐藏 textarea + `execCommand('copy')` 回退（无需按 Ctrl+C）
-- `GET /pm/info` 返回插件与内嵌服务的实时状态 JSON（`phase` / `healthy` / `version` / `url` / `baseDir`）
-- **不会白屏**：`/pm/` 每次渲染前探测内嵌服务的 `/api/health`，健康才嵌 iframe；
-  启动中显示「正在启动…」并自动重试，失败/无响应显示兜底页（原因 + 直连地址 + 重试按钮）
-- **远程访问不糊弄**：内嵌服务只监听宿主回环地址。若你从另一台设备打开 DSH，`/pm/` 会明确告诉你
-  「只能在 DSH 所在的那台电脑上打开」，而不是给你一个注定连不上的 iframe（服务端探测此时是好的，
-  只看探测结果会误判）
-- 给内嵌的「灵感」页注入 **当前 DSH 默认模型**：通过 `ctx.llm.stream` 做纯文本归类，实时读取
-  `agentDefaultModel.currentSelection()`；不需要在年轮里另配 API Key，不启动 Agent、不调用工具
-- 插件卸载（dispose）时优雅关闭内嵌服务、注销路由
+- 每次 `/pm` 请求都重新读 `~/.projectmonitor/instance.json`（`PM_INSTANCE_FILE` 或插件配置 `instanceFile` 可覆盖）并探测
+  桌面实例的 `/api/health`；桌面版重启换端口后，下一次刷新就自动跟上
+- 在 dsh Web UI 同域注册 `/pm` 路由：iframe 包装页 + 一条 30px 顶栏（状态点 / 版本 / 「在新标签页打开」）；
+  iframe 的 src 就是桌面实例 URL，前端跑在独立源上、**一行不改**
+- 两层 iframe 都声明 `allow="clipboard-write"`：跨源 iframe 里点「复制提示词」也能写系统剪贴板
+- `GET /pm/info` 返回实时状态 JSON：`phase`（`ready` / `disconnected` / `unhealthy`）/ `healthy` / `version` / `url` /
+  `dataDir`（来自桌面 `/api/health`）/ `instanceFile` / `mode: 'desktop-client'` / `inspirationBridge`
+- **不会白屏**：找不到实例 / 无响应显示兜底页（原因 + 重试 + 直连地址），每 2 秒自动重试；
+  等到桌面实例起来后同一 `/pm/` 页面自动嵌上完整界面（无需重启 dsh）
+- **远程访问不糊弄**：桌面实例只监听回环地址。若从另一台设备打开 DSH 的 `/pm/`，页面会说明
+  「只能在 DSH 所在的那台电脑上打开」，而不会给一个注定连不上的 iframe
+- **灵感页仍用当前 DSH 模型**：插件在 `127.0.0.1` 起一个只接受随机 token 的回环小桥（描述写
+  `~/.projectmonitor/dsh-inspiration-bridge.json`）；桌面实例的 `server/lib/dshBridge.js` 读到它后，
+  `/api/inspirations` 的 AI 归类继续走 `ctx.llm.stream`（当前 `agentDefaultModel.currentSelection()`），
+  不用另配 API Key。桥不可用时自动回退到桌面实例原本的 api / cli / manual 设置
+- **在 DSH 窗口执行待办**：桌面服务没有 DSH 的 `workspaceResolver`，`/api/tasks/:id/dsh-target` 会
+  `available:false`；前端自动退回 `/api/tasks/:id/prompt` 取提示词，再由 DSH 窗口侧的 `wakeDshTask` 按
+  `folderPath` 定位 / 创建 DSH 工作区并提交。效果与原内嵌模式一致
+- 卸载（dispose）时注销 `/pm` 路由、关闭模型桥并删除描述文件；**不关闭桌面实例**
 
-**路由先注册、服务后启动**：注册不依赖启动结果，所以「内嵌服务起不来」也能在 `/pm/` 上看到说明原因的页面，
-而不是 dsh 的 404 或一页空白 iframe。请求打到 `/pm` 时若服务仍在启动，会先等最多 4 秒再决定渲染什么。
+**它不做什么**：不启动 `createServer`，不写 `~/.dsh/projennial-data`，不注册 `instance.json`，
+不提供跨机 Peer（这是桌面版 / CLI 实例的能力）。旧内嵌数据目录若存在会原样留在磁盘上，不删、也不会自动合并进桌面数据。
 
 ### 灵感页的当前模型桥接
 
 - `lib/inspireAi.js` 的 `createInspirationAi(ctx)` 在每次请求时读取 `ctx.get('llm')` 与
-  `ctx.get('agentDefaultModel').currentSelection()`，把 `{ provider, model, reasoningEffort? }` 传给 `llm.stream`。
+  `ctx.get('agentDefaultModel').currentSelection()`，把 `{ provider, model, reasoningEffort? }` 传给 `llm.stream`；
   只拼接正文 `text-delta`（忽略 reasoning），`finish.kind=error/aborted` 或异常转成 `{ ok:false, error }`。
-- `index.js` 启动内嵌服务时通过 `createServer({ inspirationAi })` 注入桥；服务端在 DSH 内优先用它，只有独立运行
-  （桌面 / CLI）才回退到 PM 设置里的 `api` / `cli` 通道。
-- 归类请求**不传 tools**、不创建会话；只把现有项目 id/名称/目标和用户原文交给模型，要求返回 JSON。
-- 修改了 `index.js` / `lib/inspireAi.js` 或 `pm/` 副本后需 **重启 DSH** 才会加载新代码；模型切换本身不需要重启
-  （实时读取当前选择）。
+- `index.js` 不再把这些能力注入内嵌服务，而是启动一个仅本机可达的 HTTP 桥（`127.0.0.1:0`）：`GET /info`、
+  `POST /generate`（带 `x-projennial-bridge-token` 随机 token）。描述文件 `dsh-inspiration-bridge.json` 以 0600
+  写在与 `instance.json` 相同的目录（`PM_DSH_BRIDGE_FILE` 可覆盖，测试用）。
+- 桌面实例的 `server/lib/dshBridge.js` 每次灵感请求读取这份描述，把 `info()` / `generate()` 接到
+  DSH 默认模型上；读不到、超时或 DSH 未选模型时回退到桌面设置里的 api / cli / manual。
+- 归类请求**不传 tools**、不创建会话；只把现有项目 id / 名称 / 目标和用户原文交给模型，要求返回 JSON。
+- 修改 `index.js` / `lib/inspireAi.js` 后需 **重启 DSH**；模型切换本身不需要重启（实时读取当前选择）。
 
 ### 排查
 
 | 现象 | 先看 |
 |---|---|
-| `/pm/` 显示「内嵌服务无响应」 | 点兜底页的「直接打开内嵌服务」确认端口是否可连；看 dsh 日志里 `[projennial]` 行 |
-| `/pm/` 界面正常但样式/脚本 404 | 插件副本缺失或过期 → `node tools/sync-dsh-plugin.js` 后重启 dsh |
-| 插件整个没加载 | `dsh --profile web --dump-config` 看有没有 `id: projennial`；确认 profile 的 link 路径真实存在（旧包需按上方「从旧插件升级」重装） |
-| 从手机/另一台电脑打开 `/pm/` 提示「只能在宿主机打开」 | 预期行为：内嵌服务只监听 `127.0.0.1`，且**没有访问口令**。请在宿主电脑上打开，或用桌面版 / 局域网版 |
-| 侧栏底部没有 Projennial 入口 | 客户端 bundle 没加载：先看 `/plugins/dsh-projennial/client.js` 是否 200；再看 dsh 启动日志有没有 `did not activate`。DSH 0.3 起 `dsh.client.inject` 是客户端包依赖边（写真实包名），服务注入写在客户端模块导出的 `inject: ['slots']` |
-| 抽屉打开了但里面空白 | 这是内嵌服务的问题、不是抽屉的问题：点抽屉里的「新标签打开」看 `/pm/` 是否正常，再按上一行的办法查 |
-| 插件改了代码但 dsh 里没变化 | 插件代码在 dsh 启动时 require 进内存，**必须重启 dsh**；只有 `pm/web/` 下的静态前端是每次请求现读盘、不用重启。**「半新半旧」判据**：磁盘副本 grep 是新的 ✅、静态 `app.js` 是新的 ✅、但 `/api/bootstrap` 下发的 cap 还是旧的 ❌ → 就是宿主进程里的 Node 模块缓存，刷新无效，⌘Q 重启 DSH 才生效（复盘详见 `docs/05-经验与教训.md`） |
+| `/pm/` 写「等待 Projennial · 年轮 桌面版」 | 先启动 Projennial 桌面版，确认 `~/.projectmonitor/instance.json` 存在；`/pm/info` 的 `phase` / `error` 会说明原因。页面每 2 秒自动重试 |
+| `/pm/` 写「桌面实例无响应」 | 实例发现文件可能 stale：重启桌面版；或看 `/pm/info` 的 `url` 后 `curl <url>/api/health` |
+| 桌面版重启换端口后页面还是旧的 | 刷新即可 —— 每次 `/pm` 都重新读 `instance.json`；`/pm/info` 会给出当前 `url` |
+| 从手机 / 另一台电脑打开 `/pm/` 提示「只能在宿主机打开」 | 预期行为：桌面实例只监听 `127.0.0.1` 且没有访问口令。请在宿主电脑上打开，或用桌面版 / 局域网版 |
+| 侧栏底部没有 Projennial 入口 | 客户端 bundle 没加载：看 `/plugins/dsh-projennial/client.js` 是否 200；再看 dsh 启动日志有没有 `did not activate` |
+| 抽屉打开了但里面空白 | 点抽屉里的「新标签打开」看 `/pm/`；`/pm/info` 的 `phase` / `error` 会给原因（不是 DSH 抽屉的问题） |
+| 插件改了代码但 dsh 里没变化 | Host 侧 `index.js` 在 dsh 启动时加载：必须重启 dsh。**界面代码现在来自桌面实例**：改了 `server/` / `web/` 要先重建桌面版（`npm run dist:mac`）并重开它 |
+| 灵感页显示「未配置自动解析」 | 如果没有可用的 DSH 模型桥就回退桌面设置；在桌面版「设置 → AI 派发」配置 api / cli，或确认 DSH 正在运行且选了默认模型 |
+| `/api/tasks/:id/dsh-target` 返回 `available:false` | 客户端模式的预期：前端会回退 `/prompt` + DSH 窗口侧 `wakeDshTask`。**要重建桌面版（含该前端改动）** 才生效 |
 
 ## 安装
 
-前置：DSH Desktop 或 DSH CLI、可用的 pnpm。已在 DSH **0.3.0-rc.4**（Desktop，`desktop` profile）验证。
+前置：DSH Desktop 或 DSH CLI、可用的 pnpm，**以及正在运行的 Projennial 桌面版（或 CLI 实例）** —— 客户端模式只连接它，不自己写数据。已在 DSH **0.3.0-rc.4**（Desktop，`desktop` profile）验证。
 
 ### 从 npm 安装（推荐）
 
@@ -97,7 +109,7 @@ dsh --profile web --dump-config
 ### 从本地目录安装（开发用）
 
 ```bash
-# 1. 先生成/刷新内嵌副本（必须；改了 server/、web/、config.default.json 后都要重跑）
+# 1. 刷新插件包里的附属副本（icon / vendor 一致性测试用；改 server/、web/、config.default.json 后重跑）
 node tools/sync-dsh-plugin.js
 
 # 2. 安装到正在使用的 profile（本地目录安装为 pnpm link，插件目录的改动重启/重载即生效）
@@ -112,8 +124,8 @@ dir %USERPROFILE%\.dsh\profiles\web\node_modules\dsh-projennial
 dsh web
 ```
 
-冒烟测试（无需安装 dsh：vendor 一致性、启动、当前 DSH 模型桥接、路由、dispose、降级、兜底页真失败、
-远程访问、渲染转义、配置 schema 与优先级、客户端半侧静态契约（含 iframe 的 clipboard-write 委托））：
+冒烟测试（无需安装 dsh：vendor 一致性、桌面实例发现、/pm 与 /pm/info、模型桥、dispose、兜底页、动态端口、
+远程访问、渲染转义、配置 schema、客户端半侧静态契约（含 iframe 的 clipboard-write 委托））：
 
 ```bash
 node tests/dsh-plugin-smoke.js
@@ -121,49 +133,38 @@ node tests/dsh-plugin-smoke.js
 
 ## 配置
 
-插件声明了 Cordis `Config`（Standard Schema v1），**按 profile 的 `cordis.patch.yml` 以 loader 条目 id 覆盖**：
+客户端模式只需要一个可选的 `instanceFile`（留空 = `PM_INSTANCE_FILE` → `~/.projectmonitor/instance.json`）：
 
 ```yaml
-# ~/.dsh/profiles/web/cordis.patch.yml
+# ~/.dsh/profiles/desktop/cordis.patch.yml
 - id: projennial
   config:
-    dataDir: 'D:\projennial-data'   # CSV 数据目录；留空则按下方的优先级回退
-    port: 8790               # 内嵌服务端口；0（默认）= 由系统分配
+    instanceFile: '/Users/you/.projectmonitor/instance.json'
 ```
 
 | 字段 | 类型 | 默认 | 说明 |
 |---|---|---|---|
-| `dataDir` | string | `''` | CSV 数据目录。留空 = 逐级回退 |
-| `port` | integer 0-65535 | `0` | 内嵌服务端口。`0` = 系统分配（默认，永不冲突）；写死端口便于直接访问/加书签，被占用时自动 +1 重试 |
+| `instanceFile` | string | `''` | 桌面实例发现文件路径；留空走 `PM_INSTANCE_FILE` / 默认 `~/.projectmonitor/instance.json` |
+
+> **旧配置兼容**：上一个内嵌版本的 `dataDir` / `port` 字段仍会被接受、但**不再生效**（启动时日志会告警；
+> 不让旧 profile 的配置校验把 dsh 整个卡死）。旧内嵌数据目录（`~/.dsh/projennial-data` 或更早的
+> `~/.dsh/projectmonitor-data`）原样留在磁盘上，**不删也不会自动合并**到桌面版数据。需要搬数据请用桌面版导出 / 导入。
 
 改了 patch 之后**要重启 dsh**（配置在插件启动时解析）。
 
-> ⚠️ **配置写错会让 dsh 整个起不来**，不是静默忽略 —— 校验失败时 dsh 会拒绝装载插件树并打印
-> 逐条原因与字段路径（例：`unknown 配置项 datDir (at datDir)`）。这是 cordis 的既定策略：宁可
-> 起不来，也不带着错配置半死不活。看到这种报错就改 patch 里的键名/取值，别去翻插件代码。
->
-> 拼错的键**故意**不放过：静默失效的配置项是最难查的一类问题。
+> ⚠️ **未知配置项仍会让 dsh 整个起不来** —— 校验失败时 dsh 会拒绝装载插件树并打印逐条原因与字段路径。
+> 拼错的键（如 `datDir`）故意不放过 —— 静默失效是最难查的一类问题。
 
-### 数据目录的优先级
+### 数据目录
 
-`插件配置 dataDir` → `环境变量 DSH_PROJENNIAL_DATA_DIR` → `旧变量 DSH_PM_DATA_DIR（兼容）` → `默认 %USERPROFILE%\.dsh\projennial-data\`
-
-当前生效的是哪一级、以及实际落在哪，直接看 `GET /pm/info` 的 `baseDir` 与 `dataDirSource`
-（`插件配置` / `环境变量 DSH_PROJENNIAL_DATA_DIR` / `环境变量 DSH_PM_DATA_DIR（旧版兼容）` / `默认位置`）—— 数据目录找错地方时一眼看出是谁定的。
-
-首次使用默认目录且 `%USERPROFILE%\.dsh\projennial-data\` 为空时，会自动把旧版 `%USERPROFILE%\.dsh\projectmonitor-data\` 复制过来（旧目录保留）；自定义 `dataDir` 或环境变量指向的目录不会被自动迁移。
-
-> **从旧插件升级**：当前包名是 `dsh-projennial`。`dsh-plugin-projennial`（v2.0 品牌升级后）与更早的 `dsh-plugin-projectmonitor` 均已停用；loader 条目 id / slot id 仍为 `projennial`（更早的旧配置 `id: projectmonitor` 需改为 `id: projennial`），客户端 bundle id 与 vendor 同步改为 `dsh-projennial`。请先在所用 profile 中按旧包名移除旧包，再按上方「安装」重新 add 本目录。
-
-与桌面版 `%APPDATA%\Projennial\` **相互独立**（CSV 存储只有进程内锁，两个进程同时写同一份数据会丢更新）。
-想共享就显式指向同一目录，但必须保证同一时刻只有一个实例在写。
+客户端模式下插件**没有自己的 data 目录**：`/pm/info` 的 `dataDir` / `baseDir` 直接来自桌面实例
+`/api/health` 的 `dataDir`（`dataDirSource` 固定为「桌面实例」）。**唯一写者就是桌面实例**，不要试图同时起第二个写者。
 
 ### 这个配置会出现在 dsh 的哪个界面里？
 
 - **「插件清单」标签页**：只会显示 loader 条目（id / 模块名 / 启用状态 / Cordis 挂载状态），
   **不显示也不支持编辑配置值** —— 该投影在 DSH 里被明确设计为只读。
-- **「插件配置」标签页**：要出现在那里，插件必须在 Host 侧注册 settings 命名空间、**并自带一份
-  手写的 React 客户端 bundle**（dsh.client 的 lazy-CJS factory 格式；产它的构建预设未随 npm 发布）。
+- **「插件配置」标签页**：要出现在那里，插件必须在 Host 侧注册 settings 命名空间并自带 React 客户端 bundle。
   本插件没有做这一层，所以那个标签页里不会有它。
 
 ## 客户端半侧是怎么挂上去的（改之前先读）
@@ -199,17 +200,19 @@ React 由外壳统一播种。所以它**不写 JSX**（那需要构建），一
 ## 结构与原理
 
 ```
-index.js            插件入口：createRequire 加载 pm/server/server.js（CJS），
-                    createServer({ port: 0, ... }) 内嵌启动，注册 /pm 路由
+index.js            插件入口：读 instance.json（+ /api/health）发现桌面实例；注册 /pm 包装路由；
+                    起 127.0.0.1 的 DSH 模型桥；/pm/info；dispose（只注销路由/关桥）
 lib/inspireAi.js    当前 DSH 默认模型的灵感归类桥（llm.stream，仅文本，不传 tools）
+lib/client.js       DSH 浏览器侧：侧栏入口 + 抽屉 + DSH 任务窗口桥（未改）
+lib/dshWorkspace.js 旧内嵌模式的 workspaceResolver（本版不再使用）
+pm/                 附属生成副本（icon 来源 / vendor 一致性测试 / 旧版兼容；客户端模式运行时不加载）
 cordis.patch.yml    bundle 声明（把插件注册进 profile 插件树）
-pm/                 生成物：Projennial 的 server/ + web/ + config.default.json 副本
-                    （server.js 按 __dirname 定位它们；pm/package.json 标记 {"type":"commonjs"}
-                      确保 ESM 插件包内的 require 按 CJS 加载）
 ```
 
-与桌面壳同思路（见主 README「桌面壳架构」）：baseDir 注入 + port:0 系统分配 + 前端独立源承载。
-路由用 iframe 而非路径反代，因为 Projennial 前端使用根绝对路径 `fetch('/api/...')`。
+客户端模式与桌面壳同思路：**前端独立源承载**、iframe 不改前端一行。区别是这里 iframe 直接指桌面实例 URL
+（由 `instance.json` 发现），而不是插件进程里 `createServer` 出来的端口。schema 的字段（`phase` / `healthy` /
+`url` / `version` / `dataDir`）与上一版 `/pm/info` 保持同一组主字段；新增 `mode` / `instanceFile` /
+`inspirationBridge`。
 
 ## 卸载
 
@@ -217,7 +220,7 @@ pm/                 生成物：Projennial 的 server/ + web/ + config.default.j
 dsh plugin --profile web remove dsh-projennial
 ```
 
-曾用旧包名 `dsh-plugin-projennial` 或更早的 `dsh-plugin-projectmonitor` 时，先用旧名卸载，再按上方「安装」步骤添加新目录。卸载后内嵌服务随 dispose 关闭、端口释放。
+曾用旧包名 `dsh-plugin-projennial` 或更早的 `dsh-plugin-projectmonitor` 时，先用旧名卸载，再按上方「安装」步骤添加新目录。卸载后 /pm 路由与模型桥关闭；桌面实例继续运行。
 
 ## 许可证
 

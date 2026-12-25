@@ -137,55 +137,49 @@ New-NetFirewallRule -DisplayName "Projennial 8787" -Direction Inbound -LocalPort
 
 > 零第三方依赖，无需 `npm install`，Node 18+ 即可运行。
 
-### 🔌 DeepSeek Harness 插件方式（v1.7）
+### 🔌 DeepSeek Harness 插件方式（v2.0.1 · 桌面实例客户端）
 
-把 Projennial 作为插件嵌入 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的 Web UI：
+先把 **Projennial 桌面版**（或 CLI 实例）开着 —— 它注册 `~/.projectmonitor/instance.json`。DSH 插件是它的**全界面客户端**：
+通过这份实例发现文件找到桌面版，把**桌面实例的完整界面**嵌进 DSH 侧栏抽屉；插件不启动内嵌服务、不写自己的数据目录，
+桌面实例是唯一写者。
 
 ```bash
-npm run dsh:sync      # 生成插件包内嵌副本（改了 server/、web/ 后必须重跑）
-dsh plugin --profile web add <仓库>\dsh-projennial
-dsh web               # 重启 dsh；重启后**侧栏底部**会出现 Projennial 入口，点它即可
+npm run dsh:sync      # 刷新插件包附属副本（icon / vendor 一致性测试；改 server/、web/ 后重跑）
+dsh plugin --profile web add <仓库>/dsh-projennial
+dsh web               # 重启 dsh；侧栏底部会出现 Projennial 入口
 ```
 
-> 装到**正在运行的那个 profile**：上面的 `web` 是 CLI `dsh web` 的 profile；
-> DeepSeek Harness 桌面版用自己的 `desktop` profile，需在桌面版 **设置 → 插件 → 添加插件 → 安装第三方插件**
-> 选择「本地目录」指向本目录（或让 Agent 用插件管理器安装）。已在桌面版 DSH 0.3.0-rc.4 验证。
+> 装到**正在运行的那个 profile**：上面的 `web` 是 CLI `dsh web` 的 profile；DeepSeek Harness 桌面版用自己的 `desktop` profile，
+> 需在桌面版 **设置 → 插件 → 添加插件 → 安装第三方插件** 选择「本地目录」指向 `dsh-projennial`。已在桌面版 DSH 0.3.0-rc.4 验证。
 
-**怎么用**：不用记 URL —— dsh 侧栏底部（设置按钮上方）有一个 **Projennial · 年轮** 入口（年轮 p 图标），
-点一下从右缘滑出抽屉，里面就是完整界面；抽屉可**全屏**、可拖宽、ESC 关闭。
-悬浮抽屉静置约 8 秒后会自动收起，但必须同时满足「光标确实离开」且「没有输入文字」才隐藏：焦点 / 指针还在内页，或灵感输入框已有文字（含语音转写）时不隐藏；未提交的灵感草稿另存 localStorage，重载后恢复。
-它是浮层，不挤压会话区，所以可以一边看年轮一边继续和 AI 对话。
-地址 `/pm/` 仍然可用（配书签或贴给别人）。
+**怎么用**：侧栏底部（设置按钮上方）的 **Projennial · 年轮** 入口 → 从右缘滑出抽屉，里面就是完整界面；
+抽屉可**全屏**、可拖宽、ESC 关闭。悬浮抽屉静置约 8 秒且光标离开、没有输入文字时自动收起；未提交的灵感草稿另存
+localStorage。地址 `/pm/` 仍可直接访问。
 
-**灵感页的 AI**：在 DSH 内打开 Projennial 的「灵感」页，会直接使用**当前 DSH 选中/default 模型**（通过 `ctx.llm.stream`，每次解析实时读取），无需在年轮里另外填写 API Key；它只做文本归类，不创建 Agent，也不读写项目文件。
+**它怎么连桌面版**：每次 `/pm` 请求都重新读 `~/.projectmonitor/instance.json` 并探 `/api/health`，所以桌面版重启换端口后
+刷新一下即可；找不到 / 无响应时 `/pm/` 给中文兜底页（每 2 秒自动重试），不会白屏。从手机或另一台电脑打开 `/pm/` 会明确说
+「只能在 DSH 所在的那台电脑上打开」。`GET /pm/info` 返回 `phase` / `healthy` / `url` / `version` / `dataDir` / `instanceFile` 等实时状态。
 
-原理与桌面壳相同（`createServer()` 内嵌进宿主进程，port:0 免冲突），UI 经 `/pm` 路由的 iframe 承载，
-顶部 30px 状态栏带「在新标签页打开」。
+**灵感页的 AI**：插件在 `127.0.0.1` 起一个带随机 token 的小桥（描述文件 `~/.projectmonitor/dsh-inspiration-bridge.json`）；
+桌面实例的 `server/lib/dshBridge.js` 读到它后，`/api/inspirations` 的 AI 归类继续走 **当前 DSH 选中/default 模型**
+（`ctx.llm.stream`，不传 tools、不建会话、不读项目文件），不必另配 API Key。桥不可用时回退桌面设置里的 api / cli / manual。
+在 DSH 窗口里执行待办也保持可用：桌面服务没有 `workspaceResolver` 时，前端回退到 `/api/tasks/:id/prompt`，DSH 窗口侧
+`wakeDshTask` 按 `folderPath` 定位 / 创建 DSH 工作区。
 
-**不会白屏**：`/pm/` 每次渲染前探测内嵌服务的 `/api/health` —— 健康才嵌 iframe；启动中显示「正在启动…」并自动重试；
-起不来 / 无响应则显示兜底页（原因 + 直连地址 + 重试按钮）。路由先注册、服务后启动，所以任何时刻打开 `/pm/` 都能看到状态。
-`GET /pm/info` 返回实时状态 JSON（`phase` / `healthy` / `version` / `url` / `baseDir`）。
-
-数据目录独立（`%USERPROFILE%\.dsh\projennial-data\`；旧版 `projectmonitor-data` 会在首次启动时自动复制），与桌面版互不干扰 ——
-设置页「服务器信息 → 数据目录」显示的就是它，可用「打开 data 目录」一键定位。
-
-**可配置**：插件声明了 Cordis `Config`（Standard Schema v1，手写零依赖），支持 `dataDir` 与 `port`，
-按 profile 的 `cordis.patch.yml` 以条目 id 覆盖：
-
+**配置**：插件声明 Cordis `Config`，现在只认可选的 `instanceFile`（默认 `PM_INSTANCE_FILE` → `~/.projectmonitor/instance.json`）：
 ```yaml
 - id: projennial
-  config: { dataDir: 'D:\projennial-data', port: 8790 }
+  config: { instanceFile: '/Users/you/.projectmonitor/instance.json' }
 ```
+旧内嵌版的 `dataDir` / `port` 仍被接受但**不再生效**（启动日志会告警，避免旧 profile 校验把 dsh 卡死）。
+旧内嵌数据目录 `~/.dsh/projennial-data` 会原样保留，**不删、不自动合并**。数据目录以桌面实例 `/api/health` 的 `dataDir` 为准。
 
-优先级 `插件配置 → 环境变量 DSH_PROJENNIAL_DATA_DIR → 旧变量 DSH_PM_DATA_DIR（兼容） → 默认位置`；当前生效的是哪一级看 `/pm/info` 的 `dataDirSource`。
-配置写错 dsh 会**拒绝启动并逐条报出原因**（含字段路径），不会带着错配置静默运行。
-注意 dsh 的「插件清单」页是**只读投影**，不显示也不编辑配置值；详见插件 README。
-
-> **从旧插件升级**：当前包名是 `dsh-projennial`，loader 条目 id 仍是 `projennial`。若装过 `dsh-plugin-projennial`（或更早的 `dsh-plugin-projectmonitor`），请先在所用 profile 移除旧包，再按上面的 add 命令添加新目录（`web` profile 例如 `dsh plugin --profile web remove dsh-plugin-projennial`）；桌面版 DSH 在设置 → 插件里重新安装本地目录。旧数据默认会自动迁移。
-
-> **插件包是内嵌副本，不是引用**：`dsh-projennial/pm/` 由 `npm run dsh:sync` 从 `server/`、`web/` 复制而来。
-> 改了源头没重跑 sync，界面会静默用旧代码；`dsh-plugin-smoke` 会逐字节比对并在不一致时直接判失败。
-> 另外 profile 里记的是**仓库绝对路径**（`link:`），仓库搬家后要按所用 profile（`web` 或 `desktop`）重新 add `<新路径>`，否则插件加载不到。
+> **从旧插件升级**：当前包名是 `dsh-projennial`，loader 条目 id 仍是 `projennial`。若装过 `dsh-plugin-projennial`（或更早的 `dsh-plugin-projectmonitor`），
+> 请先在所用 profile 移除旧包，再按上面的 add 命令添加新目录；桌面版 DSH 在设置 → 插件里重新安装本地目录。
+>
+> `dsh-projennial/pm/` 里仍保留一份源码副本（供 icon 和 `dsh-plugin-smoke` 的 vendor 一致性校验）；**客户端模式运行时不再加载它**，
+> 界面直接来自桌面实例。改了 `server/` / `web/` 的界面要重建并重开桌面版（`npm run dist:mac`）才生效。
+> profile 里记的是**仓库绝对路径**（`link:`），仓库搬家后要重新 add `<新路径>`，否则插件加载不到。
 
 详见 `dsh-projennial/README.md`；契约测试：`npm run test:dsh-plugin`。
 
@@ -483,7 +477,7 @@ npm run dist                 # 产出 dist/Projennial-Setup-2.0.1.exe
 # 品牌口径静态检查 —— Slogan、界面旧名、图标资产、元数据与内嵌副本一致性（无需实例）
 npm run test:brand
 
-# DSH 插件契约冒烟 —— 需先 npm run dsh:sync（自带假 ctx + 真实内嵌服务）
+# DSH 插件契约冒烟 —— 需先 npm run dsh:sync（自带假 ctx + 隔离桌面实例 + 客户端模式 + 模型桥）
 npm run test:dsh-plugin
 
 # 接口冒烟 —— 需要一个运行中的实例，参数是它监听的端口

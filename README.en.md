@@ -135,55 +135,50 @@ New-NetFirewallRule -DisplayName "Projennial 8787" -Direction Inbound -LocalPort
 
 > Zero third-party dependencies, no `npm install` needed, runs on Node 18+.
 
-### 🔌 DeepSeek Harness plugin (v1.7)
+### 🔌 DeepSeek Harness plugin (v2.0.1 · desktop-instance client)
 
-Embed Projennial as a plugin in the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) Web UI:
+Start the **Projennial desktop app** (or a CLI instance) first — it registers `~/.projectmonitor/instance.json`. The DSH plugin is its **full-interface client**:
+it discovers the desktop app through that instance file and embeds the **desktop instance's complete interface** in the DSH sidebar drawer.
+It starts no embedded server and writes no data directory; the desktop instance is the sole writer.
 
 ```bash
-npm run dsh:sync      # 生成插件包内嵌副本（改了 server/、web/ 后必须重跑）
-dsh plugin --profile web add <仓库>\dsh-projennial
-dsh web               # 重启 dsh；重启后**侧栏底部**会出现 Projennial 入口，点它即可
+npm run dsh:sync      # refresh the plugin's ancillary copy (icon / vendor consistency; rerun after server/ or web/ changes)
+dsh plugin --profile web add <repo>/dsh-projennial
+dsh web               # restart dsh; the Projennial entry appears at the bottom of the sidebar
 ```
 
-> Install into **the profile that is actually running**: the `web` above is the profile for the CLI command `dsh web`;
-> the DeepSeek Harness desktop app uses its own `desktop` profile. In the desktop app, go to **Settings → Plugins → Add plugin → Install third-party plugin**
-> and choose “Local directory” pointing to this directory (or let an Agent install it with the plugin manager). Verified on desktop DSH 0.3.0-rc.4.
+> Install into the **profile actually in use**: the `web` above is the CLI `dsh web` profile; the DeepSeek Harness desktop app uses its own
+> `desktop` profile — use **Settings → Plugins → Add plugin → Install third-party plugin** and pick the `dsh-projennial` local directory.
+> Verified on DSH 0.3.0-rc.4 Desktop.
 
-**How to use it**: no need to remember a URL — at the bottom of the dsh sidebar (above the settings button) there is a **Projennial · 年轮** entry (the 年轮 p icon);
-click it to slide out a drawer from the right edge with the full interface inside; the drawer can go **fullscreen**, be resized by dragging, and is closed with ESC.
-The floating drawer auto-hides after about 8 seconds of inactivity only when the cursor has truly left and no text has been entered: it stays open while focus or the pointer is still inside the page, or while the Inspiration input contains text (including voice transcription). Unsubmitted Inspiration drafts are also saved to localStorage and restored after a reload.
-It is an overlay that does not squeeze the conversation area, so you can keep talking with the AI while looking at 年轮.
-The `/pm/` address still works (for bookmarking or sharing with others).
+**How to use**: click the **Projennial · 年轮** entry at the bottom of the sidebar → a drawer slides in from the right with the complete interface;
+it can go fullscreen, be resized, and closes with ESC. A floating drawer auto-hides after ~8s only when the pointer has left and no text is being typed;
+drafts persist in localStorage. `/pm/` remains directly accessible.
 
-**AI on the Inspiration page**: opening Projennial's “Inspiration” page inside DSH directly uses **the currently selected/default DSH model** (via `ctx.llm.stream`, read live on each resolve), with no need to enter a separate API Key in 年轮; it only performs text classification — it does not create an Agent and does not read or write project files.
+**How it reaches the desktop app**: every `/pm` request re-reads `~/.projectmonitor/instance.json` and probes `/api/health`, so a desktop restart on a new port is
+picked up by a refresh. Missing / unresponsive instances get a Chinese fallback page (auto-retries every 2s) — never a blank page. From a phone or another
+machine `/pm/` explains it must be opened on the DSH host. `GET /pm/info` returns `phase` / `healthy` / `url` / `version` / `dataDir` / `instanceFile` etc.
 
-The mechanism is the same as the desktop shell (`createServer()` embedded in the host process, port:0 to avoid conflicts); the UI is hosted in an iframe on the `/pm` route,
-with a 30px status bar at the top containing “Open in new tab”.
+**Inspiration AI**: the plugin starts a loopback HTTP bridge on `127.0.0.1` with a random token (descriptor `~/.projectmonitor/dsh-inspiration-bridge.json`).
+The desktop instance's `server/lib/dshBridge.js` reads it and routes `/api/inspirations` classification through the **current DSH default model**
+(`ctx.llm.stream` — no tools, no session, no project files read), so no API key is needed. If unavailable it falls back to the desktop's api / cli / manual setting.
+Running a todo in DSH still works: without a desktop `workspaceResolver` the UI falls back to `/api/tasks/:id/prompt` and the DSH client's `wakeDshTask`
+locates / creates the DSH workspace by `folderPath`.
 
-**No blank screen**: before each render, `/pm/` probes the embedded service's `/api/health` — the iframe is embedded only when healthy; while starting it shows “Starting…” and retries automatically;
-if it fails to start or does not respond, a fallback page is shown (reason + direct address + retry button). The route is registered first and the service starts after, so opening `/pm/` at any moment shows the status.
-`GET /pm/info` returns a live status JSON (`phase` / `healthy` / `version` / `url` / `baseDir`).
-
-The data directory is separate (`%USERPROFILE%\.dsh\projennial-data\`; the old `projectmonitor-data` is copied automatically on first start) and does not interfere with the desktop app —
-this is what the settings page's “Server info → Data directory” shows, and “Open data directory” locates it in one click.
-
-**Configurable**: the plugin declares a Cordis `Config` (Standard Schema v1, handwritten with zero dependencies) and supports `dataDir` and `port`,
-overridden by entry id in the profile's `cordis.patch.yml`:
-
+**Configuration**: the Cordis `Config` now only takes an optional `instanceFile` (default: `PM_INSTANCE_FILE` → `~/.projectmonitor/instance.json`):
 ```yaml
 - id: projennial
-  config: { dataDir: 'D:\projennial-data', port: 8790 }
+  config: { instanceFile: '/Users/you/.projectmonitor/instance.json' }
 ```
+The old embedded-mode `dataDir` / `port` fields are still accepted but **have no effect** (a startup warning is logged, so old profiles do not fail validation and break dsh).
+The old embedded data directory `~/.dsh/projennial-data` is left untouched — not deleted, not auto-merged. The data directory is the desktop instance's `dataDir` from `/api/health`.
 
-Priority: `plugin config → environment variable DSH_PROJENNIAL_DATA_DIR → legacy variable DSH_PM_DATA_DIR (compatibility) → default location`; to see which level is in effect, check `dataDirSource` in `/pm/info`.
-If the config is wrong, dsh **refuses to start and reports each reason** (including the field path); it will not silently run with a bad config.
-Note that dsh's “Plugin list” page is a **read-only projection** and neither displays nor edits config values; see the plugin README for details.
-
-> **Upgrading from an older plugin package**: the package name is now `dsh-projennial`, and the loader entry id remains `projennial`. If you installed `dsh-plugin-projennial` (or the older `dsh-plugin-projectmonitor`), first remove the old package from the profile in use, then add the new directory with the command above (for the `web` profile, for example, `dsh plugin --profile web remove dsh-plugin-projennial`); for the desktop DSH, reinstall the local directory in Settings → Plugins. Old data is migrated automatically by default.
-
-> **The plugin package is an embedded copy, not a reference**: `dsh-projennial/pm/` is copied from `server/` and `web/` by `npm run dsh:sync`.
-> If you change the source without rerunning sync, the interface silently uses old code; `dsh-plugin-smoke` compares byte by byte and fails outright on any mismatch.
-> Also, the profile records an **absolute repository path** (`link:`); after the repository moves, re-add `<new path>` for the profile in use (`web` or `desktop`), or the plugin cannot be loaded.
+> **Upgrading from the old plugin**: the package name is `dsh-projennial`, loader entry id stays `projennial`. If you installed `dsh-plugin-projennial` (or the older
+> `dsh-plugin-projectmonitor`), remove the old package from the profile first, then add this directory. In DSH Desktop, reinstall from Settings → Plugins.
+>
+> `dsh-projennial/pm/` still keeps a copy of the source (for the icon and the `dsh-plugin-smoke` vendor check), but **client mode no longer loads it at runtime** —
+> the UI comes directly from the desktop instance. Changes to `server/` / `web/` require rebuilding and relaunching the desktop app (`npm run dist:mac`).
+> The profile records an **absolute repository path** (`link:`); after moving the repository re-add `<new path>` or the plugin cannot load.
 
 See `dsh-projennial/README.md` for details; contract test: `npm run test:dsh-plugin`.
 
@@ -480,7 +475,7 @@ If it still fails to start, use the `PROJENNIAL_DISABLE_GPU=1` environment varia
 # 品牌口径静态检查 —— Slogan、界面旧名、图标资产、元数据与内嵌副本一致性（无需实例）
 npm run test:brand
 
-# DSH 插件契约冒烟 —— 需先 npm run dsh:sync（自带假 ctx + 真实内嵌服务）
+# DSH 插件契约冒烟 —— 需先 npm run dsh:sync（自带假 ctx + 隔离桌面实例 + 客户端模式 + 模型桥）
 npm run test:dsh-plugin
 
 # 接口冒烟 —— 需要一个运行中的实例，参数是它监听的端口

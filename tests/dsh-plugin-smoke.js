@@ -1,26 +1,29 @@
 #!/usr/bin/env node
 /**
- * dsh-plugin-smoke.js —— dsh 插件契约冒烟测试（无需安装 dsh、无需 GUI）。
+ * tests/dsh-plugin-smoke.js —— dsh 插件契约冒烟测试（无需安装 dsh、无需 GUI）。
  *
- * 与 desktop-embed.js 同思路：不依赖外部服务，用假 ctx 加载真实插件入口，
- * 钉住那些"打包/安装后才暴露"的点：
- *
- *   1. vendor 一致性：插件包内嵌的 server/、web/、config.default.json
- *      必须与仓库源头逐字节一致（改了源头忘了跑 tools/sync-dsh-plugin.js 会在这里红）
- *   2. apply(ctx) 后 effect 被注册，内嵌服务真实启动（port:0 拿到端口）
- *   3. /pm 包装页返回 HTML，iframe 指向内嵌服务真实 URL
- *   4. /pm/info 返回 JSON 直连地址
- *   5. dispose（插件卸载）后：路由被注销、内嵌服务真正关闭（端口不再响应）
- *   6. 无 webServer 服务时优雅降级（只打印 URL，不抛异常）
+ * 客户端模式（feat/dsh-desktop-client）后钉住：
+ *   1. vendor 一致性：dsh-projennial/pm 与仓库源头（供 icon 等附属资源）逐字节一致
+ *   2. 插件从 instance.json 发现桌面实例 → /pm 包装页 iframe 指向桌面 URL、/pm/info 有效
+ *   3. 未找到实例 → 兜底页不白屏；实例出现 / 消失 / 端口失效 → 下一次请求立即跟上
+ *   4. 插件不启动内嵌服务、不写自己的数据目录；dispose 后只注销路由，不关桌面实例
+ *   5. DSH 模型桥：插件在 127.0.0.1 发一个带 token 的桥，桌面实例 /api/inspirations
+ *      的灵感归类继续用 DSH 当前模型（fake ctx 的 llm/defaultModel）
+ *   6. 渲染纯函数：转义 / 探测超时；远程访问不嵌一个必然打不开的 iframe
+ *   7. 新 Config schema（instanceFile；旧 dataDir/port 兼容忽略）
+ *   8. 客户端半侧静态契约、展示元信息（沿用上一版断言）
  *
  * 用法：node tests/dsh-plugin-smoke.js
  */
+
+'use strict';
 
 const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const { createServer } = require('../server/server.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const PLUGIN_DIR = path.join(ROOT, 'dsh-projennial');
@@ -31,14 +34,16 @@ function ok(name, cond, extra) {
   if (cond) { pass++; console.log('  ✓ ' + name + (extra ? '  ' + extra : '')); }
   else { fail++; console.log('  ✗ ' + name + (extra ? '  ' + extra : '')); }
 }
-
 function section(t) { console.log('\n── ' + t + ' ──'); }
-
-function mkTmp(tag) {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'pm-dsh-' + tag + '-'));
-}
-
+function mkTmp(tag) { return fs.mkdtempSync(path.join(os.tmpdir(), 'pm-dsh-' + tag + '-')); }
 function rmrf(d) { try { fs.rmSync(d, { recursive: true, force: true }); } catch (e) { } }
+function exists(p) { try { return fs.existsSync(p); } catch (e) { return false; } }
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+async function waitFor(fn, timeoutMs, stepMs) {
+  const limit = Date.now() + (timeoutMs || 5000);
+  while (Date.now() < limit) { try { const v = await fn(); if (v) return v; } catch (e) { } await sleep(stepMs || 50); }
+  return null;
+}
 
 function hashTree(dir, rel = '') {
   const out = {};
@@ -61,12 +66,10 @@ function req(url, opts = {}) {
     let u;
     try { u = new URL(url); } catch (e) { return resolve({ error: 'bad url' }); }
     const body = opts.body !== undefined ? JSON.stringify(opts.body) : null;
-    const headers = {};
+    const headers = Object.assign({}, opts.headers || {});
     if (body) { headers['Content-Type'] = 'application/json'; headers['Content-Length'] = Buffer.byteLength(body); }
-    const r = http.request({
-      hostname: u.hostname, port: u.port, path: u.pathname + u.search,
-      method: opts.method || 'GET', headers
-    }, (res) => {
+    const r = http.request({ hostname: u.hostname, port: u.port, path: u.pathname + u.search,
+      method: opts.method || 'GET', headers }, (res) => {
       let buf = '';
       res.on('data', (c) => buf += c);
       res.on('end', () => {
@@ -76,13 +79,13 @@ function req(url, opts = {}) {
       });
     });
     r.on('error', (e) => resolve({ error: e.code || e.message }));
-    r.setTimeout(8000, () => { r.destroy(); resolve({ error: 'timeout' }); });
+    r.setTimeout(opts.timeoutMs || 8000, () => { r.destroy(); resolve({ error: 'timeout' }); });
     if (body) r.write(body);
     r.end();
   });
 }
 
-/** 造一个假 Cordis ctx：effect 立即执行并记录 dispose，webServer.register 记录路由 */
+/** 假 Cordis ctx：effect 立即执行并记录 dispose，webServer.register 记录路由；llm 供模型桥用。 */
 function makeCtx() {
   const ctx = {
     _effectDispose: null,
@@ -110,25 +113,13 @@ function makeCtx() {
       if (name === 'agentDefaultModel') return { currentSelection: () => ctx._aiSelection };
       return undefined;
     },
-    effect(fn, label) {
-      this._effectLabel = label;
-      this._effectDispose = fn();
-    },
-    logger: {
-      info: (m) => ctx._logs.push(['info', m]),
-      warn: (m) => ctx._logs.push(['warn', m]),
-    },
-    webServer: {
-      register(opts) {
-        ctx._registered = opts;
-        return () => { ctx._routeDisposed = true; };
-      }
-    }
+    effect(fn, label) { this._effectLabel = label; this._effectDispose = fn(); },
+    logger: { info: (m) => ctx._logs.push(['info', m]), warn: (m) => ctx._logs.push(['warn', m]) },
+    webServer: { register(opts) { ctx._registered = opts; return () => { ctx._routeDisposed = true; }; } }
   };
   return ctx;
 }
 
-/** 直接调用插件注册的 /pm 路由 handler（模拟 dsh webServer 把请求转给它） */
 function callRoute(ctx, pathname, extraReq) {
   return new Promise((resolve) => {
     const res = {
@@ -141,289 +132,213 @@ function callRoute(ctx, pathname, extraReq) {
         resolve({ status: this.statusCode, headers: this.headers, body: String(body || ''), json });
       }
     };
-    ctx._registered.handler(Object.assign({ url: pathname }, extraReq || {}), res);
+    ctx._registered.handler(Object.assign({ url: pathname, method: 'GET', headers: {}, socket: {} }, extraReq || {}), res);
   });
 }
 
 async function main() {
-  console.log('Projennial dsh 插件契约冒烟测试');
+  console.log('Projennial dsh 插件契约冒烟测试（桌面实例客户端模式）');
 
   // ============================================================
   section('1. vendor 一致性（插件副本 vs 仓库源头）');
-  const syncPairs = [
-    ['server', 'pm/server'],
-    ['web', 'pm/web'],
-    ['config.default.json', 'pm/config.default.json'],
-  ];
+  const syncPairs = [['server', 'pm/server'], ['web', 'pm/web'], ['config.default.json', 'pm/config.default.json']];
   let syncOk = true;
   for (const [srcRel, dstRel] of syncPairs) {
     const src = path.join(ROOT, srcRel);
     const dst = path.join(PLUGIN_DIR, dstRel);
     if (!fs.existsSync(dst)) { ok('副本存在：' + dstRel, false, '缺失'); syncOk = false; continue; }
-    const hSrc = hashTree(src);
-    const hDst = hashTree(dst);
+    const hSrc = hashTree(src), hDst = hashTree(dst);
     const diff = Object.keys(hSrc).filter(k => hSrc[k] !== hDst[k]);
     const extra = Object.keys(hDst).filter(k => !(k in hSrc));
-    ok('逐字节一致：' + dstRel, diff.length === 0 && extra.length === 0,
-      diff.concat(extra).slice(0, 3).join(',') || (Object.keys(hSrc).length + ' 个文件'));
+    ok('逐字节一致：' + dstRel, diff.length === 0 && extra.length === 0, diff.concat(extra).slice(0, 3).join(',') || (Object.keys(hSrc).length + ' 个文件'));
     if (diff.length || extra.length) syncOk = false;
   }
   if (!syncOk) console.log('  → 请先运行：node tools/sync-dsh-plugin.js');
 
   // ============================================================
-  section('2. 加载插件并启动（假 ctx，真实内嵌服务）');
+  section('2. 桌面实例客户端：发现实例 → /pm → /pm/info');
   const plugin = await import(require('node:url').pathToFileURL(path.join(PLUGIN_DIR, 'index.js')).href);
-  ok('导出 name', typeof plugin.name === 'string' && plugin.name.length > 0, plugin.name);
-  ok('导出 apply 函数', typeof plugin.apply === 'function');
+  ok('导出 name / apply / Config / _internals', typeof plugin.name === 'string' && typeof plugin.apply === 'function' && !!plugin.Config && !!plugin._internals);
+  const pluginSrc = fs.readFileSync(path.join(PLUGIN_DIR, 'index.js'), 'utf8');
+  ok('不再向内嵌 createServer / createWorkspaceResolver 接线', !pluginSrc.includes('createWorkspaceResolver') && !pluginSrc.includes("require('./pm/server/server.js')"));
+  ok('插件源码有桌面实例发现 + 模型桥', pluginSrc.includes('instance.json') && pluginSrc.includes('createInspirationAi') && pluginSrc.includes('dsh-inspiration-bridge.json'));
 
-  const baseDir = mkTmp('a');
-  process.env.DSH_PROJENNIAL_DATA_DIR = baseDir;
+  const origInstanceEnv = process.env.PM_INSTANCE_FILE;
+  const origBridgeEnv = process.env.PM_DSH_BRIDGE_FILE;
+  const origDataEnv = process.env.DSH_PROJENNIAL_DATA_DIR;
+  delete process.env.PM_DSH_BRIDGE_FILE;
+
+  const instDir = mkTmp('desktop');
+  const instFile = path.join(instDir, 'instance.json');
+  process.env.PM_INSTANCE_FILE = instFile;
+  const inst = await createServer({
+    port: 0, baseDir: instDir, noBrowser: true, quiet: true, registerInstance: true,
+    peerIdentityFile: path.join(instDir, 'identity.json'), peerPeersFile: path.join(instDir, 'peers.json')
+  });
+  ok('（前置）隔离桌面实例已启动并注册 instance.json', exists(instFile) && JSON.parse(fs.readFileSync(instFile, 'utf8')).port === inst.port, inst.url);
+
+  const projRes = await req(inst.url + '/api/projects', { method: 'POST', body: {
+    name: 'DSH 客户端测试项目', folder_path: instDir, goal: '验证客户端模式', next_action: '把测试跑绿', priority: 'P0', status: 'active'
+  } });
+  const projectId = projRes.json && projRes.json.data && projRes.json.data.id;
+  ok('（前置）隔离实例创建项目', projRes.status === 200 && !!projectId, projectId || '');
+
+  const legacyDummy = path.join(instDir, 'legacy-should-not-create');
+  process.env.DSH_PROJENNIAL_DATA_DIR = legacyDummy;
   const ctx = makeCtx();
-  let applyThrew = null;
-  try { plugin.apply(ctx); } catch (e) { applyThrew = e; }
-  ok('apply(ctx) 不抛异常', !applyThrew, applyThrew && String(applyThrew.message));
+  plugin.apply(ctx);
+  ok('apply(ctx) 同步注册 /pm prefix 路由', !!ctx._registered && ctx._registered.kind === 'prefix' && ctx._registered.path === '/pm');
+  ok('不再使用旧内嵌数据目录（DSH_PROJENNIAL_DATA_DIR）', !exists(legacyDummy));
 
-  // 等 effect 里的异步启动完成（通过日志判断）
-  let waited = 0;
-  while (!ctx._registered && waited < 5000) { await new Promise(r => setTimeout(r, 50)); waited += 50; }
-  ok('effect 被注册并执行', typeof ctx._effectDispose === 'function', ctx._effectLabel);
-  ok('webServer.register 被调用（prefix=/pm）',
-    !!ctx._registered && ctx._registered.kind === 'prefix' && ctx._registered.path === '/pm');
-
-  const info = await callRoute(ctx, '/pm/info');
-  ok('/pm/info 返回 200 JSON', info.status === 200 && info.body.includes('"url"'));
-  const innerUrl = info.json && info.json.url;
-  ok('info.url 是 127.0.0.1 真实地址', /^http:\/\/127\.0\.0\.1:\d+$/.test(innerUrl || ''), innerUrl);
-  ok('数据目录为注入的 DSH_PROJENNIAL_DATA_DIR', info.json && info.json.baseDir === baseDir);
+  let info = null;
+  const infoOk = await waitFor(async () => {
+    const r = await callRoute(ctx, '/pm/info');
+    return r.json && r.json.phase === 'ready' ? r : null;
+  }, 5000, 50);
+  info = infoOk || await callRoute(ctx, '/pm/info');
+  ok('/pm/info phase=ready / healthy=true / ok=true', !!info.json && info.json.phase === 'ready' && info.json.healthy === true && info.json.ok === true);
+  ok('/pm/info 的 url 就是桌面实例 URL', info.json && info.json.url === inst.url, info.json && info.json.url);
+  ok('/pm/info 的 dataDir 来自桌面 /api/health', info.json && info.json.dataDir === inst.app.dataDir, info.json && info.json.dataDir);
+  ok('/pm/info 标 mode=desktop-client 与 instanceFile', info.json && info.json.mode === 'desktop-client' && info.json.instanceFile === instFile);
+  ok('/pm/info 有 version', !!(info.json && info.json.version));
 
   const wrap = await callRoute(ctx, '/pm/');
-  ok('/pm/ 包装页含指向内嵌服务的 iframe', wrap.status === 200 && wrap.body.includes('iframe src="' + innerUrl + '"'));
-  // 内嵌服务与 DSH 跨源：iframe 必须显式委托 clipboard-write，否则「复制提示词」会被 Permissions Policy 拒绝
-  ok('/pm/ 包装页的 iframe 委托 clipboard-write', /<iframe\b[^>]*\ballow="clipboard-write"/.test(wrap.body));
+  ok('/pm/ 包装页 iframe 指向桌面实例而不是本地新服务', wrap.status === 200 && wrap.body.includes('iframe src="' + inst.url + '"'));
+  ok('/pm/ 的 iframe 委托 clipboard-write', /<iframe\b[^>]*\ballow="clipboard-write"/.test(wrap.body));
+  ok('/pm/ 顶栏含「在新标签页打开」且指向桌面实例', wrap.body.includes('在新标签页打开') && wrap.body.includes('href="' + inst.url + '"'));
+  const embed = await callRoute(ctx, '/pm/?embed=1');
+  ok('?embed=1 省掉顶栏但仍嵌 iframe', embed.body.indexOf('class="bar"') < 0 && embed.body.includes('iframe src="' + inst.url + '"'));
+  ok('?embed=1 时 iframe 撑满高度', embed.body.includes('iframe{height:100vh'));
 
-  const health = await req(innerUrl + '/api/health');
-  ok('内嵌服务 /api/health 可达', health.status === 200);
-  ok('CSV 落在注入数据目录', fs.existsSync(path.join(baseDir, 'data', 'projects.csv')));
+  // 远程访问：桌面实例只监听回环，远程浏览器里的 127.0.0.1 不是这台电脑
+  const remotePage = await callRoute(ctx, '/pm/', { socket: { remoteAddress: '192.168.3.50' } });
+  ok('远程访问 → 不嵌 iframe、写明只能在宿主机打开', remotePage.status === 200 && !remotePage.body.includes('iframe src=') && remotePage.body.includes('只能在 DSH 所在的那台电脑上打开'));
+  ok('远程访问 → 提醒不要暴露到局域网、不显示重试/直连按钮', remotePage.body.includes('没有访问口令') && !remotePage.body.includes('>重试<'));
+  ok('远程访问 → /pm/info 仍如实报 healthy（服务端视角）', (await callRoute(ctx, '/pm/info')).json.healthy === true);
 
-  // 插件入口 → createServer({ inspirationAi }) → 当前 DSH 默认模型（假 ctx 的 llm/defaultModel）
-  const aiInfo = await req(innerUrl + '/api/inspirations');
-  ok('灵感 AI 状态来自 DSH 当前默认模型',
-    aiInfo.status === 200 && aiInfo.json && aiInfo.json.data.ai.available === true
-    && aiInfo.json.data.ai.channel === 'dsh' && aiInfo.json.data.ai.provider === 'fake-provider' && aiInfo.json.data.ai.model === 'fake-model',
-    JSON.stringify((aiInfo.json && aiInfo.json.data && aiInfo.json.data.ai) || aiInfo));
-  const aiRes = await req(innerUrl + '/api/inspirations', { method: 'POST', body: { text: '插件桥接测试：记录一条备注' } });
-  ok('经插件桥提交灵感并解析归档成功',
-    aiRes.status === 200 && aiRes.json && aiRes.json.ok && aiRes.json.data.record.status === 'done'
-    && aiRes.json.data.record.channel === 'dsh' && aiRes.json.data.record.model === 'fake-model' && aiRes.json.data.items.length === 1,
-    JSON.stringify(aiRes.json).slice(0, 220));
-  ok('插件桥请求使用当前选择、不传 tools 且只带文本消息',
+  // ============================================================
+  section('3. DSH 模型桥：桌面实例的灵感 AI 继续用当前 DSH 默认模型');
+  const bridgeFile = path.join(instDir, 'dsh-inspiration-bridge.json');
+  const bridgeReady = await waitFor(() => exists(bridgeFile), 5000, 50);
+  ok('模型桥描述文件已写入 instance 同目录', !!bridgeReady, bridgeFile);
+  let desc = null;
+  try { desc = JSON.parse(fs.readFileSync(bridgeFile, 'utf8')); } catch (e) { }
+  ok('桥描述是回环 url + 非空 token + pid', !!(desc && /^http:\/\/127\.0\.0\.1:\d+$/.test(desc.url || '') && typeof desc.token === 'string' && desc.token.length >= 16 && desc.pid === process.pid), desc && desc.url);
+
+  const aiInfoRes = await req(inst.url + '/api/inspirations?limit=1');
+  const aiInfo = aiInfoRes.json && aiInfoRes.json.data && aiInfoRes.json.data.ai;
+  ok('桌面 /api/inspirations 的 ai 现在来自 DSH 默认模型',
+    !!aiInfo && aiInfo.available === true && aiInfo.channel === 'dsh' && aiInfo.provider === 'fake-provider' && aiInfo.model === 'fake-model',
+    JSON.stringify(aiInfo));
+
+  const inspRes = await req(inst.url + '/api/inspirations', { method: 'POST', body: {
+    text: 'DSH 客户端模式：把这条灵感归类成一条备注', project_id: projectId
+  } });
+  ok('经 DSH 模型桥提交灵感并归档成功', inspRes.status === 200 && inspRes.json && inspRes.json.ok === true
+    && inspRes.json.data.record.status === 'done' && inspRes.json.data.record.channel === 'dsh'
+    && inspRes.json.data.record.model === 'fake-model' && inspRes.json.data.items.length === 1,
+    JSON.stringify(inspRes.json).slice(0, 220));
+  ok('模型桥调用使用当前 DSH 选择、不传 tools、只带文本消息',
     ctx._aiCalls.length === 1 && ctx._aiCalls[0].provider === 'fake-provider' && ctx._aiCalls[0].model === 'fake-model'
     && !('tools' in ctx._aiCalls[0]) && ctx._aiCalls[0].messages[0].content[0].type === 'text');
-  const aiNotes = await req(innerUrl + '/api/notes');
-  ok('插件桥提交的备注已写入项目备注列表',
-    aiNotes.status === 200 && aiNotes.json && aiNotes.json.ok && aiNotes.json.data.some(n => n.title === '插件桥接备注'));
+  const notesRes = await req(inst.url + '/api/notes');
+  ok('灵感归类生成的备注已落入桌面实例数据', notesRes.json && notesRes.json.ok && notesRes.json.data.some(n => n.title === '插件桥接备注'));
+  ok('/pm/info 的 inspirationBridge 显示 ready/available', (await callRoute(ctx, '/pm/info')).json.inspirationBridge.phase === 'ready');
 
   // ============================================================
-  section('3. dispose：路由注销 + 服务关闭');
+  section('4. dispose：只注销路由 / 关桥，不关桌面实例');
   const disposeResult = ctx._effectDispose();
-  ok('dispose 返回值存在（promise）', disposeResult && typeof disposeResult.then === 'function');
+  ok('dispose 返回 promise', disposeResult && typeof disposeResult.then === 'function');
   await disposeResult;
-  await new Promise(r => setTimeout(r, 300));
+  await sleep(200);
   ok('路由被注销', ctx._routeDisposed === true);
-  const after = await req(innerUrl + '/api/health');
-  ok('关闭后端口不再响应', !!after.error, after.error || '仍可连接');
-  ok('启动日志已写入（onLog → ctx.logger）', ctx._logs.length > 0, ctx._logs.length + ' 条');
+  ok('桥描述文件被清理', !exists(bridgeFile));
+  const afterBridge = await req(desc.url + '/info', { headers: { 'x-projennial-bridge-token': desc.token } });
+  ok('模型桥端口关闭', !!afterBridge.error, afterBridge.error || '仍可连接');
+  const healthAfter = await req(inst.url + '/api/health');
+  ok('桌面实例仍然存活（插件不关它）', healthAfter.status === 200);
+  const aiAfter = await req(inst.url + '/api/inspirations?limit=1');
+  ok('桥断开后灵感 AI 回退到原设置（manual 不可用）', aiAfter.json && aiAfter.json.data.ai.available === false && aiAfter.json.data.ai.channel === 'manual');
 
   // ============================================================
-  section('4. 无 webServer 服务时优雅降级');
-  const baseDir2 = mkTmp('b');
-  process.env.DSH_PROJENNIAL_DATA_DIR = baseDir2;
-  const ctx2 = makeCtx();
-  ctx2.webServer = undefined;
-  let apply2Threw = null;
-  try { plugin.apply(ctx2); } catch (e) { apply2Threw = e; }
-  ok('apply 不抛异常', !apply2Threw);
-  waited = 0;
-  while (!ctx2._logs.some(l => l[0] === 'warn' && l[1].includes('服务地址')) && waited < 5000) {
-    await new Promise(r => setTimeout(r, 50)); waited += 50;
-  }
-  const warnLog = ctx2._logs.find(l => l[0] === 'warn');
-  ok('打出降级 warn 日志', !!warnLog, warnLog ? warnLog[1] : '无');
-  ok('未注册任何路由', ctx2._registered === null);
-  await ctx2._effectDispose();
+  section('5. 找不到实例：兜底页不白屏；实例出现/端口失效会动态跟上');
+  const noInstDir = mkTmp('noinst');
+  const noInstFile = path.join(noInstDir, 'instance.json');
+  process.env.PM_INSTANCE_FILE = noInstFile;
+  const ctxNo = makeCtx();
+  plugin.apply(ctxNo);
+  const nInfo = await callRoute(ctxNo, '/pm/info');
+  ok('无实例时 phase=disconnected / healthy=false / ok=false', nInfo.json && nInfo.json.phase === 'disconnected' && nInfo.json.healthy === false && nInfo.json.ok === false);
+  ok('无实例时 error 指明实例发现文件', !!(nInfo.json && /未找到实例发现文件/.test(nInfo.json.error) && nInfo.json.error.includes(noInstFile)));
+  const nPage = await callRoute(ctxNo, '/pm/');
+  ok('无实例 /pm/ 返回 200 兜底页（不是空白 iframe）', nPage.status === 200 && !nPage.body.includes('iframe src='));
+  ok('兜底页写「等待桌面版」+ 2s 自动重试 + 重试链接', nPage.body.includes('等待 Projennial') && nPage.body.includes('http-equiv="refresh"') && nPage.body.includes('>重试<'));
+  ok('兜底页有 /pm/info 排查入口', nPage.body.includes('/pm/info'));
+
+  // 桌面实例「之后启动」：手工把一份有效的 instance.json 放进发现路径
+  fs.writeFileSync(noInstFile, JSON.stringify({ pid: process.pid, port: inst.port, url: inst.url, startedAt: new Date().toISOString() }), 'utf8');
+  const nInfo2 = await callRoute(ctxNo, '/pm/info');
+  ok('实例文件出现后，同一 ctx 无需重启即变成 ready', nInfo2.json && nInfo2.json.phase === 'ready' && nInfo2.json.url === inst.url);
+  const nPage2 = await callRoute(ctxNo, '/pm/');
+  ok('随后 /pm/ 嵌上了桌面实例', nPage2.body.includes('iframe src="' + inst.url + '"'));
+
+  // 端口失效：instance.json 还在但指向死端口
+  fs.writeFileSync(noInstFile, JSON.stringify({ pid: process.pid, port: 1, url: 'http://127.0.0.1:1' }), 'utf8');
+  const nInfo3 = await callRoute(ctxNo, '/pm/info');
+  ok('实例无响应 → phase=unhealthy / healthy=false', nInfo3.json && nInfo3.json.phase === 'unhealthy' && nInfo3.json.healthy === false, nInfo3.json && nInfo3.json.phase);
+  const nPage3 = await callRoute(ctxNo, '/pm/');
+  ok('无响应兜底页写「桌面实例无响应」且无 iframe', nPage3.body.includes('桌面实例无响应') && !nPage3.body.includes('iframe src='));
+
+  // 非回环地址的 instance 文件必须被拒绝，绝不能把桌面 API 暴露到公网
+  fs.writeFileSync(noInstFile, JSON.stringify({ pid: process.pid, port: 80, url: 'http://example.com:80' }), 'utf8');
+  const nInfo4 = await callRoute(ctxNo, '/pm/info');
+  ok('instance url 非回环 → 拒绝为 disconnected', nInfo4.json && nInfo4.json.phase === 'disconnected' && /回环/.test(nInfo4.json.error || ''), nInfo4.json && nInfo4.json.error);
+  await ctxNo._effectDispose();
 
   // ============================================================
-  section('5. 兜底页：内嵌服务起不来时 /pm 不白屏（真失败，不是假 ctx）');
-  // 伪造一个必然失败的启动：把数据目录挂在一个「文件」下面，
-  // Store 构造里的 mkdirSync 会 ENOTDIR → createServer 拒绝 → phase=failed。
-  // 这条走的是真实启动路径，能证明「路由先注册、服务后启动」确实成立。
-  const blockRoot = mkTmp('block');
-  const blocker = path.join(blockRoot, 'iam-a-file');
-  fs.writeFileSync(blocker, 'x');
-  process.env.DSH_PROJENNIAL_DATA_DIR = path.join(blocker, 'data');
-  const ctx3 = makeCtx();
-  let apply3Threw = null;
-  try { plugin.apply(ctx3); } catch (e) { apply3Threw = e; }
-  ok('启动失败时 apply 也不抛异常（异常不冒泡拖垮 profile）', !apply3Threw, apply3Threw && String(apply3Threw.message));
+  section('6. Config schema（instanceFile；旧 dataDir/port 兼容忽略）');
+  const std = plugin.Config && plugin.Config['~standard'];
+  ok('export Config 是 standard-schema 形状', !!std && std.version === 1 && typeof std.validate === 'function');
+  const v0 = std.validate(undefined);
+  ok('无配置默认 instanceFile 空串', !v0.issues && v0.value.instanceFile === '' && Array.isArray(v0.value.ignoredLegacy));
+  const v1 = std.validate({ instanceFile: '  /tmp/x.json  ' });
+  ok('instanceFile 去空白', !v1.issues && v1.value.instanceFile === '/tmp/x.json', JSON.stringify(v1.value));
+  const v2 = std.validate({ dataDir: ' D:\\pm ', port: '8790' });
+  ok('旧 dataDir/port 仍被接受（兼容旧 profile，不弄挂 dsh），但标为需要忽略', !v2.issues && v2.value.ignoredLegacy.includes('dataDir') && v2.value.ignoredLegacy.includes('port'), JSON.stringify(v2.value));
+  const v3 = std.validate({ port: 99999 });
+  ok('旧 port 越界仍报字段路径', !!v3.issues && v3.issues[0].path[0] === 'port');
+  const v4 = std.validate({ datDir: 'typo' });
+  ok('拼错的键被拒（不静默失效）', !!v4.issues && /datDir/.test(v4.issues[0].message));
+  const v5 = std.validate({ instanceFile: 123 });
+  ok('instanceFile 非字符串被拒', !!v5.issues);
 
-  let waited3 = 0;
-  while (!ctx3._registered && waited3 < 5000) { await new Promise(r => setTimeout(r, 50)); waited3 += 50; }
-  ok('启动失败也注册了 /pm 路由（所以能看到兜底页而不是 dsh 的 404）',
-    !!ctx3._registered && ctx3._registered.path === '/pm');
-
-  // 等 phase 落定到 failed
-  let info3 = null, waited3b = 0;
-  while (waited3b < 8000) {
-    info3 = await callRoute(ctx3, '/pm/info');
-    if (info3.json && info3.json.phase === 'failed') break;
-    await new Promise(r => setTimeout(r, 100)); waited3b += 100;
-  }
-  ok('/pm/info 报 phase=failed', !!info3.json && info3.json.phase === 'failed', info3.json && info3.json.phase);
-  ok('/pm/info 带上失败原因', !!(info3.json && info3.json.error), info3.json && String(info3.json.error).slice(0, 120));
-  ok('/pm/info 的 ok=false', info3.json && info3.json.ok === false);
-  ok('失败时 healthy=false', info3.json && info3.json.healthy === false);
-
-  const fb = await callRoute(ctx3, '/pm/');
-  ok('/pm/ 仍返回 200 兜底页（不是 404、不是空白 iframe）', fb.status === 200 && !fb.body.includes('iframe src='));
-  ok('兜底页写明「启动失败」并带原因', fb.body.includes('启动失败') && fb.body.includes('iam-a-file'));
-  ok('兜底页给出排查入口 /pm/info', fb.body.includes('/pm/info'));
-  ok('兜底页有「重试」按钮', fb.body.includes('重试'));
-  await ctx3._effectDispose();
-  rmrf(blockRoot);
+  // 配置里的 instanceFile 真正用于发现（env 指向别处时仍连上配置的那个）
+  const cfgTmp = mkTmp('cfg'); process.env.PM_INSTANCE_FILE = path.join(cfgTmp, 'none.json');
+  const ctxCfg = makeCtx();
+  plugin.apply(ctxCfg, { instanceFile: instFile });
+  const cInfo = await callRoute(ctxCfg, '/pm/info');
+  ok('配置下的 instanceFile 生效（压过 env）', cInfo.json && cInfo.json.phase === 'ready' && cInfo.json.url === inst.url, cInfo.json && cInfo.json.url);
+  ok('旧的 dataDir 被忽略，没有创建假目录', !exists(path.join(cfgTmp, 'data')));
+  await ctxCfg._effectDispose();
+  process.env.PM_INSTANCE_FILE = instFile;
 
   // ============================================================
-  section('6. 渲染纯函数：转义、直连出口、探测超时（_internals 定点验证）');
+  section('7. 渲染纯函数与探测');
   const it = plugin._internals;
-  ok('导出 _internals 供定点验证', !!it && typeof it.wrapHtml === 'function' && typeof it.fallbackHtml === 'function');
-
+  ok('_internals 导出 wrapHtml/fallbackHtml/probeHealth', !!it && typeof it.wrapHtml === 'function' && typeof it.fallbackHtml === 'function' && typeof it.probeHealth === 'function');
   const wrap2 = it.wrapHtml('http://127.0.0.1:9999', '9.9.9');
-  ok('包装页含「在新标签页打开」且指向内嵌服务',
-    wrap2.includes('在新标签页打开') && wrap2.includes('href="http://127.0.0.1:9999"') && wrap2.includes('target="_blank"'));
-  ok('包装页顶栏带版本', wrap2.includes('9.9.9'));
-  // 自带 favicon：否则浏览器会向 dsh 外壳要 /favicon.ico 拿到 404，控制台一直有一条红
-  ok('包装页自带 favicon 指向内嵌服务', wrap2.includes('rel="icon" href="http://127.0.0.1:9999/icon.svg"'));
-
-  // 错误信息可能夹带路径/引号/标签 —— 必须转义，否则兜底页自己成了注入点
-  const hostile = it.fallbackHtml({
-    title: '<script>alert(1)</script>',
-    reason: '路径 <img src=x onerror=alert(2)> "引号"',
-    url: 'http://127.0.0.1:1/?a="b"',
-    baseDir: 'C:\\x&y',
-    version: '1.0'
-  });
-  ok('兜底页转义 title 里的标签', !hostile.includes('<script>alert(1)') && hostile.includes('&lt;script&gt;'));
-  ok('兜底页转义 reason 里的标签', !hostile.includes('<img src=x') && hostile.includes('&lt;img'));
-  ok('兜底页转义属性里的引号', !hostile.includes('href="http://127.0.0.1:1/?a="b""'));
-  ok('兜底页转义 baseDir 里的 &', hostile.includes('C:\\x&amp;y'));
-
-  // 探测必须收敛：没人监听 → ok:false 且给原因，绝不抛、绝不挂死
+  ok('wrapHtml 顶栏/新标签/版本/favicon 正常', wrap2.includes('在新标签页打开') && wrap2.includes('href="http://127.0.0.1:9999"') && wrap2.includes('9.9.9') && wrap2.includes('http://127.0.0.1:9999/icon.svg'));
+  const hostile = it.fallbackHtml({ title: '<script>alert(1)</script>', reason: '路径 <img src=x onerror=alert(2)> "引号"', url: 'http://127.0.0.1:1/?a="b"', dataDir: 'C:\\x&y', version: '1.0', instanceFile: '<b>i</b>' });
+  ok('兜底页转义 title/reason/url/dataDir/instanceFile', !hostile.includes('<script>alert(1)') && hostile.includes('&lt;script&gt;') && !hostile.includes('<img src=x') && !hostile.includes('href="http://127.0.0.1:1/?a="b""') && hostile.includes('C:\\x&amp;y'));
   const t0 = Date.now();
   const dead = await it.probeHealth('http://127.0.0.1:1', 800);
-  ok('probeHealth 对死端口返回 ok:false 且带原因', dead.ok === false && !!dead.reason, dead.reason);
-  ok('probeHealth 不挂死（<2s）', Date.now() - t0 < 2000, (Date.now() - t0) + 'ms');
+  ok('probeHealth 死端口 → ok:false 且不挂死', dead.ok === false && !!dead.reason && (Date.now() - t0) < 2000);
+  const invalidRec = it.readInstanceRecord(path.join(instDir, 'no-such-file.json'));
+  ok('readInstanceRecord 缺文件 → ok:false', invalidRec.ok === false);
+  const rec = it.readInstanceRecord(instFile);
+  ok('readInstanceRecord 读有效 instance', rec.ok === true && rec.url === inst.url && rec.port === inst.port);
 
   // ============================================================
-  section('7. 远程访问：别给一个注定打不开的 iframe');
-  // 内嵌服务只监听宿主回环地址。远程浏览器的 127.0.0.1 指的是它自己，
-  // 而服务端健康探测却一定是好的 —— 只看探测结果就会渲染一个坏掉的 iframe。
-  const baseDir3 = mkTmp('c');
-  process.env.DSH_PROJENNIAL_DATA_DIR = baseDir3;
-  const ctx4 = makeCtx();
-  plugin.apply(ctx4);
-  let waited4 = 0;
-  while (!ctx4._registered && waited4 < 5000) { await new Promise(r => setTimeout(r, 50)); waited4 += 50; }
-  let info4 = null, w4 = 0;
-  while (w4 < 8000) {
-    info4 = await callRoute(ctx4, '/pm/info');
-    if (info4.json && info4.json.phase === 'ready') break;
-    await new Promise(r => setTimeout(r, 100)); w4 += 100;
-  }
-  ok('（前置）服务已就绪', !!info4.json && info4.json.phase === 'ready', info4.json && info4.json.phase);
-
-  for (const [addr, label] of [['127.0.0.1', 'IPv4 回环'], ['::1', 'IPv6 回环'], ['::ffff:127.0.0.1', 'IPv4-mapped 回环']]) {
-    const p = await callRoute(ctx4, '/pm/', { socket: { remoteAddress: addr } });
-    ok(label + '访问 → 正常嵌 iframe', p.status === 200 && p.body.includes('iframe src='), addr);
-  }
-  const remotePage = await callRoute(ctx4, '/pm/', { socket: { remoteAddress: '192.168.3.50' } });
-  ok('远程访问 → 不嵌 iframe', remotePage.status === 200 && !remotePage.body.includes('iframe src='));
-  ok('远程访问 → 写明只能在宿主机打开', remotePage.body.includes('只能在 DSH 所在的那台电脑上打开'));
-  ok('远程访问 → 不显示无意义的重试/直连按钮',
-    !remotePage.body.includes('>重试<') && !remotePage.body.includes('直接打开内嵌服务'));
-  ok('远程访问 → 提醒不要暴露到局域网', remotePage.body.includes('没有访问口令'));
-  ok('远程访问 → /pm/info 仍如实报 healthy（服务端视角没坏）',
-    (await callRoute(ctx4, '/pm/info')).json.healthy === true);
-  await ctx4._effectDispose();
-  rmrf(baseDir3);
-
-  // ============================================================
-  section('8. Cordis 配置 schema（Standard Schema v1）与优先级');
-  const std = plugin.Config && plugin.Config['~standard'];
-  ok('导出 Config 且是 standard-schema 形状', !!std && typeof std.validate === 'function');
-  ok('声明 version=1 与 vendor', !!std && std.version === 1 && typeof std.vendor === 'string',
-    std && (std.version + ' / ' + std.vendor));
-
-  const vres = std.validate({ dataDir: ' D:\\pm  ', port: '8790' });
-  ok('validate 不同步返回 Promise（cordis 不支持异步校验）', !(vres && typeof vres.then === 'function'));
-  ok('接受合法配置：去空白 + 接受数字字符串',
-    !vres.issues && vres.value.dataDir === 'D:\\pm' && vres.value.port === 8790, JSON.stringify(vres.value));
-
-  const empty = std.validate(undefined);
-  ok('无配置时填默认值（dataDir 空串 / port 0）',
-    !empty.issues && empty.value.dataDir === '' && empty.value.port === 0, JSON.stringify(empty.value));
-
-  const bad1 = std.validate({ port: 99999 });
-  ok('越界 port 被拒且带字段路径', !!bad1.issues && bad1.issues[0].path[0] === 'port', JSON.stringify(bad1.issues));
-  const bad2 = std.validate({ datDir: 'typo' });
-  ok('拼错的键被拒（不静默失效）', !!bad2.issues && /datDir/.test(bad2.issues[0].message), JSON.stringify(bad2.issues));
-  const bad3 = std.validate({ dataDir: 123 });
-  ok('dataDir 非字符串被拒', !!bad3.issues, JSON.stringify(bad3.issues));
-
-  // 配置要真的被 apply 用上，并且压过环境变量（此处 env 仍指向上面的 baseDir）
-  const baseDir5 = mkTmp('cfg');
-  process.env.DSH_PROJENNIAL_DATA_DIR = baseDir;
-  const ctx5 = makeCtx();
-  plugin.apply(ctx5, { dataDir: baseDir5, port: 0 });
-  let w5 = 0, info5 = null;
-  while (!ctx5._registered && w5 < 5000) { await new Promise(r => setTimeout(r, 50)); w5 += 50; }
-  let w5b = 0;
-  while (w5b < 8000) {
-    info5 = await callRoute(ctx5, '/pm/info');
-    if (info5.json && info5.json.phase === 'ready') break;
-    await new Promise(r => setTimeout(r, 100)); w5b += 100;
-  }
-  ok('配置里的 dataDir 生效（压过 DSH_PROJENNIAL_DATA_DIR）',
-    !!info5.json && info5.json.baseDir === baseDir5, info5.json && info5.json.baseDir);
-  ok('回传数据目录来源为「插件配置」', !!info5.json && info5.json.dataDirSource === '插件配置',
-    info5.json && info5.json.dataDirSource);
-  ok('CSV 落在配置指定的目录', fs.existsSync(path.join(baseDir5, 'data', 'projects.csv')));
-  await ctx5._effectDispose();
-  rmrf(baseDir5);
-
-  // 从旧版 ProjectMonitor 升级：旧的 DSH_PM_DATA_DIR 仍应被接受（优先级低于新变量）
-  {
-    const legacyEnvDir = mkTmp('legacyenv');
-    const savedNew = process.env.DSH_PROJENNIAL_DATA_DIR;
-    const savedOld = process.env.DSH_PM_DATA_DIR;
-    delete process.env.DSH_PROJENNIAL_DATA_DIR;
-    process.env.DSH_PM_DATA_DIR = legacyEnvDir;
-    const ctx6 = makeCtx();
-    plugin.apply(ctx6);
-    let w6 = 0, info6 = null;
-    while (!ctx6._registered && w6 < 5000) { await new Promise(r => setTimeout(r, 50)); w6 += 50; }
-    let w6b = 0;
-    while (w6b < 8000) {
-      info6 = await callRoute(ctx6, '/pm/info');
-      if (info6.json && info6.json.phase === 'ready') break;
-      await new Promise(r => setTimeout(r, 100)); w6b += 100;
-    }
-    ok('旧环境变量 DSH_PM_DATA_DIR 仍兼容', !!info6.json && info6.json.baseDir === legacyEnvDir, info6.json && info6.json.baseDir);
-    ok('旧环境变量来源标注「旧版兼容」', !!info6.json && /旧版兼容/.test(info6.json.dataDirSource || ''), info6.json && info6.json.dataDirSource);
-    await ctx6._effectDispose();
-    rmrf(legacyEnvDir);
-    if (savedNew === undefined) delete process.env.DSH_PROJENNIAL_DATA_DIR; else process.env.DSH_PROJENNIAL_DATA_DIR = savedNew;
-    if (savedOld === undefined) delete process.env.DSH_PM_DATA_DIR; else process.env.DSH_PM_DATA_DIR = savedOld;
-  }
-
   // ============================================================
   section('9. 客户端半侧（侧栏入口 + 滑出抽屉）的静态契约');
   // 这一段钉的是「手写客户端 bundle」最容易踩死、又最难在服务端发现的三件事：
@@ -541,28 +456,8 @@ async function main() {
       && clientSrc.indexOf('bridgeInnerWin.postMessage') >= 0
       && clientSrc.indexOf('if (!bridgeInnerWin) return false;') >= 0);
 
-  // 抽屉内嵌用 ?embed=1：宿主侧必须真的省掉那条顶栏，否则抽屉里会有两条杠
-  const ctx6 = makeCtx();
-  process.env.DSH_PROJENNIAL_DATA_DIR = mkTmp('emb');
-  plugin.apply(ctx6);
-  let w6 = 0;
-  while (!ctx6._registered && w6 < 5000) { await new Promise(r => setTimeout(r, 50)); w6 += 50; }
-  let w6b = 0, info6 = null;
-  while (w6b < 8000) {
-    info6 = await callRoute(ctx6, '/pm/info');
-    if (info6.json && info6.json.phase === 'ready') break;
-    await new Promise(r => setTimeout(r, 100)); w6b += 100;
-  }
-  const plain = await callRoute(ctx6, '/pm/');
-  const embed = await callRoute(ctx6, '/pm/?embed=1');
-  ok('普通 /pm/ 带顶栏', plain.body.indexOf('class="bar"') >= 0 && plain.body.indexOf('在新标签页打开') >= 0);
-  ok('?embed=1 省掉顶栏但仍嵌 iframe',
-    embed.body.indexOf('class="bar"') < 0 && embed.body.indexOf('iframe src=') >= 0);
-  ok('?embed=1 时 iframe 仍带 allow="clipboard-write"', /<iframe\b[^>]*\ballow="clipboard-write"/.test(embed.body));
-  ok('?embed=1 时 iframe 撑满高度',
-    embed.body.indexOf('iframe{height:100vh') >= 0);
-  await ctx6._effectDispose();
 
+  // DSH 抽屉里用 ?embed=1 的包装已经在上面的客户端模式段落里验证过（指向桌面实例、无顶栏）。
   // ============================================================
   section('10. DSH 插件页展示元信息（名称 + 图标）');
   ok('package.json 的包名是 dsh-projennial', pkg.name === 'dsh-projennial', String(pkg.name));
@@ -629,16 +524,20 @@ async function main() {
   ok('展示图标与 /pm 年轮 p 品牌图标同源（逐字节一致）',
     !!iconBuf && !!webIconBuf && iconBuf.equals(webIconBuf));
 
-  rmrf(baseDir); rmrf(baseDir2);
 
   // ============================================================
+  // cleanup：关闭主实例，恢复环境
+  try { await inst.close(); } catch (e) { }
+  ok('桌面实例关闭后 instance.json 已注销', !exists(instFile));
+  rmrf(instDir); rmrf(noInstDir); rmrf(cfgTmp);
+  if (origInstanceEnv === undefined) delete process.env.PM_INSTANCE_FILE; else process.env.PM_INSTANCE_FILE = origInstanceEnv;
+  if (origBridgeEnv === undefined) delete process.env.PM_DSH_BRIDGE_FILE; else process.env.PM_DSH_BRIDGE_FILE = origBridgeEnv;
+  if (origDataEnv === undefined) delete process.env.DSH_PROJENNIAL_DATA_DIR; else process.env.DSH_PROJENNIAL_DATA_DIR = origDataEnv;
+
   console.log('\n' + '='.repeat(46));
-  console.log(`通过 ${pass} 项，失败 ${fail} 项`);
+  console.log('通过 ' + pass + ' 项，失败 ' + fail + ' 项');
   console.log('='.repeat(46));
   process.exit(fail ? 1 : 0);
 }
 
-main().catch(e => {
-  console.error('\n测试异常中断：', e);
-  process.exit(1);
-});
+main().catch(e => { console.error('\n测试异常中断：', e); process.exit(1); });

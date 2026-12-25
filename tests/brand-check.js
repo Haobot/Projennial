@@ -222,9 +222,10 @@ ok('插件 package name 为 dsh-projennial', pluginPkg.name === 'dsh-projennial'
 ok('插件 description 使用 Projennial · 年轮定位', String(pluginPkg.description).includes('Projennial · 年轮') && String(pluginPkg.description).includes('项目的长期照料者'));
 ok('cordis.patch.yml loader id 为 projennial', READ(pluginDir + '/cordis.patch.yml').includes('- id: projennial'));
 ok('index.js 导出 name / vendor 为 dsh-projennial', pluginIndex.includes("export const name = 'dsh-projennial'") && pluginIndex.includes("vendor: 'dsh-projennial'"));
-ok('插件默认数据目录为 .dsh/projennial-data 并支持旧目录迁移', pluginIndex.includes("'projennial-data'") && pluginIndex.includes("'projectmonitor-data'") && pluginIndex.includes('migrateLegacyDataDir'));
-ok('插件支持新环境变量并保留旧变量兼容', pluginIndex.includes('DSH_PROJENNIAL_DATA_DIR') && pluginIndex.includes('DSH_PM_DATA_DIR'));
-ok('插件外壳 / 兜底页标题与品牌字标更新', pluginIndex.includes('Projennial<span class="cn">年轮</span>') && pluginIndex.includes('<title>Projennial · 年轮') && pluginIndex.includes('Projennial · 年轮 正在启动…'));
+ok('插件走桌面实例客户端（instance.json 发现 / 回环健康探测）', pluginIndex.includes('instance.json') && pluginIndex.includes('desktop-client') && pluginIndex.includes('PM_INSTANCE_FILE'));
+ok('插件不再加载内嵌 server / 旧数据目录迁移已移除', !pluginIndex.includes('pm/server/server.js') && !pluginIndex.includes('migrateLegacyDataDir'));
+ok('插件保留 DSH 模型桥与 instanceFile 配置', pluginIndex.includes('createInspirationAi') && pluginIndex.includes('instanceFile') && pluginIndex.includes('ignoredLegacy'));
+ok('插件外壳 / 兜底页标题与品牌字标更新', pluginIndex.includes('Projennial<span class="cn">年轮</span>') && pluginIndex.includes('<title>Projennial · 年轮') && pluginIndex.includes('等待 Projennial · 年轮 桌面版'));
 ok('插件外壳配色为深松绿 / 燕麦纸 / 赭金', pluginIndex.includes('background:#0c241e') && pluginIndex.includes('#d9a953') && pluginIndex.includes('#f4ecd8'));
 ok('客户端 bundle id 与包名一致', pluginClient.includes("id: 'dsh-projennial'"));
 ok('侧栏入口使用年轮 p 图标与「Projennial · 年轮」标签', pluginClient.includes('BrandGlyph') && pluginClient.includes("'Projennial · 年轮'"));
