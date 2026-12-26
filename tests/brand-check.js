@@ -284,6 +284,15 @@ for (const [src, dst] of [['server', 'dsh-projennial/pm/server'], ['web', 'dsh-p
 ok('内嵌 config.default.json 与源头一致', fs.readFileSync(path.join(ROOT, 'config.default.json'), 'utf8') === fs.readFileSync(path.join(ROOT, 'dsh-projennial/pm/config.default.json'), 'utf8'));
 ok('内嵌副本含新品牌图标', EXISTS('dsh-projennial/pm/web/icon.svg') && EXISTS('dsh-projennial/pm/web/icon-512.png') && EXISTS('dsh-projennial/pm/web/favicon.ico'));
 
+section('9. npm 插件的客户端前置说明');
+const pluginReadmeZh = READ('dsh-projennial/README.md');
+const pluginReadmeEn = READ('dsh-projennial/README.en.md');
+ok('中文插件 README 明确插件不能单独工作、必须先下载并运行 Projennial 客户端', pluginReadmeZh.includes('不能单独工作') && pluginReadmeZh.includes('必须先下载并运行 Projennial 客户端'));
+ok('中文插件 README 给出 Projennial 客户端下载页链接', pluginReadmeZh.includes('https://dl.davenger.cloud/projennial/'));
+ok('英文插件 README 明确插件不能单独工作、必须先下载并运行 Projennial client', pluginReadmeEn.includes('cannot work on its own') && pluginReadmeEn.includes('You must download and run the Projennial client first'));
+ok('英文插件 README 给出 Projennial client 下载页链接', pluginReadmeEn.includes('https://dl.davenger.cloud/projennial/'));
+ok('插件 description 写明需先下载并运行 Projennial 桌面客户端', String(pluginPkg.description).includes('需先下载并运行 Projennial 桌面客户端'));
+
 console.log('\n==============================================');
 console.log('通过 ' + pass + ' 项，失败 ' + fail + ' 项');
 if (fail) { console.log('\n失败明细：'); failures.forEach((f, i) => console.log('  ' + (i + 1) + '. ' + f)); }

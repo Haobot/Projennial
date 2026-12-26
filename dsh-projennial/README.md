@@ -3,8 +3,13 @@
 **简体中文** | [English](README.en.md)
 
 把 **Projennial · 年轮** 作为插件嵌入 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（dsh）的 Web UI。
-**客户端模式（v2.0.1+）**：它是**桌面实例的全界面客户端** —— 不自带服务、不写自己的数据目录；通过
+**客户端模式（v2.0.2+）**：它是**桌面实例的全界面客户端** —— 不自带服务、不写自己的数据目录；通过
 `~/.projectmonitor/instance.json` 找到正在运行的 Projennial 桌面版 / CLI 实例，把那份实例的完整界面放进 DSH 侧栏抽屉。
+
+> ⚠️ **必须先下载并运行 Projennial 客户端**：本 npm 包只是 Projennial 桌面客户端（或 CLI 实例）的 DSH 界面客户端，
+> **本身不含服务端、不能单独工作**。请先从 [Projennial 下载页](https://dl.davenger.cloud/projennial/) 下载并安装
+> **Projennial 桌面客户端**（Windows / macOS），启动后再装本插件；也可改用 CLI 实例。
+> 客户端没有运行时，`/pm/` 只会显示「等待 Projennial · 年轮 桌面版」的兜底页。
 
 > 一瞬间写出来，一年年养下去。Built in a flash. Kept for years.
 > 插件里的界面、入口与外壳页都沿用 [品牌手册](https://github.com/Haobot/Projennial/blob/main/brand/projennial/BRAND-BOOK.md) 的年轮 p 图标、深松绿 / 燕麦纸 / 赭金配色与克制的语气。
@@ -87,13 +92,23 @@
 
 ## 安装
 
+> ⚠️ **只装 npm 插件不够**：它只是 Projennial 客户端的前端界面，**必须先下载并运行 Projennial 桌面客户端**（Windows / macOS），
+> 或同版本 CLI 实例。客户端没有运行时，`/pm/` 只会显示「等待 Projennial · 年轮 桌面版」的兜底页。
+
+### 第 0 步：下载并启动 Projennial 客户端（必需）
+
+1. 打开 [Projennial 下载页](https://dl.davenger.cloud/projennial/)（备源：[GitHub Releases](https://github.com/Haobot/Projennial/releases/latest)），
+   下载并安装对应系统的 **Projennial 桌面客户端**；也可改用 CLI 实例（`node server/server.js`）。
+2. 启动客户端，确认 `~/.projectmonitor/instance.json` 已生成（Windows 在 `C:\Users\<你>\.projectmonitor\instance.json`）。
+3. 保持客户端运行，再做下面的 DSH 插件安装。
+
 前置：DSH Desktop 或 DSH CLI、可用的 pnpm，**以及正在运行的 Projennial 桌面版（或 CLI 实例）** —— 客户端模式只连接它，不自己写数据。已在 DSH **0.3.0-rc.4**（Desktop，`desktop` profile）验证。
 
 ### 从 npm 安装（推荐）
 
 ```bash
 # 装到正在使用的 profile（桌面版用 desktop，Web CLI 用 web）
-dsh plugin --profile web add dsh-projennial@2.0.1
+dsh plugin --profile web add dsh-projennial@2.0.2
 
 # 确认插件层已经加入组合（输出里应有 id: projennial）
 dsh --profile web --dump-config

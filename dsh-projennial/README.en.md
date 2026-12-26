@@ -3,9 +3,14 @@
 **English** | [简体中文](README.md)
 
 Embed **Projennial · 年轮** as a plugin in the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (dsh) Web UI.
-**Client mode (v2.0.1+)**: it is a **full-interface client of the desktop instance** — it starts no server and keeps no data
+**Client mode (v2.0.2+)**: it is a **full-interface client of the desktop instance** — it starts no server and keeps no data
 directory of its own. It discovers the running Projennial desktop / CLI instance through `~/.projectmonitor/instance.json` and
 embeds that instance's complete interface in the dsh sidebar drawer.
+
+> ⚠️ **You must download and run the Projennial client first**: this npm package is only a DSH UI client for the **Projennial desktop client (or a CLI instance)** —
+> it ships no server and **cannot work on its own**. Download and install the **Projennial desktop client** for Windows / macOS from the
+> [Projennial download page](https://dl.davenger.cloud/projennial/) and start it before installing this plugin (or use a CLI instance instead).
+> Without a running client, `/pm/` only shows the "waiting for the Projennial desktop app" fallback page.
 
 > Built in a flash. Kept for years.
 > Projennial · 年轮 is a platform for the long-term care of projects written in the AI era. The interface, entry points, and shell pages in the plugin all use the [Brand Book](https://github.com/Haobot/Projennial/blob/main/brand/projennial/BRAND-BOOK.md)'s 年轮 p icon, deep pine green / oat paper / ochre gold palette, and restrained tone.
@@ -91,13 +96,24 @@ the desktop data automatically.
 
 ## Installation
 
+> ⚠️ **Installing the npm plugin alone is not enough.** It is only the UI client of the Projennial desktop client — you **must download and run
+> the Projennial desktop client first** (Windows / macOS) or a CLI instance of the same release. Without a running client, `/pm/` only shows
+> the "waiting for the Projennial desktop app" fallback page.
+
+### Step 0: download and start the Projennial client (required)
+
+1. Open the [Projennial download page](https://dl.davenger.cloud/projennial/) (mirror: [GitHub Releases](https://github.com/Haobot/Projennial/releases/latest))
+   and install the **Projennial desktop client** for your system; a CLI instance (`node server/server.js`) also works.
+2. Start the client and confirm `~/.projectmonitor/instance.json` exists (`C:\Users\<you>\.projectmonitor\instance.json` on Windows).
+3. Keep the client running, then install the DSH plugin below.
+
 Prerequisites: DSH Desktop or DSH CLI, a working pnpm, **and a running Projennial desktop app (or CLI instance)** — client mode only attaches to it and never writes its own data. Verified on DSH **0.3.0-rc.4** (Desktop, `desktop` profile).
 
 ### Install from npm (recommended)
 
 ```bash
 # Install into the profile you are running (desktop on Desktop, web for the Web CLI)
-dsh plugin --profile web add dsh-projennial@2.0.1
+dsh plugin --profile web add dsh-projennial@2.0.2
 
 # Confirm the plugin layer is in the composition (look for id: projennial)
 dsh --profile web --dump-config

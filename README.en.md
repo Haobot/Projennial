@@ -135,15 +135,25 @@ New-NetFirewallRule -DisplayName "Projennial 8787" -Direction Inbound -LocalPort
 
 > Zero third-party dependencies, no `npm install` needed, runs on Node 18+.
 
-### 🔌 DeepSeek Harness plugin (v2.0.1 · desktop-instance client)
+### 🔌 DeepSeek Harness plugin (dsh-projennial 2.0.2 · desktop-instance client)
+
+> ⚠️ **Download and run the Projennial client as well**: `dsh-projennial` on npm is only the **full-interface client** of the Projennial
+> desktop client — it ships no server and **cannot work on its own**. Download and install the **Projennial desktop client** for your
+> system (or run a CLI instance) from the [download page](https://dl.davenger.cloud/projennial/) and start it before installing the plugin.
+> Without a running client, `/pm/` only shows the "waiting for the desktop app" fallback page.
 
 Start the **Projennial desktop app** (or a CLI instance) first — it registers `~/.projectmonitor/instance.json`. The DSH plugin is its **full-interface client**:
 it discovers the desktop app through that instance file and embeds the **desktop instance's complete interface** in the DSH sidebar drawer.
 It starts no embedded server and writes no data directory; the desktop instance is the sole writer.
 
 ```bash
+# Install from npm (recommended)
+dsh plugin --profile web add dsh-projennial@2.0.2
+
+# Install from a local directory (for development; sync the ancillary copy after server/ or web/ changes)
 npm run dsh:sync      # refresh the plugin's ancillary copy (icon / vendor consistency; rerun after server/ or web/ changes)
 dsh plugin --profile web add <repo>/dsh-projennial
+
 dsh web               # restart dsh; the Projennial entry appears at the bottom of the sidebar
 ```
 
