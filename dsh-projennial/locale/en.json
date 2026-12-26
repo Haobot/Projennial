@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Projennial",
-    "description": "Adds a Projennial drawer to the DeepSeek Harness sidebar for long-term project care: overview, health, tasks, ideas, memory, and collaboration. Requires the Projennial desktop client to be downloaded and running.",
+    "description": "Adds a Projennial drawer (overview, tasks, ideas, memory, collaboration) to the DeepSeek Harness sidebar. Requires the Projennial desktop client (https://dl.davenger.cloud/projennial/) to be downloaded and running — this plugin is its UI client and cannot work on its own.",
     "detail": "docs/DETAIL.md"
   }
 }

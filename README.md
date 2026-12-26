@@ -137,7 +137,7 @@ New-NetFirewallRule -DisplayName "Projennial 8787" -Direction Inbound -LocalPort
 
 > 零第三方依赖，无需 `npm install`，Node 18+ 即可运行。
 
-### 🔌 DeepSeek Harness 插件方式（dsh-projennial 2.0.2 · 桌面实例客户端）
+### 🔌 DeepSeek Harness 插件方式（dsh-projennial 2.0.3 · 桌面实例客户端）
 
 > ⚠️ **必须同步下载并运行 Projennial 客户端**：npm 上的 `dsh-projennial` 只是 Projennial 桌面客户端的**全界面客户端**，
 > **不含服务端、不能单独工作**。请先到 [下载页](https://dl.davenger.cloud/projennial/) 下载并安装对应系统的
@@ -149,7 +149,7 @@ New-NetFirewallRule -DisplayName "Projennial 8787" -Direction Inbound -LocalPort
 
 ```bash
 # 从 npm 安装（推荐）
-dsh plugin --profile web add dsh-projennial@2.0.2
+dsh plugin --profile web add dsh-projennial@2.0.3
 
 # 本地目录安装（开发用；改 server/、web/ 后先同步附属副本）
 npm run dsh:sync      # 刷新插件包附属副本（icon / vendor 一致性测试；改 server/、web/ 后重跑）
@@ -168,6 +168,8 @@ localStorage。地址 `/pm/` 仍可直接访问。
 **它怎么连桌面版**：每次 `/pm` 请求都重新读 `~/.projectmonitor/instance.json` 并探 `/api/health`，所以桌面版重启换端口后
 刷新一下即可；找不到 / 无响应时 `/pm/` 给中文兜底页（每 2 秒自动重试），不会白屏。从手机或另一台电脑打开 `/pm/` 会明确说
 「只能在 DSH 所在的那台电脑上打开」。`GET /pm/info` 返回 `phase` / `healthy` / `url` / `version` / `dataDir` / `instanceFile` 等实时状态。
+
+**连通状态与更新提示**：抽屉顶部与 `/pm/` 顶栏有连通状态条（链环图标 + 「已连接桌面客户端 v…」）；断联时变为警告图标 + 「未连接 Projennial 桌面客户端」，并给出「下载客户端 ↗」链接和下载步骤。后台每 6 小时查一次最新客户端（下载页 / GitHub Releases）与 DSH 插件（npm registry）：有新版本时显示「桌面客户端有新版本 vX」「DSH 插件有新版本 X」并可一键去下载 / 查看更新；`PM_DSH_UPDATE_CHECK=0` 可关闭检查。`/pm/info` 另返回 `pluginVersion` / `downloadUrl` / `npmUrl` / `updateCheck`。
 
 **灵感页的 AI**：插件在 `127.0.0.1` 起一个带随机 token 的小桥（描述文件 `~/.projectmonitor/dsh-inspiration-bridge.json`）；
 桌面实例的 `server/lib/dshBridge.js` 读到它后，`/api/inspirations` 的 AI 归类继续走 **当前 DSH 选中/default 模型**

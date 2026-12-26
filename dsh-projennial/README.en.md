@@ -39,17 +39,24 @@ plugin only removes the route / closes the model bridge; it never shuts the desk
 - A floating drawer auto-hides after ~8s only when the pointer has left AND no text is being typed; the inspiration draft
   persists in localStorage
 - The in-drawer UI uses `/pm/?embed=1` and omits the wrapper's top bar
+- **Connection status bar (icon + text)**: the drawer top shows a status icon and “Connected to the Projennial desktop client v…” / “The Projennial desktop client is not connected”; the `/pm/` wrapper top bar also shows “已连接桌面客户端 v…”. When disconnected the bar says “Download and open the Projennial desktop client” with a **Download client ↗** link
+  (https://dl.davenger.cloud/projennial/), and the fallback page lists the download → open → auto-retry steps plus the latest client version
+- **Update notices**: a newer client or plugin shows “Desktop client update: vX (current vY) · Download update ↗” or
+  “DSH plugin update: X (current Y) · How to update ↗” (linking to the download page / npm page). A background check runs every 6 hours:
+  the plugin version comes from the npm registry (npmmirror fallback), the client version from the download page JSON-LD (GitHub Releases fallback);
+  set `PM_DSH_UPDATE_CHECK=0` to disable update checking
 
 **Server side (desktop-instance client + fallbacks)**:
 
 - Every `/pm` request re-reads `~/.projectmonitor/instance.json` (`PM_INSTANCE_FILE` or the plugin's `instanceFile` config
   override) and probes the desktop instance's `/api/health`. A desktop restart on a new port is picked up by the next refresh
-- Registers a `/pm` route under the dsh Web UI origin: an iframe wrapper plus a 30px top bar (dot / version / open in new
+- Registers a `/pm` route under the dsh Web UI origin: an iframe wrapper plus a top bar (connection icon + “connected desktop client v…” / update notices / open in new
   tab). The iframe src is the desktop instance URL — the front end runs on its own origin, unchanged
 - Both iframe layers declare `allow="clipboard-write"`
 - `GET /pm/info` reports live status: `phase` (`ready` / `disconnected` / `unhealthy`) / `healthy` / `version` / `url` /
-  `dataDir` (from the desktop `/api/health`) / `instanceFile` / `mode: 'desktop-client'` / `inspirationBridge`
-- **Never a blank page**: missing/unhealthy instances get a fallback page (reason + retry + direct URL) that retries every
+  `dataDir` (from the desktop `/api/health`) / `instanceFile` / `mode: 'desktop-client'` / `inspirationBridge` /
+  `pluginVersion` / `downloadUrl` / `npmUrl` / `updateCheck` (`client` and `plugin` each carry `current` / `latest` / `available`)
+- **Never a blank page**: missing/unhealthy instances get a fallback page (reason + client download button and URL + retry + direct URL) that retries every
   2s; once the desktop instance is up, the same `/pm/` page embeds the full UI without restarting dsh
 - **No fake remote access**: the desktop instance listens on loopback only. From another machine, `/pm/` says it can only
   be opened on the DSH host instead of showing an iframe that cannot work
@@ -113,7 +120,7 @@ Prerequisites: DSH Desktop or DSH CLI, a working pnpm, **and a running Projennia
 
 ```bash
 # Install into the profile you are running (desktop on Desktop, web for the Web CLI)
-dsh plugin --profile web add dsh-projennial@2.0.2
+dsh plugin --profile web add dsh-projennial@2.0.3
 
 # Confirm the plugin layer is in the composition (look for id: projennial)
 dsh --profile web --dump-config

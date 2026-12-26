@@ -1,6 +1,6 @@
 {
   "name": "dsh-projennial",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "description": "Projennial · 年轮— 项目的长期照料者。DeepSeek Harness 插件：把 Projennial 桌面客户端的完整界面嵌入 DSH 侧栏抽屉（需先下载并运行 Projennial 桌面客户端，不能单独工作）。",
   "type": "module",
   "main": "index.js",

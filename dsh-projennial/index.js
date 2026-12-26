@@ -82,6 +82,135 @@ const PROBE_TIMEOUT_MS = 1500;
 /** 请求打到 /pm 时，若服务还在启动，最多为它等多久再决定渲染什么 */
 const START_WAIT_MS = 4000;
 
+const PLUGIN_VERSION = (() => {
+  try { return String(JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version || ''); }
+  catch (e) { return ''; }
+})();
+
+/** 下载页 / 发行说明 / npm 包页：兜底页与更新提示共用。 */
+const DOWNLOAD_URL = 'https://dl.davenger.cloud/projennial/';
+const RELEASES_URL = 'https://github.com/Haobot/Projennial/releases/latest';
+const NPM_PACKAGE_URL = 'https://www.npmjs.com/package/dsh-projennial';
+
+const UPDATE_CHECK_TTL_MS = 6 * 60 * 60 * 1000; // 成功检查后 6 小时不重复
+const UPDATE_CHECK_RETRY_MS = 10 * 60 * 1000;   // 失败 / 部分成功 10 分钟后再试
+const UPDATE_FETCH_TIMEOUT_MS = 4000;
+
+const updateState = {
+  latestClient: '', latestPlugin: '',
+  checkedAt: 0, attemptedAt: 0, error: '', inFlight: null
+};
+
+function parseVersion(v) {
+  const m = String(v == null ? '' : v).trim().match(/^[vV]?(\d+)(?:\.(\d+))?(?:\.(\d+))?/);
+  if (!m) return null;
+  return [Number(m[1] || 0), Number(m[2] || 0), Number(m[3] || 0)];
+}
+
+/** latest > current ⇒ true；任一侧不是版本号时一律 false（宁可漏报不误报）。 */
+function isNewerVersion(latest, current) {
+  const a = parseVersion(latest), b = parseVersion(current);
+  if (!a || !b) return false;
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
+  return false;
+}
+
+async function fetchText(url) {
+  if (typeof fetch !== 'function') throw new Error('fetch 不可用');
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), UPDATE_FETCH_TIMEOUT_MS);
+  if (timer && timer.unref) timer.unref();
+  try {
+    const res = await fetch(url, { signal: ac.signal, headers: { accept: 'application/json,text/html;q=0.9,*/*;q=0.5' } });
+    if (!res || !res.ok) throw new Error('HTTP ' + (res && res.status));
+    return await res.text();
+  } finally { clearTimeout(timer); }
+}
+
+/** 最新桌面客户端版本：优先下載页 JSON-LD 的 softwareVersion（国内可直连），失败退回 GitHub Releases。 */
+async function readLatestClientVersion() {
+  try {
+    const html = await fetchText(DOWNLOAD_URL);
+    const m = String(html).match(/"softwareVersion"\s*:\s*"v?(\d+(?:\.\d+){1,2})"/);
+    if (m) return m[1];
+  } catch (e) { }
+  try {
+    const j = JSON.parse(await fetchText('https://api.github.com/repos/Haobot/Projennial/releases/latest'));
+    const v = String((j && j.tag_name) || '').replace(/^v/i, '');
+    if (parseVersion(v)) return v;
+  } catch (e) { }
+  return '';
+}
+
+/** 最新 DSH 插件版本：npm 官方 registry；失败退回国内镜像。 */
+async function readLatestPluginVersion() {
+  for (const u of ['https://registry.npmjs.org/dsh-projennial/latest', 'https://registry.npmmirror.com/dsh-projennial/latest']) {
+    try {
+      const j = JSON.parse(await fetchText(u));
+      const v = String((j && j.version) || '');
+      if (parseVersion(v)) return v;
+    } catch (e) { }
+  }
+  return '';
+}
+
+async function runUpdateCheck() {
+  updateState.attemptedAt = Date.now();
+  try {
+    const got = await Promise.all([readLatestClientVersion(), readLatestPluginVersion()]);
+    const cv = got[0] || '', pv = got[1] || '';
+    if (cv) updateState.latestClient = cv;
+    if (pv) updateState.latestPlugin = pv;
+    if (cv && pv) { updateState.checkedAt = Date.now(); updateState.error = ''; }
+    else updateState.error = '更新检查不完整：' + (cv ? '' : '客户端 ') + (pv ? '' : '插件 ') + '未取到最新版本';
+  } catch (e) {
+    updateState.error = String((e && e.message) || e);
+  }
+  return updateSummary();
+}
+
+/** 不阻塞请求：需要时在后台查一次最新版本（6h 成功缓存 / 10min 失败冷却）。 */
+function kickUpdateCheck(force) {
+  if (process.env.PM_DSH_UPDATE_CHECK === '0') return null;
+  if (updateState.inFlight) return updateState.inFlight;
+  const now = Date.now();
+  if (!force) {
+    if (updateState.checkedAt && now - updateState.checkedAt < UPDATE_CHECK_TTL_MS) return null;
+    if (updateState.attemptedAt && now - updateState.attemptedAt < UPDATE_CHECK_RETRY_MS) return null;
+  }
+  const p = runUpdateCheck().catch(() => { /* 永不拖垮 /pm */ }).finally(() => { updateState.inFlight = null; });
+  updateState.inFlight = p;
+  return p;
+}
+
+function updateSummary(snap) {
+  const clientCurrent = String((snap && snap.version) || '');
+  return {
+    checkedAt: updateState.checkedAt ? new Date(updateState.checkedAt).toISOString() : '',
+    error: updateState.error || '',
+    client: {
+      current: clientCurrent,
+      latest: updateState.latestClient || '',
+      available: isNewerVersion(updateState.latestClient, clientCurrent)
+    },
+    plugin: {
+      current: PLUGIN_VERSION,
+      latest: updateState.latestPlugin || '',
+      available: isNewerVersion(updateState.latestPlugin, PLUGIN_VERSION)
+    }
+  };
+}
+
+/** 少量 HTML 片段：顶栏 / 兜底页里的更新提示（版本号已在调用处校验，仍做 esc）。 */
+function updateNoticeHtml(uc) {
+  if (!uc) return '';
+  const out = [];
+  const c = uc.client || {}, p = uc.plugin || {};
+  if (c.available) out.push('<a class="upd" href="' + DOWNLOAD_URL + '" target="_blank" rel="noopener" title="打开下载页，更新 Projennial 桌面客户端">桌面客户端有新版本 v' + esc(c.latest) + '（当前 v' + esc(c.current) + '）· 去下载 ↗</a>');
+  if (p.available) out.push('<a class="upd" href="' + NPM_PACKAGE_URL + '" target="_blank" rel="noopener" title="在终端执行 dsh plugin --profile web add dsh-projennial@latest 后重启 DSH">DSH 插件有新版本 ' + esc(p.latest) + '（当前 ' + esc(p.current) + '）· 查看更新 ↗</a>');
+  return out.join('');
+}
+
 const esc = (s) => String(s == null ? '' : s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -89,21 +218,33 @@ const SHELL_CSS = `
   :root{color-scheme:dark}
   html,body{margin:0;height:100%;background:#102e27;color:#d9e0d3;
     font:13px/1.5 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  body{display:flex;flex-direction:column;height:100vh}
   a{color:#e2ae58}
-  .bar{height:${BAR_H}px;display:flex;align-items:center;gap:8px;padding:0 10px;box-sizing:border-box;
+  .bar{min-height:${BAR_H}px;display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:4px 10px;box-sizing:border-box;flex:none;
     background:#0c241e;border-bottom:1px solid rgba(244,236,216,.12);user-select:none}
   .brandmark{display:block;flex:none;border-radius:5px}
   .dot{width:6px;height:6px;border-radius:50%;background:#a9c685;flex:none}
   .dot.bad{background:#e0856c}
   .dot.wait{background:#e2ae58}
+  .conn{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;font-size:12px;color:#c3d3c1}
+  .conn.bad{color:#ffb59f}
+  .conn svg{display:block;flex:none}
+  .upd{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;border:1px solid rgba(226,174,88,.45);
+    background:rgba(226,174,88,.14);color:#f3d79a;text-decoration:none;font-size:11.5px;white-space:nowrap}
+  .upd:hover{background:rgba(226,174,88,.26)}
+  .getclient{margin:18px 0;padding:14px 16px;border:1px solid rgba(226,174,88,.35);border-radius:9px;background:rgba(226,174,88,.08)}
+  .gc-title{font-weight:600;color:#f4ecd8;margin:0 0 4px}
+  .gc-lead{margin:0 0 8px;color:#c3d3c1}
+  .steps{margin:8px 0 12px 18px;padding:0;color:#c3d3c1}
+  .steps li{margin:3px 0}
   .name{font-family:Georgia,"Noto Serif SC","Songti SC","SimSun",serif;font-weight:600;font-size:13.5px;letter-spacing:.02em;color:#f4ecd8}
   .name .cn{font-family:"Noto Serif SC","Songti SC","SimSun",serif;font-size:12px;font-weight:600;letter-spacing:.12em;color:#a9c685;margin-left:3px}
   .ver{color:#8aa091}
   .sp{flex:1}
   .open{color:#e2ae58;text-decoration:none;padding:3px 9px;border:1px solid rgba(226,174,88,.38);border-radius:6px}
   .open:hover{background:rgba(226,174,88,.14)}
-  iframe{border:0;width:100%;height:calc(100vh - ${BAR_H}px);display:block;background:#102e27}
-  .page{padding:32px;max-width:720px}
+  iframe{flex:1 1 0;min-height:0;border:0;width:100%;display:block;background:#102e27}
+  .page{padding:32px;max-width:720px;flex:none}
   h1{font-family:Georgia,"Noto Serif SC","Songti SC","SimSun",serif;font-size:19px;font-weight:600;margin:0 0 6px;color:#f4ecd8}
   .sub{color:#b9c9bb;margin:0 0 18px}
   .row{margin:10px 0;display:flex;gap:10px;align-items:baseline}
@@ -129,18 +270,23 @@ const BRAND_MARK = `<svg class="brandmark" width="19" height="19" viewBox="0 0 5
   <path d="M128.5 122V398" fill="none" stroke="#F4ECD8" stroke-width="41" stroke-linecap="round"/>
 </svg>`;
 
+/** 连通状态图标：年轮里的小链环（已连接的可见说明在文字里，不只靠颜色）。 */
+const CONN_ICON = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.5 1.5"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19"/></svg>`;
+
 /**
  * 包装页：顶栏（状态 + 版本 + 新标签打开）+ 全高 iframe
  * `embed` 为真时省掉顶栏 —— 给 DSH 客户端插件的侧栏抽屉用：
  * 抽屉自己已经有一条带刷新/全屏/关闭的操作栏，再嵌一条就是两条杠。
  */
-function wrapHtml(url, version, embed) {
+function wrapHtml(url, version, embed, updateCheck) {
+  const update = updateNoticeHtml(updateCheck || null);
   const bar = `
 <div class="bar">
   ${BRAND_MARK}
-  <span class="dot" title="桌面实例正常"></span>
-  <span class="name">Projennial<span class="cn">年轮</span></span><span class="ver">${esc(version)}</span>
+  <span class="conn ok" role="status" title="已连接 Projennial 桌面客户端 v${esc(version)}">${CONN_ICON}<span>已连接桌面客户端</span><span class="ver">v${esc(version)}</span></span>
+  <span class="name">Projennial<span class="cn">年轮</span></span>
   <span class="sp"></span>
+  ${update}
   <a class="open" href="${esc(url)}" target="_blank" rel="noopener">在新标签页打开 ↗</a>
 </div>`;
   return `<!doctype html>
@@ -171,10 +317,23 @@ function fallbackHtml(opts) {
   const instanceFile = o.instanceFile || '';
   const remote = !!o.remote;
   const autoRetry = !!o.autoRetry;
+  const updateCheck = o.updateCheck || null;
+  const latestClient = (updateCheck && updateCheck.client && updateCheck.client.latest) || '';
+  const updateNotices = updateNoticeHtml(updateCheck);
 
   const direct = url && !remote
     ? '<div class="row"><span class="k">实例地址</span><span><a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(url) + '</a></span></div>'
     : '';
+  const getClient = remote ? '' : (
+    '<div class="getclient" data-pm-conn-block="download">'
+    + '<div class="gc-title">需要 Projennial 桌面客户端</div>'
+    + '<p class="gc-lead">本插件是 Projennial 桌面客户端的 DSH 界面客户端，<strong>不能单独工作</strong>。请先下载并打开 Projennial 桌面客户端（Windows / macOS）；客户端启动后，本页会自动连接并载入完整界面。</p>'
+    + '<ol class="steps"><li>下载并安装 Projennial 桌面客户端</li><li>打开客户端并保持运行</li><li>回到本页（每 2 秒自动重试）</li></ol>'
+    + '<div class="actions"><a class="btn primary" href="' + DOWNLOAD_URL + '" target="_blank" rel="noopener">下载 Projennial 桌面客户端 ↗</a>'
+    + '<a class="btn" href="' + RELEASES_URL + '" target="_blank" rel="noopener">GitHub Releases</a></div>'
+    + (latestClient ? '<div class="hint">最新桌面客户端版本：v' + esc(latestClient) + '</div>' : '')
+    + '</div>'
+  );
   const actions = remote
     ? ''
     : '<div class="actions"><a class="btn primary" href="">重试</a>'
@@ -201,11 +360,14 @@ function fallbackHtml(opts) {
     '  ' + BRAND_MARK,
     '  <span class="dot ' + (autoRetry ? 'wait' : 'bad') + '"></span>',
     '  <span class="name">Projennial<span class="cn">年轮</span></span>',
-    '  <span class="ver">' + (autoRetry ? '等待桌面实例' : '桌面实例不可用') + '</span>',
+    '  <span class="conn bad" role="status">' + CONN_ICON + '<span>' + (remote ? '仅限宿主机访问' : '未连接桌面客户端') + '</span></span>',
+    '  <span class="ver">' + (remote ? '' : (autoRetry ? '等待启动或恢复' : '暂时不可用')) + '</span>',
     '</div>',
     '<div class="page">',
     '  <h1>' + esc(title) + '</h1>',
     '  <p class="sub">' + esc(reason) + '</p>',
+    '  ' + getClient,
+    '  ' + updateNotices,
     '  ' + direct,
     rows.join(''),
     '  ' + actions,
@@ -348,7 +510,11 @@ function infoPayload(snap, bridgeInfo) {
     dataDirSource: '桌面实例',
     instanceFile: snap.instanceFile || '',
     mode: 'desktop-client',
-    inspirationBridge: bridgeInfo || { phase: 'starting' }
+    inspirationBridge: bridgeInfo || { phase: 'starting' },
+    pluginVersion: PLUGIN_VERSION,
+    downloadUrl: DOWNLOAD_URL,
+    npmUrl: NPM_PACKAGE_URL,
+    updateCheck: updateSummary(snap)
   };
 }
 
@@ -478,7 +644,9 @@ export function apply(ctx, config) {
         handler: async (req, res) => {
           try {
             const url = new URL(req.url, 'http://localhost');
+            kickUpdateCheck();
             const snap = await getClientSnapshot(instanceFile);
+            const uc = updateSummary(snap);
 
             if (url.pathname === '/pm/info' || url.pathname === '/pm/info/') {
               res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -496,6 +664,7 @@ export function apply(ctx, config) {
                 version: snap.version,
                 instanceFile: snap.instanceFile,
                 autoRetry: true,
+                updateCheck: uc,
                 hint: gone
                   ? '请先打开 Projennial 桌面版（或在本机启动 CLI 实例：<code>node server/server.js --no-browser</code>）。本页每 2 秒自动重试；客户端不再内嵌服务、也不会另写一份数据。排查入口：<a href="/pm/info" target="_blank" rel="noopener">/pm/info</a>。'
                   : '桌面实例可能已退出或换了端口；重新打开桌面版后点「重试」。本页每 2 秒自动重试。排查入口：<a href="/pm/info" target="_blank" rel="noopener">/pm/info</a>。'
@@ -509,18 +678,20 @@ export function apply(ctx, config) {
                 reason: '桌面实例只监听回环地址（' + snap.url + '），你当前是从另一台设备访问 DSH 的，那台设备上的 127.0.0.1 并不是这台电脑。',
                 url: snap.url, dataDir: snap.dataDir, version: snap.version,
                 instanceFile: snap.instanceFile, remote: true,
+                updateCheck: uc,
                 hint: '怎么办：在运行 dsh 的这台电脑上打开 <code>http://127.0.0.1</code> 对应端口的 <code>/pm/</code>；或者直接用桌面版 / 局域网版 Projennial · 年轮（它们各自带访问控制）。<br>不建议把桌面实例直接暴露到局域网 —— 它没有访问口令。'
               }));
               return;
             }
 
-            sendHtml(res, wrapHtml(snap.url, snap.version, url.searchParams.get('embed') === '1'));
+            sendHtml(res, wrapHtml(snap.url, snap.version, url.searchParams.get('embed') === '1', uc));
           } catch (e) {
             try {
               sendHtml(res, fallbackHtml({
                 title: 'Projennial · 年轮 客户端出错',
                 reason: String((e && e.message) || e),
-                instanceFile
+                instanceFile,
+                updateCheck: updateSummary(null)
               }));
             } catch (e2) { }
           }
@@ -540,6 +711,8 @@ export function apply(ctx, config) {
       } catch (e) { /* 不影响 */ }
     })();
 
+    kickUpdateCheck();
+
     return async () => {
       try { if (typeof disposeRoute === 'function') disposeRoute(); } catch (e) { }
       try { await bridgeStarted; } catch (e) { }
@@ -554,5 +727,7 @@ export function apply(ctx, config) {
 export const _internals = {
   wrapHtml, fallbackHtml, probeHealth, BAR_H, PROBE_TIMEOUT_MS,
   readInstanceRecord, getClientSnapshot, infoPayload,
-  resolveInstanceFile, bridgeFilePath
+  resolveInstanceFile, bridgeFilePath,
+  PLUGIN_VERSION, DOWNLOAD_URL, NPM_PACKAGE_URL,
+  parseVersion, isNewerVersion, updateSummary, runUpdateCheck, kickUpdateCheck, updateState
 };

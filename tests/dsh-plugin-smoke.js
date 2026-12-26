@@ -139,6 +139,9 @@ function callRoute(ctx, pathname, extraReq) {
 async function main() {
   console.log('Projennial dsh 插件契约冒烟测试（桌面实例客户端模式）');
 
+  const origUpdateCheckEnv = process.env.PM_DSH_UPDATE_CHECK;
+  process.env.PM_DSH_UPDATE_CHECK = '0'; // 默认离线；第 8 节单独 stub fetch 验证更新检查
+
   // ============================================================
   section('1. vendor 一致性（插件副本 vs 仓库源头）');
   const syncPairs = [['server', 'pm/server'], ['web', 'pm/web'], ['config.default.json', 'pm/config.default.json']];
@@ -201,11 +204,21 @@ async function main() {
   ok('/pm/info 的 dataDir 来自桌面 /api/health', info.json && info.json.dataDir === inst.app.dataDir, info.json && info.json.dataDir);
   ok('/pm/info 标 mode=desktop-client 与 instanceFile', info.json && info.json.mode === 'desktop-client' && info.json.instanceFile === instFile);
   ok('/pm/info 有 version', !!(info.json && info.json.version));
+  const pluginVersionFromPkg = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'package.json'), 'utf8')).version;
+  const uc0 = info.json && info.json.updateCheck;
+  ok('/pm/info 有 pluginVersion（= 插件包版本）', !!info.json && info.json.pluginVersion === pluginVersionFromPkg, info.json && info.json.pluginVersion);
+  ok('/pm/info 有 downloadUrl / npmUrl（断联提示与更新提示用）', !!info.json && info.json.downloadUrl === 'https://dl.davenger.cloud/projennial/' && info.json.npmUrl === 'https://www.npmjs.com/package/dsh-projennial');
+  ok('/pm/info 的 updateCheck 含 client / plugin 的 current / latest / available',
+    !!uc0 && !!uc0.client && !!uc0.plugin && typeof uc0.client.available === 'boolean' && typeof uc0.plugin.available === 'boolean'
+      && uc0.client.current === info.json.version && uc0.plugin.current === pluginVersionFromPkg);
+  ok('没取到最新版时不误报有更新', !!uc0 && uc0.client.available === false && uc0.plugin.available === false);
 
   const wrap = await callRoute(ctx, '/pm/');
   ok('/pm/ 包装页 iframe 指向桌面实例而不是本地新服务', wrap.status === 200 && wrap.body.includes('iframe src="' + inst.url + '"'));
   ok('/pm/ 的 iframe 委托 clipboard-write', /<iframe\b[^>]*\ballow="clipboard-write"/.test(wrap.body));
   ok('/pm/ 顶栏含「在新标签页打开」且指向桌面实例', wrap.body.includes('在新标签页打开') && wrap.body.includes('href="' + inst.url + '"'));
+  ok('/pm/ 顶栏有连通桌面客户端的 SVG 图标 + 明确文字',
+    /class="conn ok" role="status"[\s\S]*?<svg[\s\S]*?已连接桌面客户端/.test(wrap.body) && wrap.body.includes('v' + info.json.version));
   const embed = await callRoute(ctx, '/pm/?embed=1');
   ok('?embed=1 省掉顶栏但仍嵌 iframe', embed.body.indexOf('class="bar"') < 0 && embed.body.includes('iframe src="' + inst.url + '"'));
   ok('?embed=1 时 iframe 撑满高度', embed.body.includes('iframe{height:100vh'));
@@ -214,6 +227,7 @@ async function main() {
   const remotePage = await callRoute(ctx, '/pm/', { socket: { remoteAddress: '192.168.3.50' } });
   ok('远程访问 → 不嵌 iframe、写明只能在宿主机打开', remotePage.status === 200 && !remotePage.body.includes('iframe src=') && remotePage.body.includes('只能在 DSH 所在的那台电脑上打开'));
   ok('远程访问 → 提醒不要暴露到局域网、不显示重试/直连按钮', remotePage.body.includes('没有访问口令') && !remotePage.body.includes('>重试<'));
+  ok('远程访问 → 不误报「未连接桌面客户端」，也不出现客户端下载块', remotePage.body.includes('仅限宿主机访问') && !remotePage.body.includes('data-pm-conn-block="download"'));
   ok('远程访问 → /pm/info 仍如实报 healthy（服务端视角）', (await callRoute(ctx, '/pm/info')).json.healthy === true);
 
   // ============================================================
@@ -274,6 +288,9 @@ async function main() {
   ok('无实例 /pm/ 返回 200 兜底页（不是空白 iframe）', nPage.status === 200 && !nPage.body.includes('iframe src='));
   ok('兜底页写「等待桌面版」+ 2s 自动重试 + 重试链接', nPage.body.includes('等待 Projennial') && nPage.body.includes('http-equiv="refresh"') && nPage.body.includes('>重试<'));
   ok('兜底页有 /pm/info 排查入口', nPage.body.includes('/pm/info'));
+  ok('断联兜底页：有未连接图标 + 明确文字「未连接桌面客户端」', nPage.body.includes('class="conn bad"') && nPage.body.includes('未连接桌面客户端'));
+  ok('断联兜底页：有下载页链接 / 下载按钮 / 打开客户端步骤', nPage.body.includes('https://dl.davenger.cloud/projennial/') && nPage.body.includes('下载 Projennial 桌面客户端') && nPage.body.includes('打开客户端并保持运行'));
+  ok('断联兜底页：写明必须配合桌面客户端、不能单独工作', nPage.body.includes('不能单独工作'));
 
   // 桌面实例「之后启动」：手工把一份有效的 instance.json 放进发现路径
   fs.writeFileSync(noInstFile, JSON.stringify({ pid: process.pid, port: inst.port, url: inst.url, startedAt: new Date().toISOString() }), 'utf8');
@@ -288,6 +305,7 @@ async function main() {
   ok('实例无响应 → phase=unhealthy / healthy=false', nInfo3.json && nInfo3.json.phase === 'unhealthy' && nInfo3.json.healthy === false, nInfo3.json && nInfo3.json.phase);
   const nPage3 = await callRoute(ctxNo, '/pm/');
   ok('无响应兜底页写「桌面实例无响应」且无 iframe', nPage3.body.includes('桌面实例无响应') && !nPage3.body.includes('iframe src='));
+  ok('无响应兜底页同样提供客户端下载与打开提示', nPage3.body.includes('data-pm-conn-block="download"') && nPage3.body.includes('https://dl.davenger.cloud/projennial/'));
 
   // 非回环地址的 instance 文件必须被拒绝，绝不能把桌面 API 暴露到公网
   fs.writeFileSync(noInstFile, JSON.stringify({ pid: process.pid, port: 80, url: 'http://example.com:80' }), 'utf8');
@@ -337,6 +355,52 @@ async function main() {
   ok('readInstanceRecord 缺文件 → ok:false', invalidRec.ok === false);
   const rec = it.readInstanceRecord(instFile);
   ok('readInstanceRecord 读有效 instance', rec.ok === true && rec.url === inst.url && rec.port === inst.port);
+
+  // ============================================================
+  section('8. 连通状态 / 下载提示 / 更新提示（纯函数 + stub fetch）');
+  const beforeUpdate = Object.assign({}, it.updateState);
+  ok('_internals 导出更新检查助手', typeof it.updateSummary === 'function' && typeof it.isNewerVersion === 'function'
+    && typeof it.runUpdateCheck === 'function' && !!it.updateState);
+  ok('isNewerVersion 只对更高版本为 true',
+    it.isNewerVersion('2.0.2', '2.0.1') === true && it.isNewerVersion('2.0.1', '2.0.1') === false
+      && it.isNewerVersion('1.0.0', '2.0.1') === false && it.isNewerVersion('lol', '2.0.1') === false);
+
+  it.updateState.latestClient = '9.9.9';
+  it.updateState.latestPlugin = '9.9.9';
+  it.updateState.checkedAt = Date.now();
+  it.updateState.error = '';
+  const uc2 = it.updateSummary({ version: '2.0.1' });
+  ok('updateSummary 能识别客户端 / 插件都有更新', uc2.client.available === true && uc2.plugin.available === true);
+  const wrapUpd = it.wrapHtml('http://127.0.0.1:9999', '2.0.1', false, uc2);
+  ok('包装页更新提示：客户端新版本 + 下载链接', wrapUpd.includes('桌面客户端有新版本 v9.9.9') && wrapUpd.includes('https://dl.davenger.cloud/projennial/'));
+  ok('包装页更新提示：DSH 插件新版本 + 更新链接', wrapUpd.includes('DSH 插件有新版本 9.9.9') && wrapUpd.includes('https://www.npmjs.com/package/dsh-projennial'));
+  const fbUpd = it.fallbackHtml({ title: 'Projennial · 年轮 等待客户端', reason: '测试', updateCheck: uc2 });
+  ok('兜底页也提示更新 + 最新客户端版本', fbUpd.includes('有新版本') && fbUpd.includes('最新桌面客户端版本：v9.9.9'));
+  Object.assign(it.updateState, beforeUpdate);
+
+  const seenUrls = [];
+  const origFetch = global.fetch;
+  global.fetch = async (url) => {
+    const u = String(url);
+    seenUrls.push(u);
+    if (u === 'https://dl.davenger.cloud/projennial/') return { ok: true, status: 200, text: async () => '<script type="application/ld+json">{"softwareVersion":"3.3.3"}</script>' };
+    if (u === 'https://registry.npmjs.org/dsh-projennial/latest') return { ok: true, status: 200, text: async () => JSON.stringify({ version: '4.4.4' }) };
+    throw new Error('unexpected fetch: ' + u);
+  };
+  try {
+    await it.runUpdateCheck();
+    const uc3 = it.updateSummary({ version: '2.0.1' });
+    ok('runUpdateCheck 从下载页 JSON-LD 与 npm registry 取到最新版',
+      it.updateState.latestClient === '3.3.3' && it.updateState.latestPlugin === '4.4.4' && !!it.updateState.checkedAt);
+    ok('runUpdateCheck 后 updateSummary 报 client / plugin 都有更新', uc3.client.available === true && uc3.plugin.available === true);
+    ok('runUpdateCheck 访问了两个数据源', seenUrls.includes('https://dl.davenger.cloud/projennial/') && seenUrls.includes('https://registry.npmjs.org/dsh-projennial/latest'));
+    const ip3 = it.infoPayload({ phase: 'ready', healthy: true, version: '2.0.1', instanceFile: '', url: '', dataDir: '' }, { phase: 'ready' });
+    ok('infoPayload 的 updateCheck 反映刚检查到的最新版', ip3.updateCheck.client.available === true && ip3.updateCheck.plugin.available === true);
+  } finally {
+    global.fetch = origFetch;
+    Object.assign(it.updateState, beforeUpdate);
+  }
+
 
   // ============================================================
   // ============================================================
@@ -456,6 +520,22 @@ async function main() {
       && clientSrc.indexOf('bridgeInnerWin.postMessage') >= 0
       && clientSrc.indexOf('if (!bridgeInnerWin) return false;') >= 0);
 
+  // 连通状态 / 客户端下载 / 更新提示（DSH 抽屉里的“年轮插件页面”）
+  ok('抽屉有连通状态条：连接图标 + 已连接/未连接明确文字',
+    clientSrc.includes('function connectionBar') && clientSrc.includes('已连接 Projennial 桌面客户端')
+      && clientSrc.includes('未连接 Projennial 桌面客户端') && clientSrc.includes("className: 'pm-connbar '"));
+  ok('断联状态条给客户端下载链接 + 打开提示',
+    clientSrc.includes('请下载并打开 Projennial 桌面客户端') && clientSrc.includes('下载客户端 ↗')
+      && clientSrc.includes('https://dl.davenger.cloud/projennial/'));
+  ok('/pm/info 的 updateCheck 驱动更新提示条（客户端 / 插件）',
+    clientSrc.includes('function updateBar') && clientSrc.includes('updateCheck')
+      && clientSrc.includes('桌面客户端有新版本 v') && clientSrc.includes('DSH 插件有新版本 '));
+  ok('更新提示接下载 / npm 链接',
+    clientSrc.includes('去下载更新 ↗') && clientSrc.includes('查看更新 ↗')
+      && clientSrc.includes('https://www.npmjs.com/package/dsh-projennial'));
+  ok('客户端状态由常驻 /pm/info 轮询刷新（打开抽屉时立即刷新）',
+    clientSrc.includes('setInterval(tick, 20000)') && clientSrc.includes('probeInfo()')
+      && clientSrc.includes('data-pm-conn'));
 
   // DSH 抽屉里用 ?embed=1 的包装已经在上面的客户端模式段落里验证过（指向桌面实例、无顶栏）。
   // ============================================================
@@ -485,6 +565,12 @@ async function main() {
   ok('英文插件名用国际品牌名 Projennial',
     metaLocales.en && metaLocales.en.meta && metaLocales.en.meta.title === 'Projennial',
     metaLocales.en && metaLocales.en.meta && metaLocales.en.meta.title);
+  ok('中文插件页描述写明须配合桌面客户端 + 下载网址',
+    !!metaLocales.zh && metaLocales.zh.meta.description.includes('需配合 Projennial 桌面客户端使用')
+      && metaLocales.zh.meta.description.includes('https://dl.davenger.cloud/projennial/') && metaLocales.zh.meta.description.includes('不能单独工作'));
+  ok('英文插件页描述写明须配合桌面客户端 + 下载网址',
+    !!metaLocales.en && metaLocales.en.meta.description.includes('Requires the Projennial desktop client')
+      && metaLocales.en.meta.description.includes('https://dl.davenger.cloud/projennial/') && metaLocales.en.meta.description.includes('cannot work on its own'));
 
   ok('files 白名单包含 docs/（meta.detail 与预览图要发布）',
     Array.isArray(pkg.files) && pkg.files.indexOf('docs') >= 0);
@@ -533,6 +619,7 @@ async function main() {
   if (origInstanceEnv === undefined) delete process.env.PM_INSTANCE_FILE; else process.env.PM_INSTANCE_FILE = origInstanceEnv;
   if (origBridgeEnv === undefined) delete process.env.PM_DSH_BRIDGE_FILE; else process.env.PM_DSH_BRIDGE_FILE = origBridgeEnv;
   if (origDataEnv === undefined) delete process.env.DSH_PROJENNIAL_DATA_DIR; else process.env.DSH_PROJENNIAL_DATA_DIR = origDataEnv;
+  if (origUpdateCheckEnv === undefined) delete process.env.PM_DSH_UPDATE_CHECK; else process.env.PM_DSH_UPDATE_CHECK = origUpdateCheckEnv;
 
   console.log('\n' + '='.repeat(46));
   console.log('通过 ' + pass + ' 项，失败 ' + fail + ' 项');

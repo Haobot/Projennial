@@ -37,17 +37,25 @@
 - 左缘可拖拽调宽，宽度记在 localStorage；窗口变窄时自动收进可视区
 - 悬浮抽屉静置约 8 秒会自动收起，但必须同时满足「光标确实离开」且「没有输入文字」；灵感草稿另存 localStorage，重载后恢复
 - 抽屉里的界面走 `/pm/?embed=1`，省掉包装页那条顶栏
+- **连通状态条（图标 + 文字）**：抽屉顶部显示状态图标与「已连接 Projennial 桌面客户端 v…」/「未连接 Projennial 桌面客户端」；
+  `/pm/` 包装页顶栏也显示「已连接桌面客户端 v…」。断联时状态条给出「请下载并打开 Projennial 桌面客户端」和 **下载客户端 ↗** 链接
+  （https://dl.davenger.cloud/projennial/），兜底页再列出下载 → 打开 → 自动重试步骤与最新客户端版本
+- **更新提示**：发现新版时顶栏 / 抽屉显示「桌面客户端有新版本 vX（当前 vY）· 去下载 ↗」或
+  「DSH 插件有新版本 X（当前 Y）· 查看更新 ↗」（分别链到下载页 / npm 包页）。后台每 6 小时查一次：
+  插件版来自 npm registry（npmmirror 备源），客户端版来自下载页 JSON-LD（GitHub Releases 备源）；
+  `PM_DSH_UPDATE_CHECK=0` 可关闭更新检查
 
 **服务端侧（桌面实例客户端 + 兜底）**：
 
 - 每次 `/pm` 请求都重新读 `~/.projectmonitor/instance.json`（`PM_INSTANCE_FILE` 或插件配置 `instanceFile` 可覆盖）并探测
   桌面实例的 `/api/health`；桌面版重启换端口后，下一次刷新就自动跟上
-- 在 dsh Web UI 同域注册 `/pm` 路由：iframe 包装页 + 一条 30px 顶栏（状态点 / 版本 / 「在新标签页打开」）；
+- 在 dsh Web UI 同域注册 `/pm` 路由：iframe 包装页 + 一条顶栏（连通图标 + 「已连接桌面客户端 v…」/ 更新提示 / 「在新标签页打开」）；
   iframe 的 src 就是桌面实例 URL，前端跑在独立源上、**一行不改**
 - 两层 iframe 都声明 `allow="clipboard-write"`：跨源 iframe 里点「复制提示词」也能写系统剪贴板
 - `GET /pm/info` 返回实时状态 JSON：`phase`（`ready` / `disconnected` / `unhealthy`）/ `healthy` / `version` / `url` /
-  `dataDir`（来自桌面 `/api/health`）/ `instanceFile` / `mode: 'desktop-client'` / `inspirationBridge`
-- **不会白屏**：找不到实例 / 无响应显示兜底页（原因 + 重试 + 直连地址），每 2 秒自动重试；
+  `dataDir`（来自桌面 `/api/health`）/ `instanceFile` / `mode: 'desktop-client'` / `inspirationBridge` /
+  `pluginVersion` / `downloadUrl` / `npmUrl` / `updateCheck`（`client`、`plugin` 各带 `current` / `latest` / `available`）
+- **不会白屏**：找不到实例 / 无响应显示兜底页（原因 + 下载客户端按钮与下载网址 + 重试 + 直连地址），每 2 秒自动重试；
   等到桌面实例起来后同一 `/pm/` 页面自动嵌上完整界面（无需重启 dsh）
 - **远程访问不糊弄**：桌面实例只监听回环地址。若从另一台设备打开 DSH 的 `/pm/`，页面会说明
   「只能在 DSH 所在的那台电脑上打开」，而不会给一个注定连不上的 iframe
@@ -108,7 +116,7 @@
 
 ```bash
 # 装到正在使用的 profile（桌面版用 desktop，Web CLI 用 web）
-dsh plugin --profile web add dsh-projennial@2.0.2
+dsh plugin --profile web add dsh-projennial@2.0.3
 
 # 确认插件层已经加入组合（输出里应有 id: projennial）
 dsh --profile web --dump-config

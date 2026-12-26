@@ -224,6 +224,7 @@ window.__ModuleLoader__.load({
       full: false,
       width: clampW(parseInt(lsGet(LS_WIDTH), 10)),
       health: 'unknown',
+      info: null,
       nonce: 0,
       lang: systemWantsEn() ? 'en' : 'zh',
       // 内页上报的「保持显示」状态（pm:drawer-hold）。
@@ -243,6 +244,21 @@ window.__ModuleLoader__.load({
       subs.forEach((fn) => { try { fn(); } catch (e) { } });
     }
 
+    /** 把 /pm/info 的返回落到 state：health 给侧栏点，info 给连通说明 / 版本 / 更新提示。 */
+    function applyInfo(j) {
+      setState({
+        health: j && j.healthy ? 'ok' : (j && j.phase === 'starting' ? 'wait' : 'bad'),
+        info: j && typeof j === 'object' ? j : null
+      });
+    }
+    function probeInfo() {
+      if (typeof fetch !== 'function') return Promise.resolve(null);
+      return fetch('/pm/info', { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((j) => { applyInfo(j); return j; })
+        .catch(() => { setState({ health: 'bad' }); return null; });
+    }
+
     /* ---------------- 样式 ---------------- */
     const CSS = `
       .pm-entry{display:flex;align-items:center;gap:10px;width:100%;height:36px;padding:0 10px;border:0;border-radius:9px;
@@ -254,6 +270,19 @@ window.__ModuleLoader__.load({
       .pm-dot{width:7px;height:7px;border-radius:50%;flex:none;background:#8aa091}
       .pm-dot.ok{background:#a9c685}.pm-dot.wait{background:#e2ae58}.pm-dot.bad{background:#e0856c}
       .pm-label{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+      .pm-connbar{display:flex;align-items:center;flex-wrap:wrap;gap:5px 7px;flex:none;padding:5px 12px;
+        border-bottom:1px solid rgba(244,236,216,.1);font-size:11.5px;line-height:1.4}
+      .pm-connbar.ok{color:#c3d3c1;background:rgba(169,198,133,.08)}
+      .pm-connbar.bad{color:#ffcdbd;background:rgba(224,133,108,.16)}
+      .pm-connbar.wait{color:#e2cf9c;background:rgba(226,174,88,.1)}
+      .pm-connbar svg{display:block;flex:none}
+      .pm-connver{color:#f4ecd8;font-variant-numeric:tabular-nums}
+      .pm-connlink{color:#f3d79a;text-decoration:underline}
+      .pm-updbar{display:flex;flex-wrap:wrap;gap:4px 10px;flex:none;padding:4px 12px;
+        border-bottom:1px solid rgba(244,236,216,.1);background:rgba(226,174,88,.12);font-size:11.5px}
+      .pm-upditem{display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px;color:#f3d79a}
+      .pm-upditem a{color:#f3d79a;font-weight:600;text-decoration:underline}
 
       /* 悬浮窗从标题栏下方开始：Windows 桌面版 .frame::before 的标题栏是一条
          -webkit-app-region:drag 区域（Electron 的 app-region 按几何区域判定，不看 z-index）。
@@ -341,17 +370,21 @@ window.__ModuleLoader__.load({
       const s = useS();
       const active = s.mode === 'dock' || s.open;
       const cls = 'pm-entry' + (wide ? '' : ' rail') + (active ? ' on' : '');
+      const connWord = s.health === 'ok' ? L('已连接桌面客户端', 'desktop client connected')
+        : s.health === 'bad' ? L('未连接桌面客户端', 'desktop client not connected')
+          : L('正在检查桌面客户端连接', 'checking desktop client connection');
       return h('button', {
         className: cls,
         type: 'button',
-        title: s.mode === 'dock' ? L('Projennial · 年轮（已锁定在页面顶部）', 'Projennial · 年轮 (docked at the top of the page)') : L('Projennial · 年轮 — 项目的长期照料者', 'Projennial · 年轮 — long-term caretaker for projects'),
-        'aria-label': 'Projennial · 年轮',
+        title: (s.mode === 'dock' ? L('Projennial · 年轮（已锁定在页面顶部）', 'Projennial · 年轮 (docked at the top of the page)') : L('Projennial · 年轮 — 项目的长期照料者', 'Projennial · 年轮 — long-term caretaker for projects')) + ' · ' + connWord,
+        'aria-label': 'Projennial · 年轮 — ' + connWord,
         'aria-expanded': active ? 'true' : 'false',
         onClick: () => { if (state.mode !== 'dock') setState({ open: !state.open }); }
       },
         h(BrandGlyph, { size: wide ? 19 : 21 }),
         wide ? h('span', { className: 'pm-label' }, 'Projennial · 年轮') : null,
-        wide ? h('span', { className: 'pm-dot ' + (s.health === 'ok' ? 'ok' : s.health === 'bad' ? 'bad' : s.health === 'wait' ? 'wait' : '') }) : null
+        wide ? h('span', { className: 'pm-dot ' + (s.health === 'ok' ? 'ok' : s.health === 'bad' ? 'bad' : s.health === 'wait' ? 'wait' : ''),
+          title: connWord, role: 'img', 'aria-label': connWord }) : null
       );
     }
 
@@ -365,7 +398,9 @@ window.__ModuleLoader__.load({
       pull: 'M14.5 6l-6 6 6 6',
       lock: 'M7 11h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
       unlock: 'M7 11h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM8.5 11V8a3.5 3.5 0 0 1 6.7-1.4',
-      feedback: 'M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z'
+      feedback: 'M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z',
+      link: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19',
+      alert: 'M12 9v4M12 17h.01M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z'
     };
     /** 图标按钮：文字换成图标，但 title / aria-label 保留，悬停有说明、读屏也认得出 */
     function IconBtn(props) {
@@ -376,6 +411,66 @@ window.__ModuleLoader__.load({
       return props.href
         ? h('a', Object.assign({}, base, { href: props.href, target: '_blank', rel: 'noopener' }), svg)
         : h('button', Object.assign({}, base, { type: 'button', onClick: props.onClick }), svg);
+    }
+
+    /** 当前连通状态 → 图标 + 文字（不只靠颜色）；断联时给下载链接。 */
+    function connectionBar(s) {
+      const info = s.info || {};
+      const ok = s.health === 'ok';
+      const waiting = s.health === 'unknown' || s.health === 'wait';
+      const unhealthy = !ok && !waiting && info.phase === 'unhealthy';
+      let label;
+      if (ok) label = L('已连接 Projennial 桌面客户端', 'Connected to the Projennial desktop client');
+      else if (waiting) label = L('正在检查 Projennial 桌面客户端连接…', 'Checking the Projennial desktop client connection…');
+      else if (unhealthy) label = L('Projennial 桌面客户端无响应', 'The Projennial desktop client is not responding');
+      else label = L('未连接 Projennial 桌面客户端', 'The Projennial desktop client is not connected');
+
+      const parts = [
+        h('svg', { width: 13, height: 13, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+          strokeWidth: 1.9, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+          h('path', { d: (ok || waiting) ? ICONS.link : ICONS.alert })),
+        h('span', null, label)
+      ];
+      if (ok && info.version) parts.push(h('span', { className: 'pm-connver' }, 'v' + info.version));
+      if (!ok && !waiting) {
+        parts.push(h('span', { className: 'pm-sp' }));
+        parts.push(h('span', null, L('请下载并打开 Projennial 桌面客户端', 'Download and open the Projennial desktop client')));
+        parts.push(h('a', { className: 'pm-connlink', href: info.downloadUrl || 'https://dl.davenger.cloud/projennial/',
+          target: '_blank', rel: 'noopener' }, L('下载客户端 ↗', 'Download client ↗')));
+      }
+      return h('div', { className: 'pm-connbar ' + (ok ? 'ok' : waiting ? 'wait' : 'bad'), role: 'status',
+        'data-pm-conn': ok ? 'connected' : (waiting ? 'checking' : 'disconnected') }, parts);
+    }
+
+    /** 客户端 / DSH 插件有新版时的提示条；带下载 / 更新说明链接。 */
+    function updateBar(s) {
+      const info = s.info || {};
+      const uc = info.updateCheck;
+      if (!uc) return null;
+      const items = [];
+      const c = uc.client || {};
+      if (c.available) {
+        items.push(h('span', { className: 'pm-upditem', key: 'client' },
+          h('span', null, L('桌面客户端有新版本 v' + c.latest + '（当前 v' + (c.current || info.version || '') + '）',
+            'Desktop client update: v' + c.latest + ' (current v' + (c.current || info.version || '') + ')')),
+          h('a', { href: info.downloadUrl || 'https://dl.davenger.cloud/projennial/', target: '_blank', rel: 'noopener',
+            title: L('下载并安装新版 Projennial 桌面客户端', 'Download and install the new Projennial desktop client') },
+            L('去下载更新 ↗', 'Download update ↗'))
+        ));
+      }
+      const p = uc.plugin || {};
+      if (p.available) {
+        items.push(h('span', { className: 'pm-upditem', key: 'plugin' },
+          h('span', null, L('DSH 插件有新版本 ' + p.latest + '（当前 ' + p.current + '）',
+            'DSH plugin update: ' + p.latest + ' (current ' + p.current + ')')),
+          h('a', { href: info.npmUrl || 'https://www.npmjs.com/package/dsh-projennial', target: '_blank', rel: 'noopener',
+            title: L('在终端执行 dsh plugin --profile web add dsh-projennial@latest 后重启 DSH',
+              'Run dsh plugin --profile web add dsh-projennial@latest, then restart DSH') },
+            L('查看更新 ↗', 'How to update ↗'))
+        ));
+      }
+      if (!items.length) return null;
+      return h('div', { className: 'pm-updbar', role: 'status', 'aria-label': L('有可用更新', 'Updates available') }, items);
     }
 
     /* ---------------- 抽屉（shell.overlay） ---------------- */
@@ -467,19 +562,11 @@ window.__ModuleLoader__.load({
         if (h && (h.focus || h.pointer || h.text)) setState({ hold: { focus: false, pointer: false, text: false } });
       }, [s.open, s.nonce]);
 
-      // 打开时探一次内嵌服务健康，之后每 20s 一次
+      // 打开 / 重载时立即刷新一次；常驻轮询在 apply() 里统一跑
       React.useEffect(() => {
         if (!s.open && state.mode !== 'dock') return undefined;
-        let alive = true;
-        const probe = () => {
-          fetch('/pm/info', { cache: 'no-store' })
-            .then((r) => r.json())
-            .then((j) => { if (alive) setState({ health: j && j.healthy ? 'ok' : (j && j.phase === 'starting' ? 'wait' : 'bad') }); })
-            .catch(() => { if (alive) setState({ health: 'bad' }); });
-        };
-        probe();
-        const t = setInterval(probe, 20000);
-        return () => { alive = false; clearInterval(t); };
+        probeInfo();
+        return undefined;
       }, [s.open, s.mode, s.nonce]);
 
       // 窗口变窄时把抽屉收进可视区
@@ -595,6 +682,8 @@ window.__ModuleLoader__.load({
           docked ? null : h(IconBtn, { icon: 'close', title: L('关闭（ESC）', 'Close (ESC)'),
             onClick: () => setState({ open: false }) })
         ),
+        connectionBar(s),
+        updateBar(s),
         h('div', { className: 'pm-body' },
           h('iframe', { key: s.nonce, ref: frameRef, onLoad: syncBridgeWindow,
             className: 'pm-frame', src: frameUrl, title: L('Projennial · 年轮 完整界面', 'Projennial · 年轮 full interface'), allow: 'clipboard-write' }))
@@ -605,6 +694,15 @@ window.__ModuleLoader__.load({
     function apply(ctx) {
       ensureCss();
       ctx.effect(() => () => removeCss());
+
+      // 常驻轮询 /pm/info：侧栏入口（永远在）也能显示连通状态；打开抽屉时另有立即刷新
+      ctx.effect(() => {
+        let alive = true;
+        const tick = () => { if (alive) probeInfo(); };
+        tick();
+        const timer = typeof setInterval === 'function' ? setInterval(tick, 20000) : null;
+        return () => { alive = false; if (timer) clearInterval(timer); };
+      });
 
       // DSH 任务窗口桥：只接受抽屉里那个 Projennial 内嵌页（bridgeInnerWin）发来的消息。
       // PM 页面在独立源上，用 window.top.postMessage 找到原 DSH 窗口；这里调用 DSH 客户端服务。

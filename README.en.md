@@ -135,7 +135,7 @@ New-NetFirewallRule -DisplayName "Projennial 8787" -Direction Inbound -LocalPort
 
 > Zero third-party dependencies, no `npm install` needed, runs on Node 18+.
 
-### 🔌 DeepSeek Harness plugin (dsh-projennial 2.0.2 · desktop-instance client)
+### 🔌 DeepSeek Harness plugin (dsh-projennial 2.0.3 · desktop-instance client)
 
 > ⚠️ **Download and run the Projennial client as well**: `dsh-projennial` on npm is only the **full-interface client** of the Projennial
 > desktop client — it ships no server and **cannot work on its own**. Download and install the **Projennial desktop client** for your
@@ -148,7 +148,7 @@ It starts no embedded server and writes no data directory; the desktop instance 
 
 ```bash
 # Install from npm (recommended)
-dsh plugin --profile web add dsh-projennial@2.0.2
+dsh plugin --profile web add dsh-projennial@2.0.3
 
 # Install from a local directory (for development; sync the ancillary copy after server/ or web/ changes)
 npm run dsh:sync      # refresh the plugin's ancillary copy (icon / vendor consistency; rerun after server/ or web/ changes)
@@ -168,6 +168,8 @@ drafts persist in localStorage. `/pm/` remains directly accessible.
 **How it reaches the desktop app**: every `/pm` request re-reads `~/.projectmonitor/instance.json` and probes `/api/health`, so a desktop restart on a new port is
 picked up by a refresh. Missing / unresponsive instances get a Chinese fallback page (auto-retries every 2s) — never a blank page. From a phone or another
 machine `/pm/` explains it must be opened on the DSH host. `GET /pm/info` returns `phase` / `healthy` / `url` / `version` / `dataDir` / `instanceFile` etc.
+
+**Connection status and update notices**: the drawer top and the `/pm/` top bar show a connection-status bar (link icon + “Connected to the Projennial desktop client v…”); when disconnected it becomes a warning icon + “The Projennial desktop client is not connected” with a “Download client ↗” link and download steps. A six-hourly background check compares the latest desktop client (download page / GitHub Releases) and DSH plugin (npm registry): when a newer version exists it shows “Desktop client update vX” / “DSH plugin update X” with one-click download / update links. Set `PM_DSH_UPDATE_CHECK=0` to disable the check. `/pm/info` also returns `pluginVersion` / `downloadUrl` / `npmUrl` / `updateCheck`.
 
 **Inspiration AI**: the plugin starts a loopback HTTP bridge on `127.0.0.1` with a random token (descriptor `~/.projectmonitor/dsh-inspiration-bridge.json`).
 The desktop instance's `server/lib/dshBridge.js` reads it and routes `/api/inspirations` classification through the **current DSH default model**
