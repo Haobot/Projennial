@@ -11,6 +11,22 @@
  */
 import fs from 'node:fs';
 
+/**
+ * 读取一个工作区的默认主目录，兼容 DSH 0.3 与 0.4+：
+ *   - 0.3 及更早：Workspace.path 直接是目录；
+ *   - 0.4 起：Workspace.path 被移除，目录在工作区拥有的默认环境里，
+ *     通过 ctx.workspaceRegistry.environments.mainDirectory(defaultEnvironmentId) 读取。
+ */
+function workspaceDirectory(registry, workspace) {
+  if (!workspace) return '';
+  if (typeof workspace.path === 'string' && workspace.path) return workspace.path;
+  const environments = registry && registry.environments;
+  if (workspace.defaultEnvironmentId && environments && typeof environments.mainDirectory === 'function') {
+    try { return String(environments.mainDirectory(workspace.defaultEnvironmentId) || ''); } catch (e) { return ''; }
+  }
+  return '';
+}
+
 /** 统一斜杠 / 盘符大小写 / 末尾分隔符，便于比较路径（不用于展示）。 */
 function pathKey(p, platform = process.platform) {
   let s = String(p == null ? '' : p).trim().replace(/\//g, '\\');
@@ -72,7 +88,7 @@ export function createWorkspaceResolver(ctx) {
     try {
       const items = registry.list().map((w) => ({
         workspaceId: String(w.id),
-        path: String(w.path || ''),
+        path: workspaceDirectory(registry, w),
         title: String(w.title || '')
       }));
       const hit = matchWorkspace(real, items);

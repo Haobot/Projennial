@@ -135,7 +135,7 @@ New-NetFirewallRule -DisplayName "Projennial 8787" -Direction Inbound -LocalPort
 
 > Zero third-party dependencies, no `npm install` needed, runs on Node 18+.
 
-### 🔌 DeepSeek Harness plugin (dsh-projennial 2.0.3 · desktop-instance client)
+### 🔌 DeepSeek Harness plugin (dsh-projennial 2.0.4 · desktop-instance client)
 
 > ⚠️ **Download and run the Projennial client as well**: `dsh-projennial` on npm is only the **full-interface client** of the Projennial
 > desktop client — it ships no server and **cannot work on its own**. Download and install the **Projennial desktop client** for your
@@ -148,7 +148,7 @@ It starts no embedded server and writes no data directory; the desktop instance 
 
 ```bash
 # Install from npm (recommended)
-dsh plugin --profile web add dsh-projennial@2.0.3
+dsh plugin --profile web add dsh-projennial@2.0.4
 
 # Install from a local directory (for development; sync the ancillary copy after server/ or web/ changes)
 npm run dsh:sync      # refresh the plugin's ancillary copy (icon / vendor consistency; rerun after server/ or web/ changes)
@@ -159,7 +159,7 @@ dsh web               # restart dsh; the Projennial entry appears at the bottom 
 
 > Install into the **profile actually in use**: the `web` above is the CLI `dsh web` profile; the DeepSeek Harness desktop app uses its own
 > `desktop` profile — use **Settings → Plugins → Add plugin → Install third-party plugin** and pick the `dsh-projennial` local directory.
-> Verified on DSH 0.3.0-rc.4 Desktop.
+> Verified on DSH 0.4.0-rc.1 Desktop.
 
 **How to use**: click the **Projennial · 年轮** entry at the bottom of the sidebar → a drawer slides in from the right with the complete interface;
 it can go fullscreen, be resized, and closes with ESC. A floating drawer auto-hides after ~8s only when the pointer has left and no text is being typed;

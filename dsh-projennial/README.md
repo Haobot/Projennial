@@ -110,13 +110,13 @@
 2. 启动客户端，确认 `~/.projectmonitor/instance.json` 已生成（Windows 在 `C:\Users\<你>\.projectmonitor\instance.json`）。
 3. 保持客户端运行，再做下面的 DSH 插件安装。
 
-前置：DSH Desktop 或 DSH CLI、可用的 pnpm，**以及正在运行的 Projennial 桌面版（或 CLI 实例）** —— 客户端模式只连接它，不自己写数据。已在 DSH **0.3.0-rc.4**（Desktop，`desktop` profile）验证。
+前置：DSH Desktop 或 DSH CLI（要求 `engines.dsh: ^0.4.0-rc.1`，即 0.4.0-rc.1 及以上）、可用的 pnpm，**以及正在运行的 Projennial 桌面版（或 CLI 实例）** —— 客户端模式只连接它，不自己写数据。已在 DSH **0.4.0-rc.1**（Desktop，`desktop` profile）验证。
 
 ### 从 npm 安装（推荐）
 
 ```bash
 # 装到正在使用的 profile（桌面版用 desktop，Web CLI 用 web）
-dsh plugin --profile web add dsh-projennial@2.0.3
+dsh plugin --profile web add dsh-projennial@2.0.4
 
 # 确认插件层已经加入组合（输出里应有 id: projennial）
 dsh --profile web --dump-config

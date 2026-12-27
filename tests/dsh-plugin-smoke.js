@@ -574,6 +574,8 @@ async function main() {
 
   ok('files 白名单包含 docs/（meta.detail 与预览图要发布）',
     Array.isArray(pkg.files) && pkg.files.indexOf('docs') >= 0);
+  ok('engines.dsh 声明兼容当前 DSH 0.4.0-rc.1（不再限制在 0.3）',
+    !!(pkg.engines && pkg.engines.dsh === '^0.4.0-rc.1'), String(pkg.engines && pkg.engines.dsh));
   const detailImages = {};
   for (const lang of ['en', 'zh']) {
     const detail = metaLocales[lang] && metaLocales[lang].meta && metaLocales[lang].meta.detail;

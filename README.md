@@ -137,7 +137,7 @@ New-NetFirewallRule -DisplayName "Projennial 8787" -Direction Inbound -LocalPort
 
 > 零第三方依赖，无需 `npm install`，Node 18+ 即可运行。
 
-### 🔌 DeepSeek Harness 插件方式（dsh-projennial 2.0.3 · 桌面实例客户端）
+### 🔌 DeepSeek Harness 插件方式（dsh-projennial 2.0.4 · 桌面实例客户端）
 
 > ⚠️ **必须同步下载并运行 Projennial 客户端**：npm 上的 `dsh-projennial` 只是 Projennial 桌面客户端的**全界面客户端**，
 > **不含服务端、不能单独工作**。请先到 [下载页](https://dl.davenger.cloud/projennial/) 下载并安装对应系统的
@@ -149,7 +149,7 @@ New-NetFirewallRule -DisplayName "Projennial 8787" -Direction Inbound -LocalPort
 
 ```bash
 # 从 npm 安装（推荐）
-dsh plugin --profile web add dsh-projennial@2.0.3
+dsh plugin --profile web add dsh-projennial@2.0.4
 
 # 本地目录安装（开发用；改 server/、web/ 后先同步附属副本）
 npm run dsh:sync      # 刷新插件包附属副本（icon / vendor 一致性测试；改 server/、web/ 后重跑）
@@ -159,7 +159,7 @@ dsh web               # 重启 dsh；侧栏底部会出现 Projennial 入口
 ```
 
 > 装到**正在运行的那个 profile**：上面的 `web` 是 CLI `dsh web` 的 profile；DeepSeek Harness 桌面版用自己的 `desktop` profile，
-> 需在桌面版 **设置 → 插件 → 添加插件 → 安装第三方插件** 选择「本地目录」指向 `dsh-projennial`。已在桌面版 DSH 0.3.0-rc.4 验证。
+> 需在桌面版 **设置 → 插件 → 添加插件 → 安装第三方插件** 选择「本地目录」指向 `dsh-projennial`。已在桌面版 DSH 0.4.0-rc.1 验证。
 
 **怎么用**：侧栏底部（设置按钮上方）的 **Projennial · 年轮** 入口 → 从右缘滑出抽屉，里面就是完整界面；
 抽屉可**全屏**、可拖宽、ESC 关闭。悬浮抽屉静置约 8 秒且光标离开、没有输入文字时自动收起；未提交的灵感草稿另存

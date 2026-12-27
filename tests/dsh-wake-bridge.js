@@ -114,6 +114,36 @@ async function testWorkspaceResolver() {
     return r.available === true && r.workspace === null && !r.error;
   })());
 
+  // DSH 0.4：Workspace 不再带 path，目录改为默认环境的 mainDirectory
+  const registry04 = {
+    list: () => items.map((x) => ({
+      id: x.workspaceId,
+      title: x.title,
+      defaultEnvironmentId: 'env-' + x.workspaceId
+    })),
+    environments: {
+      mainDirectory(id) {
+        const item = items.find((x) => 'env-' + x.workspaceId === id);
+        if (!item) throw new Error('ENVIRONMENT_UNKNOWN');
+        return item.path;
+      }
+    }
+  };
+  const resolve04 = mod.createWorkspaceResolver({ get: (name) => name === 'workspaceRegistry' ? registry04 : undefined });
+  const hit04 = resolve04(path.join(realRoot, 'packages', 'sub'));
+  ok('resolver：DSH 0.4 工作区（defaultEnvironmentId + environments.mainDirectory）→ 同样匹配最近上级',
+    hit04.available === true && hit04.workspace && hit04.workspace.workspaceId === 'w-pkgs'
+      && hit04.match === 'ancestor' && hit04.folderRealPath === realSub && !hit04.error,
+    JSON.stringify(hit04));
+  ok('resolver：DSH 0.4 环境读取失败不抛出，按未匹配处理', (() => {
+    const broken = {
+      list: () => [{ id: 'w-broken', title: 'broken', defaultEnvironmentId: 'missing' }],
+      environments: { mainDirectory() { throw new Error('ENVIRONMENT_UNKNOWN'); } }
+    };
+    const r = mod.createWorkspaceResolver({ get: () => broken })(realRoot);
+    return r.available === true && r.workspace === null && !r.error;
+  })());
+
   rmrf(root); rmrf(other);
 }
 

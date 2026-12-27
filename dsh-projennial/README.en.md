@@ -114,13 +114,13 @@ the desktop data automatically.
 2. Start the client and confirm `~/.projectmonitor/instance.json` exists (`C:\Users\<you>\.projectmonitor\instance.json` on Windows).
 3. Keep the client running, then install the DSH plugin below.
 
-Prerequisites: DSH Desktop or DSH CLI, a working pnpm, **and a running Projennial desktop app (or CLI instance)** — client mode only attaches to it and never writes its own data. Verified on DSH **0.3.0-rc.4** (Desktop, `desktop` profile).
+Prerequisites: DSH Desktop or DSH CLI (requires `engines.dsh: ^0.4.0-rc.1`, i.e. 0.4.0-rc.1 or newer), a working pnpm, **and a running Projennial desktop app (or CLI instance)** — client mode only attaches to it and never writes its own data. Verified on DSH **0.4.0-rc.1** (Desktop, `desktop` profile).
 
 ### Install from npm (recommended)
 
 ```bash
 # Install into the profile you are running (desktop on Desktop, web for the Web CLI)
-dsh plugin --profile web add dsh-projennial@2.0.3
+dsh plugin --profile web add dsh-projennial@2.0.4
 
 # Confirm the plugin layer is in the composition (look for id: projennial)
 dsh --profile web --dump-config
