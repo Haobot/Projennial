@@ -367,6 +367,8 @@ async function createServer(opts = {}) {
   if (seeded) log('已写入示例数据（4 个示例项目 + 5 条示例任务），可在设置页一键清空');
   const recovered = await api.recoverStaleInspirations(store);
   if (recovered) log(`已收尾 ${recovered} 条上次中断的灵感解析记录`);
+  const recoveredMeetings = await api.recoverStaleMeetings(store);
+  if (recoveredMeetings) log(`已收尾 ${recoveredMeetings} 条上次中断的会议纪要提炼记录`);
   const archivedTasks = await taskArchive.archiveStaleTasks(store).catch((e) => {
     log(`自动归档过期任务失败：${String((e && e.message) || e)}`);
     return 0;

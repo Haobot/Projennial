@@ -26,6 +26,7 @@ const memorylib = require('../lib/memorylib');
 const memorysync = require('../lib/memorysync');
 const crypto = require('crypto');
 const inspiration = require('../lib/inspiration');
+const gantt = require('../lib/gantt');
 const harness = require('../lib/harness');
 const peerApi = require('./peer-api');
 const dshBridge = require('../lib/dshBridge');
@@ -696,6 +697,131 @@ async function runInspirationStage(app, record, projects, info, settings) {
   return { ok: true, record: fresh, items: itemRows };
 }
 
+// ---------------- 甘特图与会议纪要（v2.2） ----------------
+// ---------------- 甘特图与会议纪要（v2.2） ----------------
+async function readMeetingRecords(app, opts) {
+  const o = opts || {};
+  const [records, items, changes, tasks, projects] = await Promise.all([
+    app.store.read('meetings'), app.store.read('meeting_items'), app.store.read('meeting_changes'),
+    app.store.read('gantt_tasks'), app.store.read('projects')
+  ]);
+  const pmap = new Map(projects.map(p => [String(p.id), p.name]));
+  const taskMap = new Map(tasks.map(t => [String(t.id), t]));
+  const itemsBy = new Map();
+  const changesBy = new Map();
+  for (const it of items) {
+    const k = String(it.meeting_id);
+    if (!itemsBy.has(k)) itemsBy.set(k, []);
+    itemsBy.get(k).push(it);
+  }
+  for (const c of changes) {
+    const k = String(c.meeting_id);
+    const target = c.action === 'create' ? null : taskMap.get(String(c.task_id));
+    const row = Object.assign({}, c, {
+      target_exists: c.action === 'create' ? true : !!target,
+      target_title: target ? String(target.title || '') : String(c.title || '')
+    });
+    if (!changesBy.has(k)) changesBy.set(k, []);
+    changesBy.get(k).push(row);
+  }
+  let list = records.slice().reverse().sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+  if (o.projectId) list = list.filter(r => String(r.project_id) === String(o.projectId));
+  if (o.limit) list = list.slice(0, o.limit);
+  return list.map(r => Object.assign({}, r, {
+    project_name: pmap.get(String(r.project_id)) || '(项目已删除)',
+    items: itemsBy.get(String(r.id)) || [],
+    changes: changesBy.get(String(r.id)) || []
+  }));
+}
+
+async function recoverStaleMeetings(store) {
+  const rows = await store.read('meetings');
+  const stale = rows.filter(r => r.status === 'analyzing');
+  if (!stale.length) return 0;
+  const items = await store.read('meeting_items');
+  for (const r of stale) {
+    const hasItems = items.some(it => String(it.meeting_id) === String(r.id));
+    if (hasItems) {
+      await store.update('meetings', x => x.id === r.id, {
+        status: 'done', error: '', summary: r.summary || '已恢复上次未完成的提炼', updated_at: nowStr()
+      });
+    } else {
+      await store.update('meetings', x => x.id === r.id, {
+        status: 'failed', error: '提炼中断（服务重启），可重试', raw_output: r.raw_output || '', updated_at: nowStr()
+      });
+    }
+  }
+  return stale.length;
+}
+
+/**
+ * 调 AI → 解析 → 全量校验 → 一次性写入结论与变更建议（待确认，不改甘特图）。
+ * 失败返回 { ok:false, error, code } 并已把记录标为 failed。
+ */
+async function runMeetingStage(app, record, project, info, settings) {
+  const tasks = (await app.store.read('gantt_tasks')).filter(t => String(t.project_id) === String(project.id));
+  const prompt = gantt.buildPrompt(record, project, tasks);
+  let ai;
+  try {
+    ai = await callInspirationAi(app, settings, prompt, info);
+  } catch (e) {
+    ai = { ok: false, text: '', output: '', error: String((e && e.message) || e), channel: info.channel, provider: info.provider, model: info.model };
+  }
+  const rawOutput = trunc(ai.text || ai.output || '', 64 * 1024);
+  const meta = {
+    channel: ai.channel || info.channel || '',
+    provider: ai.provider || info.provider || '',
+    model: ai.model || info.model || ''
+  };
+  async function markFailed(msg) {
+    await app.store.update('meetings', r => r.id === record.id, Object.assign({
+      status: 'failed', summary: '', raw_output: rawOutput, error: trunc(String(msg || '提炼失败'), 2000), updated_at: nowStr()
+    }, meta));
+  }
+  if (!ai.ok) {
+    const msg = 'AI 提炼失败：' + String(ai.error || '未知原因');
+    await markFailed(msg);
+    return { ok: false, error: msg, code: 502 };
+  }
+  const parsed = gantt.parseResult(ai.text);
+  const validated = gantt.validateResult(parsed, record, project, tasks);
+  if (!validated.ok) {
+    const msg = 'AI 提炼结果无效：' + validated.error;
+    await markFailed(msg);
+    return { ok: false, error: msg, code: 422 };
+  }
+  const now = nowStr();
+  const itemRows = validated.conclusions.map(c => ({
+    id: newId(), meeting_id: record.id, project_id: project.id, kind: c.kind,
+    title: c.title, detail: c.detail, evidence: c.evidence, created_at: now
+  }));
+  const changeRows = validated.changes.map(c => ({
+    id: newId(), meeting_id: record.id, project_id: project.id, action: c.action,
+    task_id: c.task_id || '', title: c.title || '', start_date: c.start_date || '', end_date: c.end_date || '',
+    progress: c.action === 'create'
+      ? String(c.progress === null || c.progress === undefined ? 0 : c.progress)
+      : (c.action === 'update' ? (c.progress === null || c.progress === undefined ? '' : String(c.progress)) : ''),
+    status: c.status || '', note: c.note || '', reason: c.reason || '', evidence: c.evidence || '',
+    state: 'proposed', applied_at: '', result_task_id: '', before_json: '', after_json: '',
+    created_at: now, updated_at: now
+  }));
+  try {
+    if (itemRows.length) await app.store.append('meeting_items', itemRows);
+    if (changeRows.length) await app.store.append('meeting_changes', changeRows);
+    await app.store.update('meetings', r => r.id === record.id, Object.assign({
+      status: 'done', summary: validated.summary, raw_output: rawOutput, error: '', updated_at: nowStr()
+    }, meta));
+  } catch (e) {
+    await app.store.remove('meeting_items', r => r.meeting_id === record.id).catch(() => { });
+    await app.store.remove('meeting_changes', r => r.meeting_id === record.id).catch(() => { });
+    const msg = '写入会议纪要归档失败：' + String((e && e.message) || e);
+    await markFailed(msg).catch(() => { });
+    return { ok: false, error: msg, code: 500 };
+  }
+  const fresh = (await app.store.read('meetings')).find(r => r.id === record.id);
+  return { ok: true, record: fresh, items: itemRows, changes: changeRows };
+}
+
 // ---------------- 用户反馈 → CloudBase 云函数（可选） ----------------
 /**
  * 配置了 feedback.endpoint（config.default.json / config.local.json）或 PM_FEEDBACK_ENDPOINT 时，
@@ -1116,6 +1242,10 @@ async function handle(req, res, app, urlObj) {
         await app.store.remove('memory_suggestions', r => r.id === 's_promote_' + id);
         await app.store.remove('inspiration_items', r => r.project_id === id);
         await app.store.remove('project_notes', r => r.project_id === id);
+        await app.store.remove('gantt_tasks', r => r.project_id === id);
+        await app.store.remove('gantt_changes', r => r.project_id === id);
+        await app.store.remove('meeting_changes', r => r.project_id === id);
+        await app.store.remove('meeting_items', r => r.project_id === id);
         return ok(res, { deleted: n });
       }
       if (sub === 'scan' && method === 'POST') {
@@ -1459,6 +1589,228 @@ async function handle(req, res, app, urlObj) {
       const n = await app.store.remove('project_notes', r => r.id === id);
       if (!n) return fail(res, '备注不存在', 404);
       return ok(res, { deleted: n });
+    }
+
+    // ============ 甘特图与会议纪要（v2.2）============
+    if (pathname === '/api/gantt' && method === 'GET') {
+      const pid = urlObj.searchParams.get('project_id') || '';
+      const [tasks, changes] = await Promise.all([app.store.read('gantt_tasks'), app.store.read('gantt_changes')]);
+      let tl = tasks.slice();
+      let cl = changes.slice().reverse().sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+      if (pid) {
+        tl = tl.filter(t => String(t.project_id) === String(pid));
+        cl = cl.filter(c => String(c.project_id) === String(pid));
+      }
+      tl.sort((a, b) => String(a.start_date || '').localeCompare(String(b.start_date || '')) || (toInt(a.sort_order, 0) - toInt(b.sort_order, 0)) || String(a.created_at || '').localeCompare(String(b.created_at || '')));
+      return ok(res, { tasks: tl, changes: cl.slice(0, 200) });
+    }
+
+    if (pathname === '/api/gantt/tasks' && method === 'POST') {
+      const b = await readBody(req);
+      const projectId = String(b.project_id || '').trim();
+      if (!projectId) return fail(res, '必须选择所属项目');
+      const projects = await app.store.read('projects');
+      if (!projects.some(p => String(p.id) === projectId)) return fail(res, '项目不存在', 404);
+      const v = gantt.validateTaskInput(b, null);
+      if (!v.ok) return fail(res, v.error);
+      const now = nowStr();
+      const tasks = await app.store.read('gantt_tasks');
+      const maxSort = tasks.reduce((m, t) => Math.max(m, toInt(t.sort_order, 0)), 0);
+      const row = {
+        id: newId(), project_id: projectId, title: v.value.title, start_date: v.value.start_date, end_date: v.value.end_date,
+        progress: String(v.value.progress), status: v.value.status, note: v.value.note || '',
+        source: 'manual', source_meeting_id: '', sort_order: maxSort + 1, created_at: now, updated_at: now
+      };
+      await app.store.append('gantt_tasks', [row]);
+      const snap = gantt.pickTask(row);
+      const change = {
+        id: newId(), project_id: projectId, task_id: row.id, task_title: row.title, source: 'manual',
+        meeting_id: '', change_id: '', action: 'create', before_json: '', after_json: JSON.stringify(snap),
+        summary: gantt.summarizeChange('create', null, snap), created_at: now
+      };
+      await app.store.append('gantt_changes', [change]);
+      return ok(res, { task: row, change });
+    }
+
+    if (seg[0] === 'api' && seg[1] === 'gantt' && seg[2] === 'tasks' && seg[3] && !seg[4]) {
+      const id = seg[3];
+      if (method === 'PUT') {
+        const b = await readBody(req);
+        const tasks = await app.store.read('gantt_tasks');
+        const task = tasks.find(t => String(t.id) === String(id));
+        if (!task) return fail(res, '甘特任务不存在', 404);
+        const v = gantt.validateTaskInput(b, task);
+        if (!v.ok) return fail(res, v.error);
+        const before = gantt.pickTask(task);
+        const after = Object.assign({}, before, {
+          title: v.value.title !== undefined ? v.value.title : before.title,
+          start_date: v.value.start_date !== undefined ? v.value.start_date : before.start_date,
+          end_date: v.value.end_date !== undefined ? v.value.end_date : before.end_date,
+          progress: v.value.progress !== undefined ? String(v.value.progress) : before.progress,
+          status: v.value.status !== undefined ? v.value.status : before.status,
+          note: v.value.note !== undefined ? v.value.note : before.note
+        });
+        if (!gantt.diffTask(before, after).length) return ok(res, { task, change: null });
+        const now = nowStr();
+        await app.store.update('gantt_tasks', r => String(r.id) === String(id), {
+          title: after.title, start_date: after.start_date, end_date: after.end_date,
+          progress: after.progress, status: after.status, note: after.note, updated_at: now
+        });
+        const fresh = (await app.store.read('gantt_tasks')).find(t => String(t.id) === String(id));
+        const change = {
+          id: newId(), project_id: fresh.project_id, task_id: fresh.id, task_title: after.title, source: 'manual',
+          meeting_id: '', change_id: '', action: 'update', before_json: JSON.stringify(before),
+          after_json: JSON.stringify(after), summary: gantt.summarizeChange('update', before, after), created_at: now
+        };
+        await app.store.append('gantt_changes', [change]);
+        return ok(res, { task: fresh, change });
+      }
+      if (method === 'DELETE') {
+        const tasks = await app.store.read('gantt_tasks');
+        const task = tasks.find(t => String(t.id) === String(id));
+        if (!task) return fail(res, '甘特任务不存在', 404);
+        const n = await app.store.remove('gantt_tasks', r => String(r.id) === String(id));
+        const before = gantt.pickTask(task);
+        const now = nowStr();
+        const change = {
+          id: newId(), project_id: task.project_id, task_id: task.id, task_title: task.title, source: 'manual',
+          meeting_id: '', change_id: '', action: 'delete', before_json: JSON.stringify(before), after_json: '',
+          summary: gantt.summarizeChange('delete', before, null), created_at: now
+        };
+        await app.store.append('gantt_changes', [change]);
+        return ok(res, { deleted: n, change });
+      }
+    }
+
+    if (pathname === '/api/meetings' && method === 'GET') {
+      const sp = urlObj.searchParams;
+      const limit = Math.min(200, Math.max(1, toInt(sp.get('limit'), 50)));
+      const settings = await getSettings(app);
+      const ai = await inspirationAiInfo(app, settings);
+      const records = await readMeetingRecords(app, { limit, projectId: sp.get('project_id') || '' });
+      return ok(res, { records, ai });
+    }
+
+    if (pathname === '/api/meetings' && method === 'POST') {
+      const b = await readBody(req);
+      const pid = String(b.project_id || '').trim();
+      if (!pid) return fail(res, '必须选择所属项目');
+      const projects = await app.store.read('projects');
+      const project = projects.find(p => String(p.id) === pid);
+      if (!project) return fail(res, '所属项目不存在', 404);
+      const text = String(b.text || '').trim();
+      if (!text) return fail(res, '会议纪要内容不能为空');
+      if (text.length > gantt.MAX_TEXT) return fail(res, '会议纪要不能超过 ' + gantt.MAX_TEXT + ' 个字符');
+      const meetingDate = String(b.meeting_date || '').trim() || todayStr();
+      if (!gantt.isDateStr(meetingDate)) return fail(res, '会议日期格式须为 YYYY-MM-DD');
+      const title = trunc(String(b.title || '').trim(), 120) || ('会议纪要 · ' + meetingDate);
+      const attendees = trunc(String(b.attendees || '').trim(), 300);
+      const sourceName = trunc(String(b.source_name || '').trim(), 200) || '手动录入';
+      const settings = await getSettings(app);
+      const info = await inspirationAiInfo(app, settings);
+      if (!info.available) return fail(res, 'AI 当前不可用：' + info.reason, 503);
+      const now = nowStr();
+      const record = {
+        id: newId(), project_id: pid, title, meeting_date: meetingDate, attendees, source_name: sourceName,
+        raw_text: text, status: 'analyzing', summary: '', raw_output: '',
+        channel: info.channel, provider: info.provider || '', model: info.model || '', error: '',
+        applied_at: '', created_at: now, updated_at: now
+      };
+      await app.store.append('meetings', [record]);
+      const r = await runMeetingStage(app, record, project, info, settings);
+      if (!r.ok) return fail(res, r.error, r.code);
+      return ok(res, { record: r.record, items: r.items, changes: r.changes });
+    }
+
+    if (seg[0] === 'api' && seg[1] === 'meetings' && seg[2] && seg[3] === 'retry' && method === 'POST') {
+      const id = seg[2];
+      const rec = (await app.store.read('meetings')).find(r => String(r.id) === String(id));
+      if (!rec) return fail(res, '会议纪要记录不存在', 404);
+      if (rec.status !== 'failed') return fail(res, '仅失败的会议纪要可以重试', 409);
+      const existingItems = (await app.store.read('meeting_items')).filter(x => String(x.meeting_id) === String(id));
+      const existingChanges = (await app.store.read('meeting_changes')).filter(x => String(x.meeting_id) === String(id));
+      if (existingItems.length || existingChanges.length) return fail(res, '该记录已有提炼结果，不能重复写入', 409);
+      const projects = await app.store.read('projects');
+      const project = projects.find(p => String(p.id) === String(rec.project_id));
+      if (!project) return fail(res, '原归属项目已不存在，请重新提交会议纪要', 409);
+      const settings = await getSettings(app);
+      const info = await inspirationAiInfo(app, settings);
+      if (!info.available) return fail(res, 'AI 当前不可用：' + info.reason, 503);
+      const patch = {
+        status: 'analyzing', summary: '', raw_output: '', error: '',
+        channel: info.channel, provider: info.provider || '', model: info.model || '', updated_at: nowStr()
+      };
+      await app.store.update('meetings', r => r.id === id, patch);
+      const r = await runMeetingStage(app, Object.assign({}, rec, patch), project, info, settings);
+      if (!r.ok) return fail(res, r.error, r.code);
+      return ok(res, { record: r.record, items: r.items, changes: r.changes });
+    }
+
+    if (seg[0] === 'api' && seg[1] === 'meetings' && seg[2] && seg[3] === 'apply' && method === 'POST') {
+      const id = seg[2];
+      const body = await readBody(req).catch(() => ({}));
+      const meeting = (await app.store.read('meetings')).find(r => String(r.id) === String(id));
+      if (!meeting) return fail(res, '会议纪要记录不存在', 404);
+      if (meeting.status === 'analyzing') return fail(res, '会议纪要仍在提炼中，请稍候', 409);
+      if (meeting.status === 'failed') return fail(res, '会议纪要提炼失败，请先重试提炼', 409);
+      const allChanges = (await app.store.read('meeting_changes')).filter(c => String(c.meeting_id) === String(id));
+      const pending = allChanges.filter(c => c.state !== 'applied');
+      if (!pending.length) return fail(res, '没有待应用的变更建议', 409);
+      let selected;
+      if (Array.isArray(body.change_ids)) {
+        if (!body.change_ids.length) return fail(res, '请至少选择一项变更建议');
+        const wanted = new Set(body.change_ids.map(String));
+        selected = allChanges.filter(c => wanted.has(String(c.id)));
+        if (selected.length !== wanted.size) return fail(res, '包含不属于本次会议的变更建议', 400);
+        if (selected.some(c => c.state === 'applied')) return fail(res, '部分变更建议已经应用，不能重复应用', 409);
+      } else {
+        selected = pending;
+      }
+      if (!selected.length) return fail(res, '请至少选择一项变更建议');
+      const tasks = await app.store.read('gantt_tasks');
+      const normChanges = selected.map(c => Object.assign(gantt.rowToChange(c), { meeting_id: id }));
+      const applied = gantt.applyChanges(tasks, normChanges, meeting.project_id);
+      if (!applied.ok) return fail(res, applied.error, 409);
+      const now = nowStr();
+      const changeRows = applied.results.map(rs => ({
+        id: newId(), project_id: meeting.project_id, task_id: rs.task_id, task_title: rs.title, source: 'meeting',
+        meeting_id: id, change_id: rs.change.id, action: rs.action,
+        before_json: rs.before ? JSON.stringify(rs.before) : '',
+        after_json: rs.after ? JSON.stringify(rs.after) : '',
+        summary: gantt.summarizeChange(rs.action, rs.before, rs.after), created_at: now
+      }));
+      try {
+        await app.store.write('gantt_tasks', applied.tasks);
+        await app.store.append('gantt_changes', changeRows);
+        const resultByChange = new Map(applied.results.map(rs => [String(rs.change.id), rs]));
+        for (const c of selected) {
+          const rs = resultByChange.get(String(c.id));
+          await app.store.update('meeting_changes', x => String(x.id) === String(c.id), {
+            state: 'applied', applied_at: now, result_task_id: rs.task_id,
+            before_json: rs.before ? JSON.stringify(rs.before) : '',
+            after_json: rs.after ? JSON.stringify(rs.after) : '',
+            updated_at: now
+          });
+        }
+        const remaining = (await app.store.read('meeting_changes')).filter(c => String(c.meeting_id) === String(id) && c.state !== 'applied');
+        const allApplied = remaining.length === 0;
+        const patchMeeting = { applied_at: now, updated_at: now };
+        if (allApplied) patchMeeting.status = 'applied';
+        await app.store.update('meetings', r => String(r.id) === String(id), patchMeeting);
+      } catch (e) {
+        await app.store.write('gantt_tasks', tasks).catch(() => { });
+        const logIds = new Set(changeRows.map(c => c.id));
+        await app.store.remove('gantt_changes', r => logIds.has(String(r.id))).catch(() => { });
+        for (const c of selected) {
+          await app.store.update('meeting_changes', x => String(x.id) === String(c.id), {
+            state: 'proposed', applied_at: '', result_task_id: '', before_json: '', after_json: '', updated_at: nowStr()
+          }).catch(() => { });
+        }
+        return fail(res, '应用变更失败：' + String((e && e.message) || e), 500);
+      }
+      const freshMeeting = (await app.store.read('meetings')).find(r => String(r.id) === String(id));
+      const freshRecord = (await readMeetingRecords(app, {})).find(x => String(x.id) === String(id)) || null;
+      return ok(res, { applied: changeRows.length, meeting: freshMeeting, changes: freshRecord ? freshRecord.changes : [] });
     }
 
     // ============ 目标队列（Feature Queue，v1.7）============
@@ -2075,6 +2427,9 @@ async function handle(req, res, app, urlObj) {
       for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'architectures', 'analyses', 'feature_queue', 'rules', 'rule_syncs', 'inspirations', 'inspiration_items', 'project_notes', 'feedback', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'memory_health', 'settings']) {
         out[t] = await app.store.read(t);
       }
+      for (const t of ['gantt_tasks', 'gantt_changes', 'meetings', 'meeting_items', 'meeting_changes']) {
+        out[t] = await app.store.read(t);
+      }
       const settings = await getSettings(app);
       if (settings.api_key) delete settings.api_key;
       out.settings_map = settings;
@@ -2085,6 +2440,9 @@ async function handle(req, res, app, urlObj) {
       const b = await readBody(req, 20 * 1024 * 1024);
       let n = 0;
       for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'feature_queue', 'inspirations', 'inspiration_items', 'project_notes', 'feedback', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'memory_health']) {
+        if (Array.isArray(b[t]) && b[t].length) { await app.store.append(t, b[t]); n += b[t].length; }
+      }
+      for (const t of ['gantt_tasks', 'gantt_changes', 'meetings', 'meeting_items', 'meeting_changes']) {
         if (Array.isArray(b[t]) && b[t].length) { await app.store.append(t, b[t]); n += b[t].length; }
       }
       return ok(res, { imported: n });
@@ -2154,5 +2512,5 @@ function maskKey(k) {
 
 module.exports = {
   handle, getSettings, saveSettings, syncConfig, seedDemo, analyzeProject, analyzeAll,
-  recoverStaleInspirations, inspirationAiInfo, DEFAULT_SETTINGS
+  recoverStaleInspirations, recoverStaleMeetings, inspirationAiInfo, DEFAULT_SETTINGS
 };

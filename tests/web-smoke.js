@@ -129,6 +129,8 @@ function defaultRoute(url) {
   }
   if (u.startsWith('/api/tasks')) return { data: { ok: true, data: [T1] } };
   if (u.startsWith('/api/queue')) return { data: { ok: true, data: [Q1] } };
+  if (u.startsWith('/api/gantt')) return { data: { ok: true, data: { tasks: [], changes: [] } } };
+  if (u.startsWith('/api/meetings')) return { data: { ok: true, data: { records: [], ai: { available: true, channel: 'dsh', provider: 'mock', model: 'mock-model', label: 'DSH · mock-model', reason: '' } } } };
   if (u.startsWith('/api/rules/backups')) return { data: { ok: true, data: { items: [{ target: 'claude-global', stamp: '20261016-120000', files: [{ name: 'CLAUDE.md', bytes: 123 }], path: 'rules-backups/claude-global/20261016-120000' }], backupRoot: '/tmp/data/rules-backups' } } };
   if (u.startsWith('/api/rules/discover')) return { data: { ok: true, data: { items: [{ slug: 'auto-commit-and-push', name: '提交与推送：测试成功即自动提交并推送', description: 'd', body: 'x', sources: ['claude-global', 'codebuddy-rule'], claude_coverage: '2/2', in_library: false, rule_id: '', section_count: 2 }], paths: {} } } };
   if (u.startsWith('/api/rules')) return { data: { ok: true, data: { items: [{ id: 'r1', slug: 'feature-branch-workflow', name: '新功能开发：先建分支', description: '核心法则', targets: 'claude-global,codebuddy-rule,zcode-memory', content_hash: 'a'.repeat(64), enabled: '1', last_sync_at: '', syncs: { 'claude-global': { status: 'in-sync', synced_at: '2026-10-16 12:00:00', checked_at: '', target_path: '~/.claude/CLAUDE.md', error: '', detail: null }, 'zcode-memory': { status: 'unmatched', synced_at: '', checked_at: '', target_path: '', error: '', detail: { matched: {}, unmatched: [{ id: 'p9', name: '歧义项目', reason: '匹配到 2 个 ZCode 记忆目录，无法唯一确定，已跳过（零写入）' }] } } } }], targets: ['claude-global', 'codebuddy-rule', 'zcode-memory'], labels: { 'claude-global': 'Claude 全局', 'codebuddy-rule': 'CodeBuddy 规则', 'zcode-memory': 'ZCode 项目记忆' }, paths: { 'claude-global': '~/.claude/CLAUDE.md', 'codebuddy-rule': '~/.codebuddy/rules', 'zcode-memory': '~/.zcode/cli/memories/projects' } } } };
@@ -379,8 +381,8 @@ async function waitFor(fn, ms) {
 
 (async () => {
   // ---------- 1. 九个视图渲染冒烟 ----------
-  console.log('\n── 1. 十三个视图渲染冒烟 ──');
-  const views = ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'feedback', 'settings'];
+  console.log('\n── 1. 十四个视图渲染冒烟 ──');
+  const views = ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'gantt', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'feedback', 'settings'];
   for (const v of views) {
     globalErrors.length = 0;
     const env = makeEnv({ search: '?view=' + v });
@@ -1608,6 +1610,152 @@ async function waitFor(fn, ms) {
     check('版本号与更新箭头流程无未处理异常', globalErrors.length === 0, globalErrors[0]);
   }
 
+  // ---------- 17. 甘特图与会议纪要（v2.2）----------
+  console.log('\n── 17. 甘特图与会议纪要 ──');
+  {
+    globalErrors.length = 0;
+    const aiInfo = { available: true, channel: 'dsh', provider: 'mock', model: 'mock-model', label: 'DSH · mock-model', reason: '' };
+    const gTask = { id: 'g1', project_id: 'p1', title: '接口联调', start_date: '2026-12-28', end_date: '2027-01-08', progress: '40', status: 'doing', note: '', source: 'meeting', source_meeting_id: 'm1', sort_order: 1, created_at: '2026-12-28 10:00:00', updated_at: '2026-12-28 10:00:00' };
+    const beforeSnap = { title: '接口联调', start_date: '2026-12-28', end_date: '2027-01-08', progress: '40', status: 'doing', note: '' };
+    const afterSnap = { title: '接口联调', start_date: '2026-12-28', end_date: '2027-01-15', progress: '60', status: 'doing', note: '' };
+    const gChange = { id: 'gc1', project_id: 'p1', task_id: 'g1', task_title: '接口联调', source: 'meeting', meeting_id: 'm1', change_id: 'mc1', action: 'update', before_json: JSON.stringify(beforeSnap), after_json: JSON.stringify(afterSnap), summary: '调整任务「接口联调」：结束日期 2027-01-08 → 2027-01-15；进度 40% → 60%', created_at: '2026-12-29 09:00:00' };
+    const beforeSnap2 = { title: '接口联调', start_date: '2026-12-28', end_date: '2027-01-08', progress: '20', status: 'doing', note: '' };
+    const afterSnap2 = { title: '接口联调', start_date: '2026-12-28', end_date: '2027-01-08', progress: '40', status: 'doing', note: '' };
+    const gChange2 = { id: 'gc2', project_id: 'p1', task_id: 'g1', task_title: '接口联调', source: 'manual', meeting_id: '', change_id: '', action: 'update', before_json: JSON.stringify(beforeSnap2), after_json: JSON.stringify(afterSnap2), summary: '调整任务「接口联调」：进度 20% → 40%', created_at: '2026-12-28 18:00:00' };
+    const mChange1 = { id: 'mc1', meeting_id: 'm1', project_id: 'p1', action: 'update', task_id: 'g1', title: '接口联调', start_date: '', end_date: '2027-01-15', progress: '60', status: '', note: '', reason: '联调顺延一周', evidence: '联调从 1 月 8 日顺延到 1 月 15 日', state: 'proposed', applied_at: '', result_task_id: '', target_exists: true, target_title: '接口联调' };
+    const mChange2 = { id: 'mc2', meeting_id: 'm1', project_id: 'p1', action: 'create', task_id: '', title: '性能压测', start_date: '2027-01-20', end_date: '2027-01-24', progress: '0', status: 'todo', note: '', reason: '新增压测', evidence: '新增压测任务', state: 'proposed', applied_at: '', result_task_id: '', target_exists: true, target_title: '性能压测' };
+    const m1 = { id: 'm1', project_id: 'p1', title: '第 12 次项目周会', meeting_date: '2026-12-28', attendees: '张三、李四', source_name: '周会.md', raw_text: '登录评审通过；接口联调从 1 月 8 日顺延到 1 月 15 日；新增性能压测任务。', status: 'done', summary: '确认登录模块评审通过，联调顺延一周并新增压测任务', channel: 'dsh', provider: 'mock', model: 'mock-model', error: '', applied_at: '', created_at: '2026-12-28 20:00:00', updated_at: '2026-12-28 20:00:00', items: [ { id: 'mi1', meeting_id: 'm1', project_id: 'p1', kind: 'progress', title: '登录模块评审通过', detail: '登录模块评审通过', evidence: '登录评审通过' }, { id: 'mi2', meeting_id: 'm1', project_id: 'p1', kind: 'plan_change', title: '联调顺延一周', detail: '接口联调顺延到 1 月 15 日', evidence: '联调从 1 月 8 日顺延到 1 月 15 日' } ], changes: [mChange1, mChange2] };
+    const state = { meetings: [m1], task: gTask };
+    const posts = { meetings: [], apply: [], gantt: [] };
+    const route = (u, init) => {
+      const method = (init && init.method) || 'GET';
+      if (method === 'POST' && u === '/api/meetings') {
+        const body = JSON.parse(init.body);
+        posts.meetings.push(body);
+        const m2 = { id: 'm2', project_id: body.project_id, title: body.title, meeting_date: body.meeting_date, attendees: body.attendees || '', source_name: body.source_name, raw_text: body.text, status: 'done', summary: '新纪要摘要', channel: 'dsh', provider: 'mock', model: 'mock-model', error: '', applied_at: '', created_at: '2026-12-29 09:30:00', updated_at: '2026-12-29 09:30:00', items: [{ id: 'mi3', meeting_id: 'm2', project_id: body.project_id, kind: 'progress', title: '联调完成', detail: '接口联调完成', evidence: body.text }], changes: [] };
+        state.meetings.unshift(m2);
+        return { data: { ok: true, data: { record: m2, items: m2.items, changes: [] } } };
+      }
+      if (method === 'POST' && u === '/api/meetings/m1/apply') {
+        const body = JSON.parse(init.body);
+        posts.apply.push(body);
+        state.meetings = state.meetings.map(m => m.id === 'm1' ? Object.assign({}, m, { status: 'applied', applied_at: '2026-12-29 10:00:00', changes: m.changes.map(c => body.change_ids.indexOf(c.id) >= 0 ? Object.assign({}, c, { state: 'applied', applied_at: '2026-12-29 10:00:00' }) : c) }) : m);
+        state.task = Object.assign({}, state.task, { end_date: '2027-01-15', progress: '60' });
+        return { data: { ok: true, data: { applied: body.change_ids.length, meeting: state.meetings[1], changes: state.meetings[1].changes } } };
+      }
+      if (method === 'POST' && u === '/api/gantt/tasks') {
+        const body = JSON.parse(init.body);
+        posts.gantt.push(body);
+        return { data: { ok: true, data: { task: Object.assign({}, state.task, { id: 'g2', title: body.title }), change: null } } };
+      }
+      if (u.startsWith('/api/gantt')) return { data: { ok: true, data: { tasks: [state.task], changes: [gChange, gChange2] } } };
+      if (u.startsWith('/api/meetings')) return { data: { ok: true, data: { records: state.meetings, ai: aiInfo } } };
+      if (u.startsWith('/api/notes')) return { data: { ok: true, data: [] } };
+      if (u.startsWith('/api/tasks')) return { data: { ok: true, data: [T1] } };
+      return defaultRoute(u, init);
+    };
+    const env = makeEnv({ search: '?view=gantt', route, ls: { pm_hot_project: 'p1' } });
+    run(env);
+    await waitFor(() => env.registry.get('view-gantt') && env.registry.get('view-gantt').innerHTML.includes('接口联调'), 4000);
+    await sleep(60);
+    const gh = () => (env.registry.get('view-gantt') || {}).innerHTML || '';
+    let html = gh();
+    check('甘特图入口存在且默认可渲染', HTML_SRC.includes('data-view="gantt"') && HTML_SRC.includes('id="view-gantt"') && html.includes('planProject') && html.includes('接口联调'));
+    check('甘特图按任务日期与进度渲染时间条', html.includes('gantt-bar gantt-bar-doing') && html.includes('width:40%') && html.includes('2026-12-28 → 2027-01-08') && html.includes('来自会议'));
+    check('甘特图页显示三个子页签与任务数', html.includes('data-plan-tab="chart"') && html.includes('data-plan-tab="meetings"') && html.includes('data-plan-tab="changes"') && html.includes('任务（1）'));
+
+    const clickAdd = { closest: (sel) => (sel === '#btnGanttAdd' ? { disabled: false } : null) };
+    fire(env, 'click', { target: clickAdd, preventDefault() {} });
+    await sleep(30);
+    check('点击新增任务出现甘特任务表单', gh().includes('id="ganttTitle"') && gh().includes('id="ganttStart"') && gh().includes('btnGanttSave'));
+    env.registry.get('ganttTitle').value = '性能压测';
+    env.registry.get('ganttStart').value = '2027-01-20';
+    env.registry.get('ganttEnd').value = '2027-01-24';
+    env.registry.get('ganttProgress').value = '10';
+    env.registry.get('ganttStatus').value = 'todo';
+    env.registry.get('ganttNote').value = '手动新增';
+    const clickSave = { closest: (sel) => (sel === '#btnGanttSave' ? { disabled: false } : null) };
+    fire(env, 'click', { target: clickSave, preventDefault() {} });
+    await waitFor(() => posts.gantt.length === 1, 3000);
+    await sleep(40);
+    check('保存甘特任务 POST 携带项目与排期字段',
+      posts.gantt.length === 1 && posts.gantt[0].project_id === 'p1' && posts.gantt[0].title === '性能压测' && posts.gantt[0].start_date === '2027-01-20' && posts.gantt[0].end_date === '2027-01-24' && posts.gantt[0].progress === 10 && posts.gantt[0].status === 'todo',
+      JSON.stringify(posts.gantt[0] || {}));
+
+    const clickMeetTab = { closest: (sel) => (sel === '[data-plan-tab]' ? { getAttribute: () => 'meetings' } : null) };
+    fire(env, 'click', { target: clickMeetTab, preventDefault() {} });
+    await sleep(30);
+    html = gh();
+    check('会议纪要页签显示录入/导入区与 AI 状态',
+      html.includes('录入或导入会议纪要') && html.includes('id="meetText"') && html.includes('id="meetFile"') && html.includes('btnMeetImport') && html.includes('DSH · mock-model'));
+    check('会议纪要展示提炼结论（进展/计划变更）与依据',
+      html.includes('第 12 次项目周会') && html.includes('关键结论（2）') && html.includes('登录模块评审通过') && html.includes('联调顺延一周') && html.includes('依据：联调从 1 月 8 日顺延到 1 月 15 日'));
+    check('会议纪要展示甘特图变更建议与前后对比',
+      html.includes('甘特图变更建议（2）') && html.includes('data-meet-change="mc1"') && html.includes('data-meet-change="mc2"') && html.includes('结束日期') && html.includes('2027-01-08 → 2027-01-15') && html.includes('新增任务') && html.includes('应用所选变更'));
+
+    const draftText = '确认接口联调完成，启动性能压测。';
+    fire(env, 'input', { target: { id: 'meetTitle', value: '第 13 次周会' } });
+    fire(env, 'input', { target: { id: 'meetText', value: draftText } });
+    await sleep(20);
+    check('会议纪要输入同步草稿到 localStorage 与字数',
+      !!env.sandbox.localStorage.getItem('pm_meet_draft') && env.sandbox.localStorage.getItem('pm_meet_draft').includes('确认接口联调完成') && env.registry.get('meetCount') && env.registry.get('meetCount').textContent === draftText.length + ' / 30000',
+      (env.registry.get('meetCount') || {}).textContent);
+
+    fire(env, 'input', { target: { id: 'meetTitle', value: '' } });
+    env.sandbox.FileReader = function FileReaderStub() {
+      this.readAsText = (file) => { this.result = file.__text; if (typeof this.onload === 'function') this.onload(); };
+    };
+    fire(env, 'change', { target: { id: 'meetFile', files: [{ name: '周会纪要.md', __text: '# 周会\n登录评审通过，联调顺延一周。\n' }] } });
+    await sleep(30);
+    html = gh();
+    check('导入 .md 纪要填入正文并记录来源文件名与默认标题',
+      html.includes('登录评审通过，联调顺延一周。') && html.includes('来源：周会纪要.md') && html.includes('value="周会纪要"'),
+      html.slice(0, 160));
+    check('导入后仍可编辑且草稿同步保存', env.sandbox.localStorage.getItem('pm_meet_draft').includes('周会纪要.md'));
+
+    const clickSubmit = { closest: (sel) => (sel === '#btnMeetSubmit' ? { disabled: false } : null) };
+    fire(env, 'click', { target: clickSubmit, preventDefault() {} });
+    await waitFor(() => posts.meetings.length === 1, 3000);
+    await sleep(80);
+    const mp = posts.meetings[0] || {};
+    check('提交会议纪要 POST 携带项目、标题与正文',
+      mp.project_id === 'p1' && mp.title === '周会纪要' && mp.text.includes('登录评审通过') && mp.source_name === '周会纪要.md' && !!mp.meeting_date,
+      JSON.stringify(mp).slice(0, 220));
+    check('提炼成功后清空草稿并展示新纪要', !env.sandbox.localStorage.getItem('pm_meet_draft') && gh().includes('新纪要摘要') && gh().includes('周会纪要'));
+
+    fire(env, 'change', { target: { id: '', getAttribute: (k) => (k === 'data-meet-change' ? 'mc1' : (k === 'data-meet-id' ? 'm1' : null)), checked: false } });
+    await sleep(30);
+    html = gh();
+    check('取消勾选变更建议后按钮计数变为 1 / 2',
+      html.includes('已选 1 / 2 项') && !/data-meet-change="mc1"[^>]*checked/.test(html) && /data-meet-change="mc2"[^>]*checked/.test(html),
+      (html.match(/已选[^<]*/) || [''])[0]);
+
+    const clickApply = { closest: (sel) => (sel === '[data-meet-apply]' ? { disabled: false, getAttribute: (k) => (k === 'data-meet-apply' ? 'm1' : null) } : null) };
+    fire(env, 'click', { target: clickApply, preventDefault() {} });
+    await waitFor(() => posts.apply.length === 1, 3000);
+    await sleep(80);
+    check('应用所选变更只提交已勾选的 change_ids', posts.apply.length === 1 && JSON.stringify(posts.apply[0].change_ids) === JSON.stringify(['mc2']), JSON.stringify(posts.apply[0] || {}));
+    check('应用后会议展示已应用与时间', gh().includes('应用时间：2026-12-29 10:00:00') && gh().includes('已应用'));
+
+    const clickChartTab = { closest: (sel) => (sel === '[data-plan-tab]' ? { getAttribute: () => 'chart' } : null) };
+    fire(env, 'click', { target: clickChartTab, preventDefault() {} });
+    await sleep(30);
+    html = gh();
+    check('应用后甘特图任务日期与进度同步更新', html.includes('gantt-bar-fill" style="width:60%') && html.includes('2026-12-28 → 2027-01-15') && html.includes('60%'));
+
+    const clickChangesTab = { closest: (sel) => (sel === '[data-plan-tab]' ? { getAttribute: () => 'changes' } : null) };
+    fire(env, 'click', { target: clickChangesTab, preventDefault() {} });
+    await sleep(30);
+    html = gh();
+    check('变更记录展示会议来源与前后对比',
+      html.includes('变更记录') && html.includes('会议纪要') && html.includes('查看会议：第 12 次项目周会') && html.includes('结束日期') && html.includes('2027-01-08 → 2027-01-15') && html.includes('查看变更前后快照'));
+    check('变更记录区分手动调整并保留变化明细', html.includes('手动调整') && html.includes('20% → 40%'));
+    const clickGoMeet = { closest: (sel) => (sel === '[data-plan-goto-meeting]' ? { disabled: false, getAttribute: () => 'm1' } : null) };
+    fire(env, 'click', { target: clickGoMeet, preventDefault() {} });
+    await sleep(30);
+    check('从变更记录可跳回对应会议纪要', gh().includes('录入或导入会议纪要') && gh().includes('第 12 次项目周会') && gh().includes('周会纪要'));
+    check('甘特图与会议纪要交互无未处理异常', globalErrors.length === 0, globalErrors[0]);
+  }
   console.log('\n==============================================');
   console.log('通过 ' + pass + ' 项，失败 ' + fail + ' 项');
   if (failures.length) console.log('失败：\n  - ' + failures.join('\n  - '));

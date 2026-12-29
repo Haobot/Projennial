@@ -8,8 +8,8 @@
   'use strict';
 
   // 导航标签：顺序可在「调整标签顺序」中修改，持久化到 settings.nav_order
-  const DEFAULT_NAV_ORDER = ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'feedback', 'settings'];
-  const NAV_LABELS = { dashboard: '总览', projects: '项目', commits: '提交', tasks: '任务', inspiration: '灵感', queue: '目标队列', architecture: '架构', analysis: '分析', rules: '规则', memory: '记忆', peer: '协作', feedback: '反馈', settings: '设置' };
+  const DEFAULT_NAV_ORDER = ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'gantt', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'feedback', 'settings'];
+  const NAV_LABELS = { dashboard: '总览', projects: '项目', commits: '提交', tasks: '任务', inspiration: '灵感', gantt: '甘特图', queue: '目标队列', architecture: '架构', analysis: '分析', rules: '规则', memory: '记忆', peer: '协作', feedback: '反馈', settings: '设置' };
   // 首屏加载期间用户是否已手动点过导航：是则 bootstrap 返回后不再用默认落地页覆盖
   let userPickedView = false;
 
@@ -69,6 +69,21 @@
       batchBusy: false    // 批量标记请求进行中
     },
     hotProjectId: '',     // 最近激活的热点项目：持久化到 localStorage pm_hot_project + settings.hot_project_id
+    // 甘特图与会议纪要（v2.2）：任务、变更记录、会议纪要提炼结果与待确认变更
+    gantt: {
+      tab: 'chart',                 // chart | meetings | changes
+      projectId: '',
+      tasks: [],
+      changes: [],
+      meetings: [],
+      ai: null,
+      taskForm: null,               // null | { id, title, start_date, end_date, progress, status, note }
+      meetingDraft: { projectId: '', title: '', date: '', attendees: '', text: '', source: '' },
+      submitting: false,
+      applying: '',
+      openMeetingId: '',
+      selection: {}                 // meetingId -> 已勾选的待应用 change id 数组
+    },
     // 用户反馈（v2.1）：提交的使用建议草稿 + 本机反馈收件箱列表
     feedback: { items: [], total: 0, draft: '', submitting: false, error: '', lastSubmittedAt: '', autofocus: false },
     // 跨机协作（M13）：status/inbox 来自 /api/peer/*；tab 为当前子页；pair/mcp 为一次性拉取结果
@@ -622,6 +637,35 @@
           state.inspiration.projectId = resolveHotProject(p) || (p.length ? p[0].id : '');
         }
         renderInspiration();
+      } else if (v === 'gantt') {
+        const p = await api('/api/projects');
+        if (stale()) return;
+        state.projects = p;
+        const gs = state.gantt;
+        if (!gs.projectId || !p.some(x => x.id === gs.projectId)) {
+          gs.projectId = resolveHotProject(p) || (p.length ? p[0].id : '');
+          gs.taskForm = null;
+          gs.openMeetingId = '';
+        }
+        if (gs.projectId) {
+          const [g, m] = await Promise.all([
+            api('/api/gantt?project_id=' + encodeURIComponent(gs.projectId)),
+            api('/api/meetings?project_id=' + encodeURIComponent(gs.projectId) + '&limit=100')
+          ]);
+          if (stale()) return;
+          gs.tasks = (g && g.tasks) || [];
+          gs.changes = (g && g.changes) || [];
+          gs.meetings = (m && m.records) || [];
+          gs.ai = (m && m.ai) || null;
+        } else {
+          gs.tasks = []; gs.changes = []; gs.meetings = []; gs.ai = null;
+        }
+        if (!gs.meetingDraft || gs.meetingDraft.projectId !== gs.projectId) {
+          gs.meetingDraft = newMeetingDraft(gs.projectId);
+          saveMeetingDraft();
+        }
+        if (!gs.meetingDraft.date) gs.meetingDraft.date = todayStr();
+        renderGantt();
       } else if (v === 'queue') {
         const p = await api('/api/projects');
         if (stale()) return;
@@ -1069,7 +1113,7 @@
   function applyViewChrome(v) {
     $$('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === v));
     $$('.tab-item').forEach(n => n.classList.toggle('active', n.dataset.view === v));
-    ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'feedback', 'settings'].forEach(k => {
+    ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'gantt', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'feedback', 'settings'].forEach(k => {
       const el = $('#view-' + k);
       if (el) el.classList.toggle('hide', k !== v);
     });
@@ -1832,6 +1876,543 @@
     const start = ta.selectionStart, end = ta.selectionEnd;
     ta.setRangeText('\n', start, end, 'end');
     ta.dispatchEvent(new Event('input', { bubbles: true })); // 让草稿与字数计数同步
+  }
+
+  // ---------------- 渲染：甘特图与会议纪要（v2.2） ----------------
+  const GANTT_STATUS = { todo: '待开始', doing: '进行中', done: '已完成', blocked: '阻塞' };
+  const GANTT_STATUS_PILL = { todo: '', doing: 'pill-info', done: 'pill-ok', blocked: 'pill-danger' };
+  const GANTT_ACTION = { create: '新增', update: '调整', delete: '删除' };
+  const GANTT_FIELD_LABEL = { title: '标题', start_date: '开始日期', end_date: '结束日期', progress: '进度', status: '状态', note: '备注' };
+  const MEET_KIND = {
+    progress: { label: '进展', cls: 'plan-kind-progress' },
+    plan_change: { label: '计划变更', cls: 'plan-kind-change' },
+    decision: { label: '决策', cls: 'plan-kind-decision' },
+    risk: { label: '风险', cls: 'plan-kind-risk' }
+  };
+  const GANTT_TASK_FIELDS = ['title', 'start_date', 'end_date', 'progress', 'status', 'note'];
+
+  function newMeetingDraft(projectId) {
+    return { projectId: projectId || '', title: '', date: todayStr(), attendees: '', text: '', source: '' };
+  }
+  function saveMeetingDraft() {
+    try {
+      const gs = state.gantt;
+      const d = gs && gs.meetingDraft;
+      if (d && String(d.text || '').trim()) localStorage.setItem('pm_meet_draft', JSON.stringify(d));
+      else localStorage.removeItem('pm_meet_draft');
+    } catch (e) { }
+  }
+  function readMeetingDraft() {
+    try {
+      const raw = localStorage.getItem('pm_meet_draft');
+      if (!raw) return null;
+      const d = JSON.parse(raw);
+      if (!d || typeof d !== 'object' || typeof d.text !== 'string') return null;
+      return d;
+    } catch (e) { return null; }
+  }
+  function safeParseJson(s, fallback) {
+    try { const v = JSON.parse(String(s || '')); return v === null || v === undefined ? fallback : v; }
+    catch (e) { return fallback; }
+  }
+  function ganttDateMs(s) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || ''));
+    if (!m) return NaN;
+    return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  }
+  function ganttFieldText(field, value) {
+    const v = value === undefined || value === null ? '' : String(value);
+    if (field === 'progress') return v === '' ? '—' : v + '%';
+    if (field === 'status') return GANTT_STATUS[v] || v || '—';
+    return v || '—';
+  }
+  function ganttDiff(before, after) {
+    const a = before || {}, b = after || {};
+    const out = [];
+    GANTT_TASK_FIELDS.forEach(f => {
+      const av = a[f] === undefined || a[f] === null ? '' : String(a[f]);
+      const bv = b[f] === undefined || b[f] === null ? '' : String(b[f]);
+      if (av !== bv) out.push({ field: f, label: GANTT_FIELD_LABEL[f], before: av, after: bv });
+    });
+    return out;
+  }
+
+  /** 甘特图：左侧任务列表 + 右侧按周围对齐的时间轴（纯 HTML/CSS，无外部依赖） */
+  function ganttChartHtml(tasks) {
+    const DAY = 86400000;
+    const list = tasks.slice().sort((a, b) => String(a.start_date || '').localeCompare(String(b.start_date || '')) || (num(a.sort_order) - num(b.sort_order)) || String(a.created_at || '').localeCompare(String(b.created_at || '')));
+    let min = Infinity, max = -Infinity;
+    list.forEach(t => {
+      const s = ganttDateMs(t.start_date), e = ganttDateMs(t.end_date);
+      if (!isNaN(s)) min = Math.min(min, s);
+      if (!isNaN(e)) max = Math.max(max, e);
+    });
+    if (!isFinite(min) || !isFinite(max)) return emptyState('任务缺少合法日期，无法绘制甘特图');
+    const start = min - ((new Date(min).getUTCDay() + 6) % 7) * DAY;
+    const end = max + (6 - ((new Date(max).getUTCDay() + 6) % 7)) * DAY;
+    let total = Math.round((end - start) / DAY) + 1;
+    if (total > 3660) total = 3660;
+    const weeks = Math.max(1, Math.ceil(total / 7));
+    const pxWeek = weeks > 30 ? 28 : weeks > 16 ? 40 : 56;
+    const minW = Math.max(520, weeks * pxWeek);
+    const step = total > 120 ? 28 : total > 56 ? 14 : 7;
+    let ticks = '';
+    for (let d = 0; d < total; d += step) {
+      const left = (d / total * 100).toFixed(3);
+      const label = new Date(start + d * DAY).toISOString().slice(5, 10);
+      ticks += '<span class="gantt-tick" style="left:' + left + '%">' + esc(label) + '</span>';
+    }
+    const todayMs = ganttDateMs(todayStr());
+    let todayLine = '';
+    if (!isNaN(todayMs) && todayMs >= start && todayMs <= end) {
+      const tl = ((todayMs - start) / DAY / total * 100).toFixed(3);
+      todayLine = '<span class="gantt-today" style="left:' + tl + '%" title="今天 ' + esc(todayStr()) + '"></span>';
+    }
+    const rows = list.map(t => {
+      const s = ganttDateMs(t.start_date), e = ganttDateMs(t.end_date);
+      const st = GANTT_STATUS[t.status] ? t.status : 'todo';
+      const pr = Math.max(0, Math.min(100, num(t.progress)));
+      let left = 0, width = 2;
+      if (!isNaN(s) && !isNaN(e)) {
+        const sSafe = Math.max(s, start), eSafe = Math.min(Math.max(e, s), end);
+        left = ((sSafe - start) / DAY) / total * 100;
+        width = Math.max(1.6, ((eSafe - sSafe) / DAY + 1) / total * 100);
+        if (left + width > 100) width = 100 - left;
+      }
+      const tip = t.title + ' · ' + t.start_date + ' → ' + t.end_date + ' · 进度 ' + pr + '% · ' + (GANTT_STATUS[st] || st);
+      return {
+        side: '<div class="gantt-side-row">' +
+          '<div class="gantt-side-main">' +
+          '<div class="gantt-side-title" title="' + esc(t.title) + '">' + esc(t.title) + (String(t.source) === 'meeting' ? ' <span class="pill pill-accent">来自会议</span>' : '') + '</div>' +
+          '<div class="gantt-side-meta">' + esc(t.start_date) + ' → ' + esc(t.end_date) + ' · ' + pr + '%</div>' +
+          '</div>' +
+          '<div class="gantt-side-actions">' +
+          '<span class="pill ' + (GANTT_STATUS_PILL[st] || '') + '">' + esc(GANTT_STATUS[st] || st) + '</span>' +
+          '<button type="button" class="btn btn-icon btn-sm" data-gantt-edit="' + esc(t.id) + '" title="编辑任务" aria-label="编辑任务">' + icon('edit', 14) + '</button>' +
+          '<button type="button" class="btn btn-icon btn-sm btn-danger" data-gantt-del="' + esc(t.id) + '" title="删除任务" aria-label="删除任务">' + icon('trash', 14) + '</button>' +
+          '</div></div>',
+        track: '<div class="gantt-row">' +
+          '<div class="gantt-bar gantt-bar-' + st + '" style="left:' + left.toFixed(3) + '%;width:' + width.toFixed(3) + '%" title="' + esc(tip) + '">' +
+          '<span class="gantt-bar-fill" style="width:' + pr + '%"></span>' +
+          '<span class="gantt-bar-label">' + (width > 5 ? pr + '%' : '') + '</span>' +
+          '</div></div>'
+      };
+    });
+    return '<div class="gantt-board glass">' +
+      '<div class="gantt-board-head">' +
+      '<div class="gantt-legend">' + Object.keys(GANTT_STATUS).map(k => '<span class="gantt-legend-item"><i class="gantt-dot gantt-dot-' + k + '"></i>' + esc(GANTT_STATUS[k]) + '</span>').join('') + '</div>' +
+      '<span class="muted gantt-range">' + esc(new Date(start).toISOString().slice(0, 10)) + ' ~ ' + esc(new Date(end).toISOString().slice(0, 10)) + ' · 今天 ' + esc(todayStr()) + '</span>' +
+      '</div>' +
+      '<div class="gantt-scroll">' +
+      '<div class="gantt-side"><div class="gantt-side-head">任务（' + list.length + '）</div>' + rows.map(r => r.side).join('') + '</div>' +
+      '<div class="gantt-track-scroll"><div class="gantt-canvas" style="min-width:' + minW + 'px">' +
+      '<div class="gantt-axis">' + ticks + '</div>' +
+      '<div class="gantt-grid">' + todayLine + rows.map(r => r.track).join('') + '</div>' +
+      '</div></div>' +
+      '</div></div>';
+  }
+
+  /** 会议纪要中单条变更建议的预览（待确认用当前任务推算，已应用用落库的前后快照） */
+  function ganttChangePreview(c, task) {
+    const pick = (x) => {
+      const o = {};
+      GANTT_TASK_FIELDS.forEach(f => { o[f] = x && x[f] !== undefined && x[f] !== null ? String(x[f]) : ''; });
+      return o;
+    };
+    if (c.action === 'create') {
+      const snap = c.state === 'applied' ? safeParseJson(c.after_json, null) : null;
+      const t = snap || pick(Object.assign({}, c, task || {}));
+      const title = t.title || c.title || '';
+      const pr = t.progress !== undefined && String(t.progress) !== '' ? t.progress : c.progress;
+      return '<div class="plan-diff"><span class="plan-diff-field">新增任务</span><span>' + esc(title) + ' · ' + esc(t.start_date || c.start_date) + ' → ' + esc(t.end_date || c.end_date) + ' · 进度 ' + num(pr) + '% · ' + esc(GANTT_STATUS[t.status || c.status] || t.status || c.status || '待开始') + '</span></div>' +
+        ((c.note || t.note) ? '<div class="plan-diff-note">备注：' + esc(c.note || t.note) + '</div>' : '');
+    }
+    if (c.action === 'delete') {
+      const snap = c.state === 'applied' ? safeParseJson(c.before_json, null) : null;
+      const t = snap || task || { title: c.title };
+      return '<div class="plan-diff"><span class="plan-diff-field">删除任务</span><span>' + esc(t.title || c.title || '') + (t.start_date ? ' · 原排期 ' + esc(t.start_date) + ' → ' + esc(t.end_date) : '') + '</span></div>';
+    }
+    let before, after;
+    if (c.state === 'applied' && c.before_json && c.after_json) {
+      before = safeParseJson(c.before_json, null);
+      after = safeParseJson(c.after_json, null);
+    } else {
+      before = task ? pick(task) : null;
+      after = before ? Object.assign({}, before) : {};
+      GANTT_TASK_FIELDS.forEach(f => { if (c[f] !== undefined && c[f] !== null && String(c[f]) !== '') after[f] = String(c[f]); });
+    }
+    if (!before || !after) return '<div class="plan-diff-note">按建议调整任务</div>';
+    const diffs = ganttDiff(before, after);
+    if (!diffs.length) return '<div class="plan-diff-note">' + (c.state === 'applied' ? '已应用' : '将按建议更新任务') + '</div>';
+    return diffs.map(d => '<div class="plan-diff"><span class="plan-diff-field">' + esc(d.label) + '</span><span>' + esc(ganttFieldText(d.field, d.before)) + ' → ' + esc(ganttFieldText(d.field, d.after)) + '</span></div>').join('');
+  }
+
+  function renderGantt() {
+    const host = $('#view-gantt');
+    if (!host) return;
+    const gs = state.gantt || {};
+    const projects = state.projects || [];
+    const project = projects.find(p => p.id === gs.projectId) || null;
+    const ai = gs.ai || { available: false, label: 'AI 状态未知', reason: '尚未读取到 AI 后端信息' };
+    const tab = ['chart', 'meetings', 'changes'].indexOf(gs.tab) >= 0 ? gs.tab : 'chart';
+    const tasks = gs.tasks || [];
+    const meetings = gs.meetings || [];
+    const changes = gs.changes || [];
+
+    let html = '<div class="page-head"><div>' +
+      '<div class="page-title">甘特图与会议纪要</div>' +
+      '<div class="page-sub">录入或导入会议纪要，由 AI 提炼关键结论与计划变更；确认后应用到甘特图，每一次调整都有据可查</div>' +
+      '</div><div class="head-actions">' +
+      '<span class="insp-ai-pill ' + (ai.available ? 'is-ok' : 'is-bad') + '" title="' + esc(ai.reason || ai.label || '') + '"><i></i>' + esc(ai.label || 'AI 状态未知') + '</span>' +
+      (projects.length ? '<select class="select plan-project-select" id="planProject" aria-label="选择项目">' +
+        projects.map(p => '<option value="' + esc(p.id) + '"' + (p.id === gs.projectId ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select>' : '') +
+      '</div></div>';
+
+    if (!projects.length) {
+      html += '<div class="glass card">' + emptyState('还没有项目。先在「项目」页创建项目，再编排甘特图和录入会议纪要。') + '</div>';
+      host.innerHTML = html;
+      return;
+    }
+    if (!project) {
+      html += '<div class="glass card">' + emptyState('正在加载项目数据…') + '</div>';
+      host.innerHTML = html;
+      return;
+    }
+
+    html += '<div class="plan-tabs" role="tablist" aria-label="计划视图">' +
+      '<button type="button" role="tab" class="plan-tab' + (tab === 'chart' ? ' active' : '') + '" data-plan-tab="chart" aria-selected="' + (tab === 'chart') + '">' + icon('grid', 15) + ' 甘特图<span>' + tasks.length + '</span></button>' +
+      '<button type="button" role="tab" class="plan-tab' + (tab === 'meetings' ? ' active' : '') + '" data-plan-tab="meetings" aria-selected="' + (tab === 'meetings') + '">' + icon('bulb', 15) + ' 会议纪要<span>' + meetings.length + '</span></button>' +
+      '<button type="button" role="tab" class="plan-tab' + (tab === 'changes' ? ' active' : '') + '" data-plan-tab="changes" aria-selected="' + (tab === 'changes') + '">' + icon('clock', 15) + ' 变更记录<span>' + changes.length + '</span></button>' +
+      '</div>';
+
+    if (tab === 'chart') {
+      const form = gs.taskForm;
+      html += '<div class="plan-toolbar">' +
+        '<div class="plan-toolbar-info"><b>' + esc(project.name) + '</b><span>共 ' + tasks.length + ' 个任务 · 已完成 ' + tasks.filter(t => t.status === 'done').length + ' 个 · 进行中 ' + tasks.filter(t => t.status === 'doing').length + ' 个</span></div>' +
+        '<button type="button" class="btn btn-primary btn-sm" id="btnGanttAdd">' + icon('plus', 15) + ' 新增任务</button>' +
+        '</div>';
+      if (form) {
+        const statusOpts = ['todo', 'doing', 'done', 'blocked'].map(k => '<option value="' + k + '"' + ((form.status || 'todo') === k ? ' selected' : '') + '>' + GANTT_STATUS[k] + '</option>').join('');
+        html += '<div class="glass plan-task-form">' +
+          '<div class="plan-section-title">' + icon(form.id ? 'edit' : 'plus', 16) + (form.id ? ' 编辑甘特任务' : ' 新增甘特任务') + '</div>' +
+          '<div class="plan-form-grid">' +
+          '<div class="field plan-field-wide"><label class="field-label" for="ganttTitle">任务标题</label><input class="input" id="ganttTitle" maxlength="120" value="' + esc(form.title || '') + '" placeholder="例如：接口联调"></div>' +
+          '<div class="field"><label class="field-label" for="ganttStart">开始日期</label><input class="input" type="date" id="ganttStart" value="' + esc(form.start_date || '') + '"></div>' +
+          '<div class="field"><label class="field-label" for="ganttEnd">结束日期</label><input class="input" type="date" id="ganttEnd" value="' + esc(form.end_date || '') + '"></div>' +
+          '<div class="field"><label class="field-label" for="ganttProgress">进度（0-100）</label><input class="input" type="number" min="0" max="100" step="1" id="ganttProgress" value="' + esc(String(form.progress === undefined || form.progress === null ? 0 : form.progress)) + '"></div>' +
+          '<div class="field"><label class="field-label" for="ganttStatus">状态</label><select class="select" id="ganttStatus">' + statusOpts + '</select></div>' +
+          '<div class="field plan-field-wide"><label class="field-label" for="ganttNote">备注（可选）</label><input class="input" id="ganttNote" maxlength="1000" value="' + esc(form.note || '') + '" placeholder="补充说明"></div>' +
+          '</div>' +
+          '<div class="plan-form-actions"><button type="button" class="btn btn-sm" id="btnGanttCancel">取消</button><button type="button" class="btn btn-primary btn-sm" id="btnGanttSave">' + icon('save', 14) + ' 保存任务</button></div>' +
+          '</div>';
+      }
+      if (!tasks.length) {
+        html += '<div class="glass card">' + emptyState('这个项目的甘特图还是空的。可以点「新增任务」手动安排，或到「会议纪要」录入纪要，让 AI 提炼变更建议后一键应用。') + '</div>';
+      } else {
+        html += ganttChartHtml(tasks);
+      }
+    } else if (tab === 'meetings') {
+      const md = (gs.meetingDraft && gs.meetingDraft.projectId === gs.projectId) ? gs.meetingDraft : newMeetingDraft(gs.projectId);
+      const canSubmit = !!(ai.available && !gs.submitting);
+      html += '<div class="glass insp-capture plan-meeting-capture">' +
+        '<div class="insp-capture-head"><div class="insp-capture-title">' + icon('edit', 19) + ' 录入或导入会议纪要</div>' +
+        '<span class="insp-count" id="meetCount">' + String(md.text || '').length + ' / 30000</span></div>' +
+        '<div class="plan-form-grid">' +
+        '<div class="field"><label class="field-label" for="meetTitle">会议标题</label><input class="input" id="meetTitle" maxlength="120" value="' + esc(md.title || '') + '" placeholder="例如：第 12 次项目周会"></div>' +
+        '<div class="field"><label class="field-label" for="meetDate">会议日期</label><input class="input" type="date" id="meetDate" value="' + esc(md.date || todayStr()) + '"></div>' +
+        '<div class="field plan-field-wide"><label class="field-label" for="meetAttendees">参会人（可选）</label><input class="input" id="meetAttendees" maxlength="300" value="' + esc(md.attendees || '') + '" placeholder="例如：张三、李四"></div>' +
+        '</div>' +
+        '<textarea class="textarea insp-textarea plan-meet-textarea" id="meetText" maxlength="30000" spellcheck="false" aria-label="会议纪要正文" placeholder="把会议纪要粘贴到这里，或点下方「导入纪要文件」选择 .md / .txt 文件。\n例如：本次周会确认登录模块评审通过；接口联调从 1 月 10 日顺延到 1 月 17 日；新增性能压测任务，计划 1 月 20 日至 1 月 24 日。">' + esc(md.text || '') + '</textarea>' +
+        '<div class="insp-capture-foot">' +
+        '<div class="plan-import-tools">' +
+        '<input type="file" id="meetFile" class="plan-file-input" accept=".md,.markdown,.txt,text/plain,text/markdown" aria-label="导入会议纪要文件">' +
+        '<button type="button" class="btn btn-sm" id="btnMeetImport">' + icon('upload', 14) + ' 导入纪要文件</button>' +
+        '<span class="muted plan-source-name" id="meetSourceName">' + (md.source ? '来源：' + esc(md.source) : '支持 .md / .markdown / .txt，导入后仍可编辑') + '</span>' +
+        '</div>' +
+        '<button type="button" class="btn btn-primary insp-submit" id="btnMeetSubmit"' + (canSubmit ? '' : ' disabled') + '>' +
+        icon('wand', 16) + (gs.submitting ? ' AI 提炼中…' : ' 提炼结论与变更建议') + '</button>' +
+        '</div>' +
+        '<div class="insp-capture-meta"><span>AI 只提炼关键结论与变更建议，不会直接修改甘特图；应用前由你确认</span><span>对应项目：' + esc(project.name) + '</span></div>' +
+        (!ai.available ? '<div class="insp-warning">' + icon('alert', 16) + '<span><b>AI 暂不可用：</b>' + esc(ai.reason || '未配置可用模型') + '</span></div>' : '') +
+        '</div>';
+
+      html += '<div class="plan-meeting-list">';
+      if (!meetings.length) {
+        html += '<div class="glass card">' + emptyState('这个项目还没有会议纪要。录入或导入一份纪要，让 AI 提炼关键结论并给出甘特图调整建议。') + '</div>';
+      }
+      meetings.forEach((rec, idx) => {
+        const status = rec.status || 'failed';
+        const stMeta = status === 'applied' ? { label: '已应用', cls: 'pill-ok' }
+          : status === 'done' ? { label: '待确认', cls: 'pill-info' }
+            : status === 'analyzing' ? { label: '提炼中', cls: 'pill-info' }
+              : { label: '失败', cls: 'pill-danger' };
+        const isOpen = (gs.openMeetingId && gs.openMeetingId === rec.id) || (!gs.openMeetingId && idx === 0);
+        const items = rec.items || [];
+        const recChanges = rec.changes || [];
+        let body = '<div class="plan-meeting-meta">' +
+          '<span>会议日期：' + esc(rec.meeting_date || '—') + '</span>' +
+          (rec.attendees ? '<span>参会人：' + esc(rec.attendees) + '</span>' : '') +
+          '<span>来源：' + esc(rec.source_name || '手动录入') + '</span>' +
+          '<span>提炼模型：' + esc([rec.channel, rec.provider, rec.model].filter(Boolean).join(' · ') || '—') + '</span>' +
+          (rec.applied_at ? '<span>应用时间：' + esc(rec.applied_at) + '</span>' : '') +
+          '</div>';
+        body += '<div class="insp-history-block"><div class="insp-history-label">纪要原文</div><div class="insp-history-raw plan-meet-raw">' + esc(rec.raw_text || '') + '</div></div>';
+        if (status === 'analyzing') {
+          body += '<div class="insp-history-pending">' + icon('clock', 15) + ' AI 正在提炼这份会议纪要…</div>';
+        } else if (status === 'failed') {
+          body += '<div class="insp-history-error">' + icon('alert', 15) + '<span>' + esc(rec.error || '提炼失败') + '</span></div>' +
+            '<div class="insp-history-actions"><button type="button" class="btn btn-sm" data-meet-retry="' + esc(rec.id) + '"' + (ai.available ? '' : ' disabled title="AI 当前不可用"') + '>' + icon('refresh', 14) + ' 重试提炼</button></div>';
+        } else {
+          body += '<div class="insp-history-block"><div class="insp-history-label">会议概要</div><div class="insp-history-overview">' + esc(rec.summary || '（未提供概要）') + '</div></div>';
+          body += '<div class="plan-conclusions"><div class="insp-history-label">关键结论（' + items.length + '）</div>' +
+            (items.length ? items.map(it => {
+              const k = MEET_KIND[it.kind] || { label: it.kind || '结论', cls: '' };
+              return '<div class="plan-conclusion">' +
+                '<span class="plan-kind ' + k.cls + '">' + esc(k.label) + '</span>' +
+                '<div class="plan-conclusion-main">' +
+                '<div class="plan-conclusion-title">' + esc(it.title) + '</div>' +
+                (it.detail ? '<div class="plan-conclusion-detail">' + esc(it.detail) + '</div>' : '') +
+                (it.evidence ? '<div class="plan-evidence">依据：' + esc(it.evidence) + '</div>' : '') +
+                '</div></div>';
+            }).join('') : '<div class="insp-empty-note">本次提炼没有返回关键结论。</div>') + '</div>';
+          body += '<div class="plan-change-proposals"><div class="insp-history-label">甘特图变更建议（' + recChanges.length + '）</div>';
+          if (!recChanges.length) {
+            body += '<div class="insp-empty-note">纪要中没有明确的任务或时间安排调整，AI 未提出变更建议。</div>';
+          } else {
+            const sel = gs.selection && gs.selection[rec.id];
+            recChanges.forEach(c => {
+              const applied = c.state === 'applied';
+              const missing = !applied && c.target_exists === false;
+              const pending = !applied && !missing;
+              const checked = pending && (!Array.isArray(sel) || sel.indexOf(String(c.id)) >= 0);
+              const task = tasks.find(t => String(t.id) === String(c.task_id));
+              body += '<div class="plan-proposal' + (applied ? ' is-applied' : '') + '">' +
+                (pending ? '<input type="checkbox" class="plan-check" data-meet-change="' + esc(c.id) + '" data-meet-id="' + esc(rec.id) + '"' + (checked ? ' checked' : '') + ' aria-label="选择此变更">' : '<span class="plan-check-ph">' + (applied ? icon('check', 14) : icon('alert', 14)) + '</span>') +
+                '<div class="plan-proposal-main">' +
+                '<div class="plan-proposal-top"><span class="plan-action plan-action-' + esc(c.action) + '">' + esc(GANTT_ACTION[c.action] || c.action) + '</span>' +
+                '<span class="plan-proposal-title">' + esc(c.title || (task && task.title) || c.task_id || '') + '</span>' +
+                '<span class="spacer"></span>' +
+                '<span class="pill ' + (applied ? 'pill-ok' : (missing ? 'pill-danger' : 'pill-accent')) + '">' + (applied ? '已应用' : (missing ? '目标任务已不存在' : '待确认')) + '</span></div>' +
+                ganttChangePreview(c, task) +
+                (c.reason ? '<div class="plan-proposal-reason">原因：' + esc(c.reason) + '</div>' : '') +
+                (c.evidence ? '<div class="plan-evidence">依据：' + esc(c.evidence) + '</div>' : '') +
+                (applied && c.applied_at ? '<div class="plan-proposal-applied">应用时间：' + esc(c.applied_at) + '</div>' : '') +
+                '</div></div>';
+            });
+            const pendingValid = recChanges.filter(c => c.state !== 'applied' && c.target_exists !== false);
+            const selectedCount = pendingValid.filter(c => !Array.isArray(sel) || sel.indexOf(String(c.id)) >= 0).length;
+            if (pendingValid.length) {
+              body += '<div class="plan-apply-bar">' +
+                '<span class="muted">已选 ' + selectedCount + ' / ' + pendingValid.length + ' 项；应用后会写入甘特图与变更记录</span>' +
+                '<button type="button" class="btn btn-primary btn-sm" data-meet-apply="' + esc(rec.id) + '"' + (gs.applying === rec.id ? ' disabled' : '') + '>' + icon('check', 14) + (gs.applying === rec.id ? ' 应用中…' : ' 应用所选变更') + '</button>' +
+                '</div>';
+            }
+          }
+          body += '</div>';
+        }
+        html += '<details class="glass plan-meeting" data-meeting-id="' + esc(rec.id) + '"' + (isOpen ? ' open' : '') + '>' +
+          '<summary class="plan-meeting-summary">' +
+          '<span class="pill ' + stMeta.cls + '">' + stMeta.label + '</span>' +
+          '<span class="plan-meeting-title">' + esc(rec.title || '会议纪要') + '</span>' +
+          '<span class="muted plan-meeting-date">' + esc(rec.meeting_date || '') + '</span>' +
+          '<span class="muted plan-meeting-time">' + esc(relTime(rec.created_at || '') || rec.created_at || '') + '</span>' +
+          '</summary>' +
+          '<div class="plan-meeting-body">' + body + '</div>' +
+          '</details>';
+      });
+      html += '</div>';
+    } else {
+      html += '<div class="glass card plan-change-card">' +
+        '<div class="insp-section-head"><div><div class="insp-section-title">' + icon('clock', 17) + ' 变更记录</div>' +
+        '<div class="hint">记录每一次甘特图调整：来源（会议纪要 / 手动调整）、前后快照与时间；任务删除后记录仍保留</div></div>' +
+        '<span class="muted" style="font-size:12px">最近 ' + changes.length + ' 条</span></div>';
+      if (!changes.length) {
+        html += emptyState('还没有变更记录。手动调整甘特图任务，或从会议纪要应用变更建议后，这里会记录每一次前后变化。');
+      } else {
+        const meetById = new Map(meetings.map(m => [String(m.id), m]));
+        html += '<div class="plan-change-list">' + changes.map(ch => {
+          const meet = ch.meeting_id ? meetById.get(String(ch.meeting_id)) : null;
+          const before = safeParseJson(ch.before_json, null);
+          const after = safeParseJson(ch.after_json, null);
+          let diffRows = '';
+          if (ch.action === 'create') {
+            diffRows = after ? '<div class="plan-change-snap">新建：' + esc(after.title) + ' · ' + esc(after.start_date) + ' → ' + esc(after.end_date) + ' · 进度 ' + num(after.progress) + '% · ' + esc(GANTT_STATUS[after.status] || after.status || '') + '</div>' : '';
+          } else if (ch.action === 'delete') {
+            diffRows = before ? '<div class="plan-change-snap">删除：' + esc(before.title) + ' · 原排期 ' + esc(before.start_date) + ' → ' + esc(before.end_date) + ' · 进度 ' + num(before.progress) + '%</div>' : '';
+          } else if (before && after) {
+            const diffs = ganttDiff(before, after);
+            diffRows = (diffs.length ? diffs.map(d => '<div class="plan-diff"><span class="plan-diff-field">' + esc(d.label) + '</span><span>' + esc(ganttFieldText(d.field, d.before)) + ' → ' + esc(ganttFieldText(d.field, d.after)) + '</span></div>').join('') : '') +
+              '<details class="plan-snap-details"><summary>查看变更前后快照</summary><pre class="plan-snap-pre">' + esc(JSON.stringify({ before: before, after: after }, null, 2)) + '</pre></details>';
+          }
+          return '<div class="plan-change-row glass">' +
+            '<div class="plan-change-top">' +
+            '<span class="plan-action plan-action-' + esc(ch.action) + '">' + esc(GANTT_ACTION[ch.action] || ch.action) + '</span>' +
+            '<span class="plan-change-title">' + esc(ch.task_title || (after && after.title) || (before && before.title) || '') + '</span>' +
+            '<span class="spacer"></span>' +
+            (ch.source === 'meeting'
+              ? '<span class="pill pill-accent">会议纪要</span>' + (meet ? '<button type="button" class="insp-linkbtn" data-plan-goto-meeting="' + esc(ch.meeting_id) + '">查看会议：' + esc(meet.title || '') + '（' + esc(meet.meeting_date || '') + '）</button>' : '<span class="muted">来源会议 ' + esc(ch.meeting_id) + '</span>') + (ch.change_id ? '<span class="muted" title="变更建议 id">#' + esc(String(ch.change_id).slice(-6)) + '</span>' : '')
+              : '<span class="pill">手动调整</span>') +
+            '<span class="muted plan-change-time">' + esc(ch.created_at || '') + '</span>' +
+            '</div>' +
+            '<div class="plan-change-summary">' + esc(ch.summary || '') + '</div>' +
+            diffRows +
+            '</div>';
+        }).join('') + '</div>';
+      }
+      html += '</div>';
+    }
+
+    host.innerHTML = html;
+    reportDshHold();
+  }
+
+  function readGanttForm() {
+    const val = (id) => { const el = document.getElementById(id); return el ? String(el.value || '') : ''; };
+    return {
+      title: val('ganttTitle').trim(),
+      start_date: val('ganttStart'),
+      end_date: val('ganttEnd'),
+      progress: val('ganttProgress'),
+      status: val('ganttStatus') || 'todo',
+      note: val('ganttNote').trim()
+    };
+  }
+
+  async function saveGanttTask() {
+    const gs = state.gantt;
+    const form = gs.taskForm || {};
+    const fields = readGanttForm();
+    if (!fields.title) return toast('请填写任务标题', 'err');
+    if (!fields.start_date || !fields.end_date) return toast('请选择开始日期和结束日期', 'err');
+    if (fields.start_date > fields.end_date) return toast('开始日期不能晚于结束日期', 'err');
+    const progress = fields.progress === '' ? 0 : Number(fields.progress);
+    if (!isFinite(progress) || Math.round(progress) !== progress || progress < 0 || progress > 100) return toast('进度必须是 0-100 的整数', 'err');
+    const body = { title: fields.title, start_date: fields.start_date, end_date: fields.end_date, progress: progress, status: fields.status, note: fields.note };
+    try {
+      if (form.id) await api('/api/gantt/tasks/' + encodeURIComponent(form.id), { method: 'PUT', body: body });
+      else await api('/api/gantt/tasks', { method: 'POST', body: Object.assign({ project_id: gs.projectId }, body) });
+      gs.taskForm = null;
+      toast(form.id ? '甘特任务已更新' : '甘特任务已创建', 'ok');
+      await refreshAll('gantt');
+    } catch (e) {
+      toast('保存失败：' + e.message, 'err');
+    }
+  }
+
+  async function submitMeeting() {
+    const gs = state.gantt;
+    if (gs.submitting) return;
+    const md = gs.meetingDraft || {};
+    const text = String(md.text || '').trim();
+    if (!text) return toast('请先录入或导入会议纪要', 'err');
+    if (text.length > 30000) return toast('会议纪要不能超过 30000 个字符', 'err');
+    if (!gs.projectId) return toast('请先选择所属项目', 'err');
+    const ai = gs.ai || {};
+    if (!ai.available) return toast('AI 暂不可用：' + (ai.reason || '未配置可用模型'), 'err');
+    gs.submitting = true;
+    renderGantt();
+    let r = null, err = null;
+    try {
+      r = await api('/api/meetings', {
+        method: 'POST',
+        body: {
+          project_id: gs.projectId,
+          title: String(md.title || '').trim(),
+          meeting_date: md.date || todayStr(),
+          attendees: String(md.attendees || '').trim(),
+          text: text,
+          source_name: md.source || '手动录入'
+        }
+      });
+    } catch (e) { err = e; }
+    gs.submitting = false;
+    if (r) {
+      gs.meetingDraft = newMeetingDraft(gs.projectId);
+      try { localStorage.removeItem('pm_meet_draft'); } catch (e) { }
+      gs.openMeetingId = (r.record && r.record.id) || '';
+      if (gs.selection) delete gs.selection[gs.openMeetingId];
+      toast('提炼完成：' + (r.items || []).length + ' 条关键结论，' + (r.changes || []).length + ' 项甘特图变更建议', 'ok');
+    } else {
+      gs.openMeetingId = '';
+      toast('提炼失败：' + ((err && err.message) || '未知错误'), 'err');
+    }
+    await refreshAll('gantt');
+  }
+
+  async function retryMeeting(id, btn) {
+    const gs = state.gantt;
+    const ai = gs.ai || {};
+    if (!ai.available) return toast('AI 暂不可用：' + (ai.reason || '未配置可用模型'), 'err');
+    if (btn) { btn.disabled = true; btn.innerHTML = icon('clock', 14) + ' 重试中…'; }
+    let r = null, err = null;
+    try { r = await api('/api/meetings/' + encodeURIComponent(id) + '/retry', { method: 'POST', body: {} }); }
+    catch (e) { err = e; }
+    if (r) {
+      gs.openMeetingId = id;
+      toast('重试成功：' + (r.items || []).length + ' 条结论，' + (r.changes || []).length + ' 项变更建议', 'ok');
+    } else {
+      toast('重试失败：' + ((err && err.message) || '未知错误'), 'err');
+    }
+    await refreshAll('gantt');
+  }
+
+  async function applyMeetingChanges(mid) {
+    const gs = state.gantt;
+    if (gs.applying) return;
+    const rec = (gs.meetings || []).find(m => String(m.id) === String(mid));
+    if (!rec) return;
+    const pending = (rec.changes || []).filter(c => c.state !== 'applied');
+    const valid = pending.filter(c => c.target_exists !== false);
+    const sel = gs.selection && Array.isArray(gs.selection[mid]) ? gs.selection[mid] : null;
+    const ids = sel ? sel.filter(id => valid.some(c => String(c.id) === String(id))) : valid.map(c => String(c.id));
+    if (!ids.length) return toast('请至少勾选一项可应用的变更', 'err');
+    gs.applying = String(mid);
+    renderGantt();
+    let r = null, err = null;
+    try { r = await api('/api/meetings/' + encodeURIComponent(mid) + '/apply', { method: 'POST', body: { change_ids: ids } }); }
+    catch (e) { err = e; }
+    gs.applying = '';
+    if (r) {
+      if (gs.selection) delete gs.selection[mid];
+      gs.openMeetingId = String(mid);
+      toast('已应用到甘特图：' + num(r.applied) + ' 项变更，变更记录已写入', 'ok');
+    } else {
+      toast('应用失败：' + ((err && err.message) || '未知错误'), 'err');
+    }
+    await refreshAll('gantt');
+  }
+
+  function importMeetingFile(input) {
+    const file = input && input.files && input.files[0];
+    if (!file) return;
+    const name = String(file.name || '会议纪要');
+    const finish = (text) => {
+      text = String(text || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').trim();
+      if (!text) { toast('文件内容为空：' + name, 'err'); return; }
+      if (text.length > 30000) { toast('纪要内容超过 30000 个字符，请精简后再导入', 'err'); return; }
+      const gs = state.gantt;
+      const cur = (gs.meetingDraft && gs.meetingDraft.projectId === gs.projectId) ? gs.meetingDraft : newMeetingDraft(gs.projectId);
+      gs.meetingDraft = Object.assign({}, cur, {
+        projectId: gs.projectId,
+        text: text,
+        source: name,
+        title: String(cur.title || '').trim() || name.replace(/\.(md|markdown|txt)$/i, '')
+      });
+      saveMeetingDraft();
+      renderGantt();
+      toast('已导入 ' + name, 'ok');
+    };
+    if (typeof FileReader === 'undefined') {
+      if (file && typeof file.text === 'function') {
+        file.text().then(finish).catch(() => toast('读取文件失败：' + name, 'err'));
+        return;
+      }
+      return toast('当前环境不支持读取本地文件', 'err');
+    }
+    const reader = new FileReader();
+    reader.onload = () => finish(reader.result);
+    reader.onerror = () => toast('读取文件失败：' + name, 'err');
+    reader.readAsText(file, 'utf-8');
   }
 
   // ---------------- 渲染：用户反馈（v2.1） ----------------
@@ -5648,6 +6229,60 @@
         }, '确定删除');
         return;
       }
+      // 甘特图与会议纪要（v2.2）
+      const planTab = el('[data-plan-tab]');
+      if (planTab) { state.gantt.tab = planTab.getAttribute('data-plan-tab'); renderGantt(); return; }
+      if (el('#btnGanttAdd')) {
+        const now = new Date();
+        const end = new Date(now.getTime() + 7 * 86400000);
+        state.gantt.taskForm = { id: '', title: '', start_date: fmtDate(now), end_date: fmtDate(end), progress: 0, status: 'todo', note: '' };
+        state.gantt.tab = 'chart';
+        renderGantt();
+        return;
+      }
+      const gEdit = el('[data-gantt-edit]');
+      if (gEdit) {
+        const t = (state.gantt.tasks || []).find(x => String(x.id) === String(gEdit.getAttribute('data-gantt-edit')));
+        if (t) {
+          state.gantt.taskForm = { id: t.id, title: t.title || '', start_date: t.start_date || '', end_date: t.end_date || '', progress: num(t.progress), status: t.status || 'todo', note: t.note || '' };
+          state.gantt.tab = 'chart';
+          renderGantt();
+        }
+        return;
+      }
+      const gDel = el('[data-gantt-del]');
+      if (gDel) {
+        const t = (state.gantt.tasks || []).find(x => String(x.id) === String(gDel.getAttribute('data-gantt-del')));
+        if (!t) return;
+        confirmModal('删除甘特任务', '确定从甘特图删除任务「<b>' + esc(t.title) + '</b>」吗？<br><br>删除操作会写入变更记录；已应用的会议纪要关联记录仍会保留。', async () => {
+          try {
+            await api('/api/gantt/tasks/' + encodeURIComponent(t.id), { method: 'DELETE' });
+            state.gantt.taskForm = null;
+            toast('甘特任务已删除', 'ok');
+            refreshAll('gantt');
+          } catch (err) { toast('删除失败：' + err.message, 'err'); }
+        }, '确定删除');
+        return;
+      }
+      if (el('#btnGanttCancel')) { state.gantt.taskForm = null; renderGantt(); return; }
+      if (el('#btnGanttSave')) { saveGanttTask(); return; }
+      if (el('#btnMeetImport')) {
+        const inp = $('#meetFile');
+        if (inp && typeof inp.click === 'function') inp.click();
+        return;
+      }
+      if (el('#btnMeetSubmit')) { submitMeeting(); return; }
+      const mRetry = el('[data-meet-retry]');
+      if (mRetry) { retryMeeting(mRetry.getAttribute('data-meet-retry'), mRetry); return; }
+      const mApply = el('[data-meet-apply]');
+      if (mApply) { applyMeetingChanges(mApply.getAttribute('data-meet-apply')); return; }
+      const gotoMeet = el('[data-plan-goto-meeting]');
+      if (gotoMeet) {
+        state.gantt.tab = 'meetings';
+        state.gantt.openMeetingId = gotoMeet.getAttribute('data-plan-goto-meeting') || '';
+        renderGantt();
+        return;
+      }
       // 目标队列：添加功能 / AI 评估 / 卡片操作 / 复制开发提示词
       if (el('#btnQueueAdd')) {
         const title = $('#qNewTitle') ? $('#qNewTitle').value : '';
@@ -5874,6 +6509,21 @@
         if (cnt) cnt.textContent = e.target.value.length + ' / 8000';
         return;
       }
+      if (id === 'meetText' || id === 'meetTitle' || id === 'meetDate' || id === 'meetAttendees') {
+        const gs = state.gantt;
+        const md = (gs.meetingDraft && gs.meetingDraft.projectId === gs.projectId) ? gs.meetingDraft : (gs.meetingDraft = newMeetingDraft(gs.projectId));
+        if (id === 'meetText') {
+          md.text = e.target.value;
+          const cnt = $('#meetCount');
+          if (cnt) cnt.textContent = e.target.value.length + ' / 30000';
+          reportDshHold();
+        }
+        if (id === 'meetTitle') md.title = e.target.value;
+        if (id === 'meetDate') md.date = e.target.value;
+        if (id === 'meetAttendees') md.attendees = e.target.value;
+        saveMeetingDraft();
+        return;
+      }
       if (id === 'fbContent') {
         state.feedback.draft = e.target.value;
         const fbCnt = $('#fbCount');
@@ -5956,6 +6606,35 @@
         return;
       }
       if (id === 'insHint') state.inspiration.hint = e.target.value;
+      if (id === 'planProject') {
+        state.gantt.projectId = e.target.value;
+        rememberHotProject(e.target.value);
+        state.gantt.taskForm = null;
+        state.gantt.openMeetingId = '';
+        state.gantt.selection = {};
+        state.gantt.meetingDraft = newMeetingDraft(e.target.value);
+        try { localStorage.removeItem('pm_meet_draft'); } catch (err) { }
+        refreshAll('gantt');
+        return;
+      }
+      if (id === 'meetFile') { importMeetingFile(e.target); return; }
+      const meetChk = e.target && e.target.getAttribute ? e.target.getAttribute('data-meet-change') : '';
+      if (meetChk) {
+        const mid = e.target.getAttribute('data-meet-id') || '';
+        const gs = state.gantt;
+        const rec = (gs.meetings || []).find(m => String(m.id) === String(mid));
+        if (rec) {
+          const valid = (rec.changes || []).filter(c => c.state !== 'applied' && c.target_exists !== false);
+          const cur = Array.isArray(gs.selection && gs.selection[mid]) ? gs.selection[mid].slice() : valid.map(c => String(c.id));
+          const idx = cur.indexOf(String(meetChk));
+          if (e.target.checked === false) { if (idx >= 0) cur.splice(idx, 1); }
+          else if (idx < 0) cur.push(String(meetChk));
+          gs.selection = gs.selection || {};
+          gs.selection[mid] = cur;
+          renderGantt();
+        }
+        return;
+      }
       if (id === 'insProject') { state.inspiration.projectId = e.target.value; state.inspiration.selected = []; rememberHotProject(e.target.value); renderInspiration(); }
       if (id === 'insShowArchived') { state.inspiration.showArchived = !!e.target.checked; renderInspiration(); }
     });
@@ -6061,6 +6740,10 @@
     // 恢复上次未提交的灵感草稿（抽屉隐藏 / 重新加载后，已输入的文字还在）
     const savedInspDraft = readInspirationDraft();
     if (savedInspDraft) state.inspiration.draft = savedInspDraft;
+    // 恢复会议纪要未提交草稿（含导入的文件名与会议信息）
+    const savedMeetDraft = readMeetingDraft();
+    if (savedMeetDraft) state.gantt.meetingDraft = Object.assign(newMeetingDraft(savedMeetDraft.projectId || ''), savedMeetDraft);
+    if (!state.gantt.meetingDraft.date) state.gantt.meetingDraft.date = todayStr();
 
     // 热点项目：同源 localStorage 先还原（bootstrap 回来后若没有，再用服务端 settings.hot_project_id）
     state.hotProjectId = readHotProject();
@@ -6157,8 +6840,10 @@
     if (!dshBridgeNested()) return;
     const ta = document.getElementById('insText');
     const fbTa = document.getElementById('fbContent');
+    const meetTa = document.getElementById('meetText');
     const text = (ta ? String(ta.value || '') : String((state.inspiration && state.inspiration.draft) || '')) +
-      (fbTa ? String(fbTa.value || '') : String((state.feedback && state.feedback.draft) || ''));
+      (fbTa ? String(fbTa.value || '') : String((state.feedback && state.feedback.draft) || '')) +
+      (meetTa ? String(meetTa.value || '') : String((state.gantt && state.gantt.meetingDraft && state.gantt.meetingDraft.text) || ''));
     const hold = {
       focus: typeof document.hasFocus === 'function' ? !!document.hasFocus() : false,
       pointer: !!dshPointerIn,

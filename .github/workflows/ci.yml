@@ -41,6 +41,8 @@ jobs:
         run: node tests/i18n-unit.js
       - name: Run inspiration unit tests
         run: node tests/inspiration-unit.js
+      - name: Run Gantt/meeting unit tests
+        run: node tests/gantt-unit.js
       - name: Run task archive tests
         run: node tests/task-archive-test.js
       - name: Run CloudBase feedback function tests

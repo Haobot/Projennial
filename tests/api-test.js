@@ -2408,6 +2408,364 @@ function section(t) { console.log(`\n── ${t} ──`); }
     }
   }
 
+  // 44 甘特图与会议纪要（v2.2）—— 独立实例 + 假 AI：手动编排 / 会议纪要提炼 / 确认后应用 / 追溯与回滚
+  section('44 甘特图与会议纪要（独立实例 + 假 AI）');
+  {
+    const gFs = require('fs');
+    const gOs = require('os');
+    const gTmp = gFs.mkdtempSync(PATH_MOD.join(gOs.tmpdir(), 'pm-gantt-api-'));
+    const { createServer: createGanttServer } = require('../server/server');
+    const gAiInfo = { available: true, channel: 'dsh', provider: 'deepseek', model: 'mock-gantt', label: 'DSH · deepseek / mock-gantt', reason: '' };
+    const gPrompts = [];
+    let gMode = null;
+    const gAi = {
+      channel: 'dsh',
+      info() { return Object.assign({}, gAiInfo); },
+      async generate(prompt) {
+        gPrompts.push(prompt);
+        const out = typeof gMode === 'function' ? await gMode(prompt) : gMode;
+        return Object.assign({ ok: true, text: '', output: '', error: '', channel: 'dsh', provider: 'deepseek', model: 'mock-gantt', durationMs: 1 }, out || {});
+      }
+    };
+    const gCont = (payload) => ({ ok: true, text: '\`\`\`json\n' + JSON.stringify(payload) + '\n\`\`\`', output: '' });
+    const gSrv = await createGanttServer({ baseDir: gTmp, port: 0, host: '127.0.0.1', noBrowser: true, quiet: true, inspirationAi: gAi });
+    const greq = (method, pth, body) => new Promise((resolve, reject) => {
+      const data = body ? Buffer.from(JSON.stringify(body)) : null;
+      const q = http.request({
+        host: '127.0.0.1', port: gSrv.port, path: pth, method,
+        headers: data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}
+      }, (res) => {
+        let d = '';
+        res.on('data', c => d += c);
+        res.on('end', () => {
+          let j = null;
+          try { j = JSON.parse(d); } catch (e) { j = { _raw: d.slice(0, 300) }; }
+          resolve({ status: res.statusCode, body: j });
+        });
+      });
+      q.on('error', reject);
+      if (data) q.write(data);
+      q.end();
+    });
+    try {
+      let r = await greq('GET', '/api/gantt?project_id=none');
+      check('甘特图初始为空', r.status === 200 && r.body.ok && Array.isArray(r.body.data.tasks) && r.body.data.tasks.length === 0 && r.body.data.changes.length === 0, JSON.stringify(r.body).slice(0, 200));
+      r = await greq('GET', '/api/meetings');
+      check('会议纪要列表返回 AI 信息且初始为空',
+        r.status === 200 && r.body.ok && r.body.data.records.length === 0 && r.body.data.ai.available === true && r.body.data.ai.model === 'mock-gantt',
+        JSON.stringify(r.body).slice(0, 200));
+
+      const gA = (await greq('POST', '/api/projects', { name: '甘特测试甲', folder_path: PROJ_WEB, priority: 'P1' })).body.data;
+      const gB = (await greq('POST', '/api/projects', { name: '甘特测试乙', folder_path: PROJ_WEB, priority: 'P1' })).body.data;
+      check('隔离实例创建两个测试项目', !!(gA && gA.id && gB && gB.id));
+
+      // 手动甘特任务 CRUD + 手动变更留痕
+      r = await greq('POST', '/api/gantt/tasks', { project_id: 'no-such-project', title: 'x', start_date: '2027-01-01', end_date: '2027-01-02' });
+      check('手动新增任务：项目不存在返回 404', r.status === 404 && r.body.ok === false, JSON.stringify(r.body).slice(0, 140));
+      r = await greq('POST', '/api/gantt/tasks', { project_id: gA.id, title: ' ', start_date: '2027-01-01', end_date: '2027-01-02' });
+      check('手动新增任务：缺标题返回 400', r.status === 400 && r.body.ok === false);
+      r = await greq('POST', '/api/gantt/tasks', { project_id: gA.id, title: '倒挂日期', start_date: '2027-01-05', end_date: '2027-01-01' });
+      check('手动新增任务：开始晚于结束返回 400', r.status === 400 && /开始日期不能晚于结束日期/.test(r.body.error || ''), JSON.stringify(r.body).slice(0, 140));
+      r = await greq('POST', '/api/gantt/tasks', { project_id: gA.id, title: '接口联调', start_date: '2027-01-04', end_date: '2027-01-08', progress: 20, status: 'doing', note: '初版' });
+      const gT1 = (r.body.data || {}).task || {};
+      check('手动新增任务成功并记录创建变更',
+        r.status === 200 && (r.body.data || {}).task && gT1.title === '接口联调' && gT1.project_id === gA.id && gT1.source === 'manual'
+        && r.body.data.change.action === 'create' && r.body.data.change.source === 'manual' && /新增任务「接口联调」/.test(r.body.data.change.summary || ''),
+        JSON.stringify(r.body).slice(0, 260));
+      r = await greq('POST', '/api/gantt/tasks', { project_id: gA.id, title: '性能压测', start_date: '2027-02-01', end_date: '2027-02-05' });
+      const gT2 = (r.body.data || {}).task || {};
+      check('手动新增第二个任务默认 todo/进度 0', !!gT2.id && gT2.status === 'todo' && String(gT2.progress) === '0', JSON.stringify(gT2));
+      r = await greq('POST', '/api/gantt/tasks', { project_id: gB.id, title: '乙项目任务', start_date: '2027-03-01', end_date: '2027-03-02' });
+      const gTB = (r.body.data || {}).task || {};
+      check('另一项目创建任务互不影响', !!gTB.id && gTB.project_id === gB.id);
+      r = await greq('GET', '/api/gantt?project_id=' + gA.id);
+      check('按项目查询甘特图只返回本项目任务与变更',
+        r.body.ok && r.body.data.tasks.length === 2 && r.body.data.tasks.every(t => t.project_id === gA.id)
+        && r.body.data.changes.length === 2 && r.body.data.changes.every(c => c.project_id === gA.id), JSON.stringify(r.body.data).slice(0, 200));
+
+      r = await greq('PUT', '/api/gantt/tasks/' + gT1.id, { progress: 50, end_date: '2027-01-12' });
+      const gT1b = (r.body.data || {}).task || {};
+      check('手动更新任务返回新值与前后摘要',
+        r.status === 200 && String(gT1b.progress) === '50' && gT1b.end_date === '2027-01-12'
+        && /结束日期 2027-01-08 → 2027-01-12/.test((r.body.data.change || {}).summary || '')
+        && /进度 20% → 50%/.test((r.body.data.change || {}).summary || ''), JSON.stringify(r.body.data || {}).slice(0, 260));
+      r = await greq('PUT', '/api/gantt/tasks/' + gT1.id, { progress: 100, end_date: '2026-12-31' });
+      check('手动更新：日期倒挂被拒绝', r.status === 400 && r.body.ok === false);
+      r = await greq('PUT', '/api/gantt/tasks/' + gT1.id, { progress: 500 });
+      check('手动更新：进度越界被拒绝', r.status === 400 && r.body.ok === false);
+      r = await greq('PUT', '/api/gantt/tasks/no-such-task', { progress: 10 });
+      check('更新不存在的甘特任务返回 404', r.status === 404 && r.body.ok === false);
+      r = await greq('DELETE', '/api/gantt/tasks/no-such-task');
+      check('删除不存在的甘特任务返回 404', r.status === 404 && r.body.ok === false);
+      r = await greq('PUT', '/api/gantt/tasks/' + gT1.id, { progress: 50, end_date: '2027-01-12' });
+      check('手动更新无字段变化时不追加变更记录', r.status === 200 && r.body.data.change === null, JSON.stringify(r.body).slice(0, 180));
+      r = await greq('GET', '/api/gantt?project_id=' + gA.id);
+      check('手动更新已写入变更日志（共 3 条）', r.body.data.changes.length === 3 && r.body.data.changes[0].action === 'update' && r.body.data.changes[0].source === 'manual', JSON.stringify(r.body.data.changes.map(c => c.action)));
+
+      // 会议纪要录入校验
+      r = await greq('POST', '/api/meetings', { project_id: '', text: 'x' });
+      check('会议纪要缺项目返回 400', r.status === 400 && r.body.ok === false);
+      r = await greq('POST', '/api/meetings', { project_id: 'missing-project', text: 'x' });
+      check('会议纪要项目不存在返回 404', r.status === 404 && r.body.ok === false);
+      r = await greq('POST', '/api/meetings', { project_id: gA.id, text: '   ' });
+      check('空会议纪要被拒绝', r.status === 400 && /不能为空/.test(r.body.error || ''));
+      r = await greq('POST', '/api/meetings', { project_id: gA.id, text: 'x'.repeat(30001) });
+      check('超长会议纪要被拒绝', r.status === 400 && /30000/.test(r.body.error || ''));
+      r = await greq('POST', '/api/meetings', { project_id: gA.id, text: 'x', meeting_date: '2027/01/05' });
+      check('会议日期格式非法被拒绝', r.status === 400 && /YYYY-MM-DD/.test(r.body.error || ''));
+      check('校验失败的会议纪要不会落库', (await greq('GET', '/api/meetings')).body.data.records.length === 0);
+
+      // 提炼：AI 输出 3 条结论 + 4 项变更（其中 1 项 no-op 被忽略）
+      const gMeetingRaw = '周会：接口联调顺延到 1 月 15 日，当前进度 60%；新增联调测试，1 月 18 日到 1 月 22 日；取消性能压测。';
+      gMode = () => gCont({
+        summary: '联调顺延一周，新增联调测试，取消性能压测',
+        conclusions: [
+          { kind: 'progress', title: '接口联调当前进度 60%', detail: '联调完成度提升到 60%', evidence: '当前进度 60%' },
+          { kind: 'plan_change', title: '联调顺延到 1 月 15 日', detail: '原 1 月 12 日结束改为 1 月 15 日', evidence: '接口联调顺延到 1 月 15 日' },
+          { kind: 'decision', title: '取消性能压测', detail: '会议决定取消原来的性能压测任务', evidence: '取消性能压测' }
+        ],
+        changes: [
+          { action: 'update', task_id: gT1.id, title: '', start_date: '', end_date: '2027-01-15', progress: 60, status: '', note: '', reason: '会议决定联调顺延', evidence: '顺延到 1 月 15 日' },
+          { action: 'update', task_id: gT1.id, title: '接口联调', start_date: '2027-01-04', end_date: '2027-01-12', progress: 50, status: 'doing', note: '', reason: '无变化项', evidence: '' },
+          { action: 'create', task_id: '', title: '联调测试', start_date: '2027-01-18', end_date: '2027-01-22', progress: '', status: '', note: '会议新增', reason: '新增测试阶段', evidence: '新增联调测试' },
+          { action: 'delete', task_id: gT2.id, title: '', start_date: '', end_date: '', progress: '', status: '', note: '', reason: '取消压测', evidence: '取消性能压测' }
+        ]
+      });
+      r = await greq('POST', '/api/meetings', {
+        project_id: gA.id, title: '第 12 次项目周会', meeting_date: '2027-01-05', attendees: '张三、李四', text: gMeetingRaw, source_name: '周会纪要.md'
+      });
+      const gM1 = ((r.body.data || {}).record) || {};
+      const gM1Items = (r.body.data || {}).items || [];
+      const gM1Changes = (r.body.data || {}).changes || [];
+      check('会议纪要提炼成功并保留原文/来源/模型',
+        r.status === 200 && r.body.ok && gM1.status === 'done' && gM1.raw_text === gMeetingRaw && gM1.title === '第 12 次项目周会'
+        && gM1.meeting_date === '2027-01-05' && gM1.attendees === '张三、李四' && gM1.source_name === '周会纪要.md'
+        && gM1.channel === 'dsh' && gM1.provider === 'deepseek' && gM1.model === 'mock-gantt',
+        JSON.stringify({ status: r.status, rec: gM1, err: r.body.error }).slice(0, 320));
+      check('提炼出 3 条关键结论（进展/计划变更/决策）并带原文依据',
+        gM1Items.length === 3 && gM1Items[0].kind === 'progress' && gM1Items[1].kind === 'plan_change' && gM1Items[2].kind === 'decision'
+        && gM1Items.every(it => it.meeting_id === gM1.id && it.project_id === gA.id && !!it.title && !!it.evidence), JSON.stringify(gM1Items).slice(0, 240));
+      check('生成 3 项变更建议（no-op 被忽略）且均待确认',
+        gM1Changes.length === 3 && gM1Changes.every(c => c.state === 'proposed') && gM1Changes.map(c => c.action).join(',') === 'update,create,delete',
+        JSON.stringify(gM1Changes.map(c => [c.action, c.state, c.title])));
+      check('提炼提示词带入会议原文、当前任务与规则',
+        gPrompts.length === 1 && gPrompts[0].includes(gMeetingRaw) && gPrompts[0].includes('task_id=' + gT1.id) && gPrompts[0].includes('task_id=' + gT2.id)
+        && gPrompts[0].includes('2027-01-05') && gPrompts[0].includes('Projennial · 年轮'),
+        (gPrompts[0] || '').slice(0, 120));
+      r = await greq('GET', '/api/gantt?project_id=' + gA.id);
+      const gTasksBeforeApply = r.body.data.tasks;
+      check('提炼后尚未改动甘特图，也未新增会议来源变更',
+        gTasksBeforeApply.length === 2 && gTasksBeforeApply.find(t => t.id === gT1.id).end_date === '2027-01-12'
+        && String(gTasksBeforeApply.find(t => t.id === gT1.id).progress) === '50' && !!gTasksBeforeApply.find(t => t.id === gT2.id)
+        && r.body.data.changes.length === 3, JSON.stringify(gTasksBeforeApply.map(t => [t.title, t.end_date, t.progress])));
+      r = await greq('GET', '/api/meetings?project_id=' + gA.id);
+      const gMView = (r.body.data.records || []).find(x => x.id === gM1.id);
+      check('会议列表按项目过滤并附带结论、变更与目标存在标记',
+        !!gMView && gMView.items.length === 3 && gMView.changes.length === 3
+        && gMView.changes.find(c => c.action === 'update').target_exists === true
+        && gMView.changes.find(c => c.action === 'create').target_exists === true, JSON.stringify(gMView && gMView.changes).slice(0, 240));
+      check('会议列表按其他项目过滤为空', (await greq('GET', '/api/meetings?project_id=' + gB.id)).body.data.records.length === 0);
+      check('会议列表按不存在项目过滤为空', (await greq('GET', '/api/meetings?project_id=no-such')).body.data.records.length === 0);
+
+      // 选择性应用：只应用 update；再重复应用应被 409 拦截
+      const cUpdate = gM1Changes.find(c => c.action === 'update');
+      const cCreate = gM1Changes.find(c => c.action === 'create');
+      const cDelete = gM1Changes.find(c => c.action === 'delete');
+      r = await greq('POST', '/api/meetings/' + gM1.id + '/apply', { change_ids: [] });
+      check('应用空 change_ids 被拒绝', r.status === 400 && r.body.ok === false);
+      r = await greq('POST', '/api/meetings/' + gM1.id + '/apply', { change_ids: ['not-exist'] });
+      check('应用不属于该会议的 change_id 被拒绝', r.status === 400 && r.body.ok === false);
+      r = await greq('POST', '/api/meetings/' + gM1.id + '/apply', { change_ids: [cUpdate.id] });
+      check('只应用选中的 update 变更成功', r.status === 200 && r.body.ok && r.body.data.applied === 1 && r.body.data.meeting.status === 'done', JSON.stringify(r.body).slice(0, 220));
+      r = await greq('GET', '/api/gantt?project_id=' + gA.id);
+      const gAfter1 = r.body.data.tasks;
+      const gLogAfter1 = r.body.data.changes;
+      check('甘特任务已按 update 更新结束日期与进度',
+        gAfter1.length === 2 && gAfter1.find(t => t.id === gT1.id).end_date === '2027-01-15'
+        && String(gAfter1.find(t => t.id === gT1.id).progress) === '60' && !!gAfter1.find(t => t.id === gT2.id),
+        JSON.stringify(gAfter1.map(t => [t.title, t.end_date, t.progress])));
+      const gTrace1 = gLogAfter1.find(c => c.meeting_id === gM1.id && c.change_id === cUpdate.id);
+      check('会议应用的变更写入审计（来源/会议/建议关联 + 前后快照）',
+        !!gTrace1 && gTrace1.source === 'meeting' && gTrace1.action === 'update' && gTrace1.task_id === gT1.id
+        && JSON.parse(gTrace1.before_json).end_date === '2027-01-12' && JSON.parse(gTrace1.before_json).progress === '50'
+        && JSON.parse(gTrace1.after_json).end_date === '2027-01-15' && JSON.parse(gTrace1.after_json).progress === '60'
+        && /结束日期 2027-01-12 → 2027-01-15/.test(gTrace1.summary || ''), JSON.stringify(gTrace1).slice(0, 300));
+      r = await greq('GET', '/api/meetings?project_id=' + gA.id);
+      const gMView2 = r.body.data.records.find(x => x.id === gM1.id);
+      const cUpdateView = gMView2.changes.find(c => c.id === cUpdate.id);
+      check('已应用的变更建议标记 applied 并记录应用时间与新任务 id',
+        cUpdateView.state === 'applied' && !!cUpdateView.applied_at && cUpdateView.result_task_id === gT1.id
+        && !!cUpdateView.before_json && !!cUpdateView.after_json, JSON.stringify(cUpdateView).slice(0, 240));
+      check('未选中的变更建议仍为 proposed', gMView2.changes.filter(c => c.id !== cUpdate.id).every(c => c.state === 'proposed'));
+      const gLogCount1 = gLogAfter1.length;
+      r = await greq('POST', '/api/meetings/' + gM1.id + '/apply', { change_ids: [cUpdate.id] });
+      check('重复应用同一条变更建议被 409 拦截', r.status === 409 && r.body.ok === false, JSON.stringify(r.body).slice(0, 180));
+      r = await greq('GET', '/api/gantt?project_id=' + gA.id);
+      check('重复应用不会新增审计记录', r.body.data.changes.length === gLogCount1 && r.body.data.changes.filter(c => c.meeting_id === gM1.id).length === 1);
+
+      // 应用剩余 create + delete
+      r = await greq('POST', '/api/meetings/' + gM1.id + '/apply', {});
+      check('应用剩余变更后会议状态变为 applied', r.status === 200 && r.body.ok && r.body.data.applied === 2 && r.body.data.meeting.status === 'applied' && !!r.body.data.meeting.applied_at, JSON.stringify(r.body).slice(0, 240));
+      r = await greq('GET', '/api/gantt?project_id=' + gA.id);
+      const gAfterAll = r.body.data.tasks;
+      const gLogAll = r.body.data.changes;
+      const gCreated = gAfterAll.find(t => t.title === '联调测试');
+      check('create 变更新增任务并标记来源会议',
+        !!gCreated && gCreated.start_date === '2027-01-18' && gCreated.end_date === '2027-01-22' && gCreated.source === 'meeting'
+        && gCreated.source_meeting_id === gM1.id && gCreated.status === 'todo' && String(gCreated.progress) === '0'
+        && gAfterAll.length === 2 && !gAfterAll.some(t => t.id === gT2.id), JSON.stringify(gAfterAll.map(t => [t.title, t.source]))); 
+      check('create/delete 均写入会议来源审计与前后快照',
+        gLogAll.filter(c => c.meeting_id === gM1.id).length === 3
+        && (() => {
+          const cr = gLogAll.find(c => c.meeting_id === gM1.id && c.change_id === cCreate.id);
+          const dl = gLogAll.find(c => c.meeting_id === gM1.id && c.change_id === cDelete.id);
+          return !!cr && cr.action === 'create' && cr.after_json.includes('联调测试') && cr.before_json === ''
+            && !!dl && dl.action === 'delete' && JSON.parse(dl.before_json).title === '性能压测' && dl.after_json === '';
+        })(), JSON.stringify(gLogAll.filter(c => c.meeting_id === gM1.id).map(c => [c.action, c.summary])));
+      r = await greq('POST', '/api/meetings/' + gM1.id + '/apply', {});
+      check('全部应用后再次应用返回 409', r.status === 409 && r.body.ok === false);
+
+      // 目标已删除时的应用拦截（全有或全无）
+      gMode = () => gCont({
+        summary: '再次顺延联调',
+        conclusions: [{ kind: 'plan_change', title: '联调再顺延', detail: '结束日期改到 1 月 20 日', evidence: '再顺延' }],
+        changes: [{ action: 'update', task_id: gT1.id, title: '', start_date: '', end_date: '2027-01-20', progress: '', status: '', note: '', reason: '再顺延', evidence: '再顺延' }]
+      });
+      r = await greq('POST', '/api/meetings', { project_id: gA.id, title: '第 13 次周会', meeting_date: '2027-01-12', text: '联调再顺延到 1 月 20 日。' });
+      const gM2 = r.body.data.record;
+      const gC2 = r.body.data.changes[0];
+      r = await greq('DELETE', '/api/gantt/tasks/' + gT1.id);
+      check('删除甘特任务成功并写入手动审计', r.status === 200 && r.body.data.deleted === 1 && r.body.data.change.action === 'delete' && r.body.data.change.source === 'manual');
+      const gLogBeforeFail = (await greq('GET', '/api/gantt?project_id=' + gA.id)).body.data.changes.length;
+      r = await greq('POST', '/api/meetings/' + gM2.id + '/apply', { change_ids: [gC2.id] });
+      check('目标甘特任务已删除时应用被 409 拦截且不半途落库', r.status === 409 && r.body.ok === false && /甘特任务已不存在/.test(r.body.error || ''), JSON.stringify(r.body).slice(0, 180));
+      r = await greq('GET', '/api/gantt?project_id=' + gA.id);
+      const gM2View = (await greq('GET', '/api/meetings?project_id=' + gA.id)).body.data.records.find(m => m.id === gM2.id);
+      check('应用失败后审计日志与待确认状态均未改变',
+        r.body.data.changes.length === gLogBeforeFail && gM2View.status === 'done'
+        && gM2View.changes.find(c => c.id === gC2.id).state === 'proposed'
+        && gM2View.changes.find(c => c.id === gC2.id).target_exists === false,
+        JSON.stringify({ log: r.body.data.changes.length, before: gLogBeforeFail, st: gM2View && gM2View.changes }));
+
+      // AI 无效输出 / 调用失败 / 重试 / 不可用
+      const gMemBeforeBad = (await greq('GET', '/api/meetings?project_id=' + gA.id)).body.data.records.length;
+      const gTasksBeforeBad = (await greq('GET', '/api/gantt?project_id=' + gA.id)).body.data.tasks.length;
+      gMode = () => gCont({ summary: '坏结果', conclusions: [{ kind: 'progress', title: '合法项', detail: 'x', evidence: '' }], changes: [{ action: 'update', task_id: 'ghost-task', title: '', start_date: '', end_date: '2027-01-01', progress: '', status: '', note: '', reason: '', evidence: '' }] });
+      const gBadText = '这条纪要引用了不存在的甘特任务';
+      r = await greq('POST', '/api/meetings', { project_id: gA.id, title: '坏结果会议', meeting_date: '2027-01-13', text: gBadText });
+      check('AI 变更引用不存在的任务 → 422 整次失败', r.status === 422 && r.body.ok === false && /甘特任务不存在/.test(r.body.error || ''), JSON.stringify(r.body).slice(0, 200));
+      const gAllAfterBad = (await greq('GET', '/api/meetings?project_id=' + gA.id)).body.data.records;
+      check('无效结果不产生半成品结论或变更，也不改甘特图',
+        gAllAfterBad.length === gMemBeforeBad + 1
+        && (await greq('GET', '/api/gantt?project_id=' + gA.id)).body.data.tasks.length === gTasksBeforeBad
+        && (() => {
+          const badRec = gAllAfterBad.find(x => x.raw_text === gBadText);
+          return !!badRec && badRec.status === 'failed' && badRec.items.length === 0 && badRec.changes.length === 0
+            && badRec.raw_output.includes('ghost-task') && /甘特任务不存在/.test(badRec.error || '');
+        })(), JSON.stringify(gAllAfterBad.find(x => x.raw_text === gBadText)).slice(0, 240));
+
+      gMode = { ok: true, text: '不是 JSON 的模型输出', output: '', provider: 'deepseek', model: 'mock-gantt' };
+      r = await greq('POST', '/api/meetings', { project_id: gA.id, text: '非 JSON 输出' });
+      check('AI 输出非 JSON → 422 且记录 failed', r.status === 422 && r.body.ok === false && /不是 JSON 对象/.test(r.body.error || ''), JSON.stringify(r.body).slice(0, 180));
+
+      gMode = { ok: false, error: '模拟模型故障', text: '', output: '' };
+      const gFailText = '模型故障时纪要原文不能丢';
+      r = await greq('POST', '/api/meetings', { project_id: gA.id, title: '故障会议', meeting_date: '2027-01-14', text: gFailText });
+      check('AI 调用失败 → 502 且记录 failed', r.status === 502 && r.body.ok === false && /模拟模型故障/.test(r.body.error || ''), JSON.stringify(r.body).slice(0, 180));
+      let gFailRec = (await greq('GET', '/api/meetings?project_id=' + gA.id)).body.data.records.find(x => x.raw_text === gFailText);
+      check('模型失败记录保留原文与错误，无半成品',
+        !!gFailRec && gFailRec.status === 'failed' && gFailRec.error.includes('模拟模型故障') && gFailRec.items.length === 0 && gFailRec.changes.length === 0,
+        JSON.stringify(gFailRec).slice(0, 220));
+      r = await greq('POST', '/api/meetings/' + gFailRec.id + '/apply', {});
+      check('失败记录不允许直接应用变更', r.status === 409 && r.body.ok === false);
+      gMode = () => gCont({ summary: '重试提炼成功', conclusions: [{ kind: 'risk', title: '重试后识别出风险', detail: '压测资源未就绪', evidence: '纪要原文' }], changes: [] });
+      r = await greq('POST', '/api/meetings/' + gFailRec.id + '/retry', {});
+      check('失败记录重试成功 → done 并写入结论',
+        r.status === 200 && r.body.ok && r.body.data.record.status === 'done' && r.body.data.items.length === 1 && r.body.data.changes.length === 0,
+        JSON.stringify(r.body).slice(0, 240));
+      r = await greq('POST', '/api/meetings/' + gFailRec.id + '/retry', {});
+      check('已成功记录再次重试被 409 拒绝', r.status === 409 && r.body.ok === false);
+      r = await greq('POST', '/api/meetings/' + gFailRec.id + '/apply', {});
+      check('无变更建议的纪要应用返回 409', r.status === 409 && r.body.ok === false);
+
+      const gInfoSaved = Object.assign({}, gAiInfo);
+      gAiInfo.available = false;
+      gAiInfo.reason = '模拟 AI 不可用';
+      const gMeetBeforeUnavailable = (await greq('GET', '/api/meetings?project_id=' + gA.id)).body.data.records.length;
+      r = await greq('POST', '/api/meetings', { project_id: gA.id, text: 'AI 不可用时不应产生纪要记录' });
+      check('AI 不可用 → 503 且不产生新记录',
+        r.status === 503 && r.body.ok === false && /模拟 AI 不可用/.test(r.body.error || '')
+        && (await greq('GET', '/api/meetings?project_id=' + gA.id)).body.data.records.length === gMeetBeforeUnavailable,
+        JSON.stringify(r.body).slice(0, 180));
+      gAiInfo.available = true;
+      gAiInfo.reason = '';
+
+      // 导出 / 导入
+      r = await greq('GET', '/api/export');
+      const gExp = r.body.data || {};
+      check('导出包含 5 张甘特图/会议纪要表且数据完整',
+        Array.isArray(gExp.gantt_tasks) && gExp.gantt_tasks.length >= 1
+        && Array.isArray(gExp.gantt_changes) && gExp.gantt_changes.some(c => c.meeting_id === gM1.id)
+        && Array.isArray(gExp.meetings) && gExp.meetings.some(m => m.id === gM1.id)
+        && Array.isArray(gExp.meeting_items) && gExp.meeting_items.some(i => i.meeting_id === gM1.id)
+        && Array.isArray(gExp.meeting_changes) && gExp.meeting_changes.some(c => c.meeting_id === gM1.id),
+        Object.keys(gExp).filter(k => /gantt|meeting/.test(k)).join(','));
+      const gNow = '2027-01-15 12:00:00';
+      const gImp = {
+        gantt_tasks: [{ id: 'imp-gantt-task-1', project_id: gA.id, title: '导入甘特任务', start_date: '2027-04-01', end_date: '2027-04-02', progress: '0', status: 'todo', note: '', source: 'manual', source_meeting_id: '', sort_order: 9, created_at: gNow, updated_at: gNow }],
+        gantt_changes: [{ id: 'imp-gantt-chg-1', project_id: gA.id, task_id: 'imp-gantt-task-1', task_title: '导入甘特任务', source: 'manual', meeting_id: '', change_id: '', action: 'create', before_json: '', after_json: '{}', summary: '新增任务「导入甘特任务」', created_at: gNow }],
+        meetings: [{ id: 'imp-meeting-1', project_id: gA.id, title: '导入会议', meeting_date: '2027-01-15', attendees: '', source_name: '手动录入', raw_text: '导入纪要原文', status: 'done', summary: '导入摘要', raw_output: '', channel: 'dsh', provider: '', model: '', error: '', applied_at: '', created_at: gNow, updated_at: gNow }],
+        meeting_items: [{ id: 'imp-meeting-item-1', meeting_id: 'imp-meeting-1', project_id: gA.id, kind: 'progress', title: '导入结论', detail: '导入结论说明', evidence: '导入纪要原文', created_at: gNow }],
+        meeting_changes: [{ id: 'imp-meeting-chg-1', meeting_id: 'imp-meeting-1', project_id: gA.id, action: 'create', task_id: '', title: '导入建议', start_date: '2027-04-05', end_date: '2027-04-06', progress: '0', status: 'todo', note: '', reason: '导入', evidence: '', state: 'proposed', applied_at: '', result_task_id: '', before_json: '', after_json: '', created_at: gNow, updated_at: gNow }]
+      };
+      r = await greq('POST', '/api/import', gImp);
+      check('导入追加 5 张表并返回导入条数', r.status === 200 && r.body.ok && r.body.data.imported === 5, JSON.stringify(r.body).slice(0, 160));
+      r = await greq('GET', '/api/gantt?project_id=' + gA.id);
+      const gImpView = (await greq('GET', '/api/meetings?project_id=' + gA.id)).body.data.records.find(x => x.id === 'imp-meeting-1');
+      check('导入后 API 可读到甘特任务、审计与会议纪要',
+        r.body.data.tasks.some(t => t.id === 'imp-gantt-task-1')
+        && r.body.data.changes.some(c => c.id === 'imp-gantt-chg-1')
+        && !!gImpView && gImpView.items.length === 1 && gImpView.changes.length === 1,
+        JSON.stringify(gImpView).slice(0, 220));
+
+      // 删除项目：级联清理甘特图/会议提炼明细，保留会议原始记录（与灵感一致）
+      const gC = (await greq('POST', '/api/projects', { name: '甘特测试丙', folder_path: PROJ_WEB, priority: 'P1' })).body.data;
+      r = await greq('POST', '/api/gantt/tasks', { project_id: gC.id, title: '丙项目任务', start_date: '2027-05-01', end_date: '2027-05-02' });
+      const gCTask = r.body.data.task;
+      gMode = () => gCont({
+        summary: '丙项目会议',
+        conclusions: [{ kind: 'progress', title: '丙项目进展', detail: 'x', evidence: '丙项目' }],
+        changes: [{ action: 'update', task_id: gCTask.id, title: '', start_date: '', end_date: '2027-05-03', progress: '', status: '', note: '', reason: '顺延', evidence: '丙项目' }]
+      });
+      r = await greq('POST', '/api/meetings', { project_id: gC.id, title: '丙项目会议', meeting_date: '2027-05-01', text: '丙项目会议纪要：任务顺延一天。' });
+      const gCMeet = r.body.data.record;
+      r = await greq('DELETE', '/api/projects/' + gC.id);
+      check('删除项目成功', r.status === 200 && r.body.ok);
+      const gAllTasks = (await greq('GET', '/api/gantt')).body.data.tasks;
+      const gAllChanges = (await greq('GET', '/api/gantt')).body.data.changes;
+      const gAllMeetings = (await greq('GET', '/api/meetings')).body.data.records;
+      const gCView = gAllMeetings.find(m => m.id === gCMeet.id);
+      check('删除项目级联清理其甘特任务/变更审计/会议明细，但保留会议原文记录',
+        !gAllTasks.some(t => t.project_id === gC.id) && !gAllChanges.some(c => c.project_id === gC.id)
+        && !!gCView && gCView.items.length === 0 && gCView.changes.length === 0 && gCView.raw_text.includes('丙项目会议纪要')
+        && gCView.project_name === '(项目已删除)',
+        JSON.stringify(gCView).slice(0, 220));
+
+      // 重启收尾遗留的 analyzing 记录
+      await gSrv.app.store.append('meetings', [{
+        id: 'stale-meeting-1', project_id: gA.id, title: '中断的会议', meeting_date: '2027-06-01', attendees: '', source_name: '手动录入',
+        raw_text: '中断会议纪要', status: 'analyzing', summary: '', raw_output: '', channel: 'dsh', provider: '', model: '', error: '', applied_at: '', created_at: gNow, updated_at: gNow
+      }]);
+      const gApi = require('../server/routes/api');
+      const gRecovered = await gApi.recoverStaleMeetings(gSrv.app.store);
+      const gStaleAfter = (await gSrv.app.store.read('meetings')).find(m => m.id === 'stale-meeting-1');
+      check('服务启动收尾：中断的 analyzing 记录标记 failed 并可重试', gRecovered === 1 && gStaleAfter.status === 'failed' && /可重试/.test(gStaleAfter.error || ''), JSON.stringify(gStaleAfter).slice(0, 200));
+    } finally {
+      await gSrv.close();
+      try { gFs.rmSync(gTmp, { recursive: true, force: true }); } catch (e) { }
+    }
+  }
+
   // 汇总
   console.log(`通过 ${pass} 项，失败 ${fail} 项`);
   if (failures.length) {

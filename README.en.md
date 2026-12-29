@@ -304,7 +304,11 @@ Prerequisites: a running Projennial instance and Node.js ≥ 18 on PATH. Install
 - **Developer feedback admin console**: public web page **`https://projennial-backend-247789-8-1329978361.sh.run.tcloudbase.com/admin`** (independent of the local service and not part of the user UI). Normal user feedback pages and navigation have no link to it; without a token the page only shows a developer login form. The admin token is the CloudRun env `FEEDBACK_ADMIN_TOKEN` (developer’s local note: gitignored `config.local.json` → `feedback.adminToken`) and is kept only in this tab’s sessionStorage after login. It offers status stats, search/filter, a detail drawer for status/priority/tags/internal notes, bulk actions and CSV export.
 
 
-### 11. Long-Term Roadmap (Not Implemented in This Release)
+### 11. Gantt Chart & Meeting Minutes (v2.2)
+- **Meeting minutes → dynamic Gantt updates (v2.2)**: the “Meeting minutes” tab on the same Gantt page lets you enter or import `.md / .markdown / .txt` minutes (title, date, attendees, source file) and calls the current AI backend (DSH default model / API / CLI) to extract a `summary`, four kinds of key conclusions (`progress` / `plan_change` / `decision` / `risk`, each with a quote from the minutes as evidence) and proposed Gantt changes (`create` / `update` / `delete`, with dates, progress, status, reason and evidence). AI never edits data directly: tick the proposals you want and click “Apply selected changes”; re-applying is rejected with 409, and if any target task is missing the whole batch is rejected without partial writes.
+- **Traceable updates**: each proposal records `proposed → applied`, applied time and before/after snapshots; every manual or meeting-driven Gantt change writes an audit row in `gantt_changes` (source, meeting / proposal id, task title, action, before/after JSON snapshots and a readable summary). The “Change log” tab shows before/after comparisons, expandable snapshots and links back to the meeting; failed extractions can be retried, and stale `analyzing` records are recovered on restart. New tables `gantt_tasks.csv`, `gantt_changes.csv`, `meetings.csv`, `meeting_items.csv`, `meeting_changes.csv` are included in export/import and the project-deletion cascade (meeting raw records are kept, like inspirations).
+
+### 12. Long-Term Roadmap (Not Implemented in This Release)
 Task complexity evaluation + model orchestration (strong models for design, cheap models for coding) → see `docs/05-远期规划-模型编排.md`.
 
 ---
@@ -355,6 +359,11 @@ Task complexity evaluation + model orchestration (strong models for design, chea
 | `inspirations.csv` | Inspiration capture records (original text, status, summary, AI model and error) |
 | `inspiration_items.csv` | Inspiration classification items (Bug / ToDo / note, project, rationale, target id) |
 | `project_notes.csv` | Project notes (title, body, source inspiration) |
+| `gantt_tasks.csv` | Gantt tasks (start/end dates, progress, status, source meeting) |
+| `gantt_changes.csv` | Gantt change audit (source, meeting / proposal id, before/after JSON snapshots, summary) |
+| `meetings.csv` | Meeting minutes (project, title, date, attendees, source file, raw text, extraction status / summary / model) |
+| `meeting_items.csv` | Key meeting conclusions (progress / plan_change / decision / risk + evidence) |
+| `meeting_changes.csv` | Proposed Gantt changes (action, fields, proposed/applied state, before/after snapshots) |
 | `feedback.csv` | User feedback (content, source, submission time) |
 | `settings.csv` | Application settings (key-value table) |
 

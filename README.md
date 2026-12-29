@@ -304,7 +304,12 @@ localStorage。地址 `/pm/` 仍可直接访问。
 - **开发者反馈管理台**：公网网页 **`https://projennial-backend-247789-8-1329978361.sh.run.tcloudbase.com/admin`**（不依赖本地服务、不属于用户界面）。普通用户的反馈页和侧栏没有任何入口；页面未登录只显示开发者登录框。管理口令是云托管环境变量 `FEEDBACK_ADMIN_TOKEN` 的值（开发者本地笔记：gitignored 的 `config.local.json` → `feedback.adminToken`），登录后仅存当前标签页的 sessionStorage。功能：状态统计、全文搜索与筛选、详情抽屉编辑状态/优先级/标签/内部备注、批量操作、CSV 导出。
 
 
-### 11. 远期规划（本期未实现）
+### 11. 甘特图与会议纪要（v2.2）
+- **会议纪要提炼并动态调整甘特图（v2.2）**：同一「甘特图」页的「会议纪要」页签可录入或导入 `.md / .markdown / .txt` 会议纪要（标题、日期、参会人、来源文件名），调用当前 AI 后端（DSH 默认模型 / API / CLI）提炼 `summary`、四类关键结论（进展 `progress` / 计划变更 `plan_change` / 决策 `decision` / 风险 `risk`，每条附纪要原文依据）与甘特图变更建议（`create` / `update` / `delete`，含起止日期、进度、状态、原因与依据）。AI 只提建议、不改数据；用户在纪要卡片中逐项勾选并点「应用所选变更」后才写入甘特图，重复应用被 409 拦截，任一目标失效整批不落库。
+- **变更可追溯**：每条变更建议保留 `proposed → applied` 状态、应用时间与前后快照；每次手动或会议驱动的甘特图改动都写入 `gantt_changes` 审计（来源、会议 / 建议 id、任务标题、动作、前后 JSON 快照与可读摘要）。「变更记录」页签可按项目查看前后对比、展开快照，并跳回对应会议纪要；会议失败可重试，服务重启自动收尾中断的 `analyzing` 记录。
+- 新表：`gantt_tasks.csv`（甘特任务）、`gantt_changes.csv`（变更审计）、`meetings.csv`（会议纪要原文与提炼状态）、`meeting_items.csv`（关键结论）、`meeting_changes.csv`（变更建议与前后快照）；纳入删除项目级联（保留会议原文记录，与灵感一致）与导出 / 导入。纯逻辑在 `server/lib/gantt.js`，路由 `GET /api/gantt`、`POST/PUT/DELETE /api/gantt/tasks*`、`GET/POST /api/meetings`、`POST /api/meetings/:id/retry|apply`。测试：`npm run test:gantt`（72 项）、`tests/api-test.js` 第 44 节（65 项）、`tests/web-smoke.js` 第 17 节（21 项）。
+
+### 12. 远期规划（本期未实现）
 任务复杂度评估 + 模型编排（方案设计用强模型、编码用便宜模型）→ 见 `docs/05-远期规划-模型编排.md`。
 
 ---
@@ -355,6 +360,11 @@ localStorage。地址 `/pm/` 仍可直接访问。
 | `inspirations.csv` | 灵感捕捉记录（原文、状态、摘要、AI 模型与错误） |
 | `inspiration_items.csv` | 灵感归类条目（Bug / ToDo / 备注、项目、理由、目标 id） |
 | `project_notes.csv` | 项目备注（标题、正文、来源灵感） |
+| `gantt_tasks.csv` | 甘特图任务（起止日期、进度、状态、来源会议） |
+| `gantt_changes.csv` | 甘特图变更审计（来源、会议 / 建议 id、前后 JSON 快照、摘要） |
+| `meetings.csv` | 会议纪要（项目、标题、日期、参会人、来源文件、原文、提炼状态 / 摘要 / 模型） |
+| `meeting_items.csv` | 会议纪要关键结论（进展 / 计划变更 / 决策 / 风险 + 原文依据） |
+| `meeting_changes.csv` | 会议纪要变更建议（动作、字段、状态 proposed/applied、前后快照） |
 | `feedback.csv` | 用户反馈（正文、来源、提交时间） |
 | `settings.csv` | 应用设置（键值表） |
 
@@ -371,7 +381,7 @@ Projennial/
 │   └── build/       打包用图标（Windows：icon.ico + tray.ico；macOS：icon.icns + trayTemplate*.png + entitlements.mac.plist）
 ├── server/          本地服务（零依赖 Node）
 │   ├── server.js    入口：CLI 与可嵌入 createServer() 双模式
-│   └── lib/         csv / store / scanner / discover / git / prompt / dispatcher / scheduler / architect / queueEval / analyzer / rulesync / memory / inspiration
+│   └── lib/         csv / store / scanner / discover / git / prompt / dispatcher / scheduler / architect / queueEval / analyzer / rulesync / memory / inspiration / gantt
 ├── web/             前端（index.html + theme.css + app.js）
 │   ├── icon.svg / icon-192.png / icon-512.png / icon-maskable-512.png / favicon.ico / apple-touch-icon.png
 │   └── theme.css    液态玻璃设计系统 + 7 套主题（含年轮品牌主题）
@@ -499,6 +509,9 @@ node tests/api-test.js 8787
 # 灵感归类纯逻辑 + DSH AI 桥单元测试 —— 不需要运行实例、不消耗模型额度
 npm run test:inspiration
 
+# 甘特图任务校验 / 会议纪要提炼与变更应用纯逻辑单元测试 —— 无需实例、不消耗模型额度
+npm run test:gantt
+
 # 桌面嵌入契约 —— 自带隔离实例（port:0 + 独立数据目录），可直接跑
 node tests/desktop-embed.js
 
@@ -519,7 +532,7 @@ node tests/memory-smoke.js
 npm run test:copy-prompt
 ```
 
-`api-test.js` 共 40 节：健康检查、启动引导、设置读写、项目 CRUD、路径校验、扫描引擎、提交检索、并发去重、任务与提示词、派发执行、夜间调度、总览仪表盘、数据导出、清理、异常路径、AI Harness 探测、Harness 选用、会话 ID、端到端回写、目录扫描导入、扫描结论生成、系统目录选择器、扫描器排除规则、调度器失败上报、目标队列、项目分析、规则同步纯函数、规则同步端到端（沙箱 HOME，不触碰真实 `~/.claude` `~/.codebuddy` `~/.zcode`）、记忆盘点（只读总览/扫描/详情/404/cap）、记忆库（CRUD/纳管/项目视角/导出）、记忆分发（预览/确认写入/漂移检测/来源缓存）、建议决策与移除分发、体检趋势与规则库桥接、灵感捕捉（隔离实例 + 注入假 DSH AI）。
+`api-test.js` 共 44 节：健康检查、启动引导、设置读写、项目 CRUD、路径校验、扫描引擎、提交检索、并发去重、任务与提示词、派发执行、夜间调度、总览仪表盘、数据导出、清理、异常路径、AI Harness 探测、Harness 选用、会话 ID、端到端回写、目录扫描导入、扫描结论生成、系统目录选择器、扫描器排除规则、调度器失败上报、目标队列、项目分析、规则同步纯函数、规则同步端到端（沙箱 HOME，不触碰真实 `~/.claude` `~/.codebuddy` `~/.zcode`）、记忆盘点（只读总览/扫描/详情/404/cap）、记忆库（CRUD/纳管/项目视角/导出）、记忆分发（预览/确认写入/漂移检测/来源缓存）、建议决策与移除分发、体检趋势与规则库桥接、灵感捕捉（隔离实例 + 注入假 DSH AI）、甘特图与会议纪要（隔离实例 + 注入假 DSH AI）。
 
 > macOS 打包与真机验收：`npm run dist:mac` 后可直接运行 `dist/mac-arm64/Projennial.app`；
 > `node tests/desktop-main-smoke.js` 在 macOS 上会额外跑标题栏 / 菜单栏模板图 / 应用菜单 / Dock 激活 /

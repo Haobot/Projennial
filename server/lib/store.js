@@ -112,6 +112,28 @@ const SCHEMA = {
   project_notes: [
     'id', 'project_id', 'title', 'content', 'source_inspiration_id', 'created_at', 'updated_at'
   ],
+  // 甘特图与会议纪要（v2.2）：任务、变更审计、会议纪要、结论与变更建议
+  gantt_tasks: [
+    'id', 'project_id', 'title', 'start_date', 'end_date', 'progress', 'status',
+    'note', 'source', 'source_meeting_id', 'sort_order', 'created_at', 'updated_at'
+  ],
+  gantt_changes: [
+    'id', 'project_id', 'task_id', 'task_title', 'source', 'meeting_id', 'change_id',
+    'action', 'before_json', 'after_json', 'summary', 'created_at'
+  ],
+  meetings: [
+    'id', 'project_id', 'title', 'meeting_date', 'attendees', 'source_name', 'raw_text',
+    'status', 'summary', 'raw_output', 'channel', 'provider', 'model', 'error',
+    'applied_at', 'created_at', 'updated_at'
+  ],
+  meeting_items: [
+    'id', 'meeting_id', 'project_id', 'kind', 'title', 'detail', 'evidence', 'created_at'
+  ],
+  meeting_changes: [
+    'id', 'meeting_id', 'project_id', 'action', 'task_id', 'title', 'start_date', 'end_date',
+    'progress', 'status', 'note', 'reason', 'evidence', 'state', 'applied_at', 'result_task_id',
+    'before_json', 'after_json', 'created_at', 'updated_at'
+  ],
   // 用户反馈（v2.1）：插件 / 网页端提交的使用建议，匿名、只存正文与来源
   feedback: ['id', 'content', 'source', 'created_at'],
   settings: ['key', 'value', 'updated_at']
@@ -136,6 +158,11 @@ const TABLE_FILE = {
   inspirations: 'inspirations.csv',
   inspiration_items: 'inspiration_items.csv',
   project_notes: 'project_notes.csv',
+  gantt_tasks: 'gantt_tasks.csv',
+  gantt_changes: 'gantt_changes.csv',
+  meetings: 'meetings.csv',
+  meeting_items: 'meeting_items.csv',
+  meeting_changes: 'meeting_changes.csv',
   feedback: 'feedback.csv',
   settings: 'settings.csv'
 };
