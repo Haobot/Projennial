@@ -308,7 +308,7 @@ localStorage。地址 `/pm/` 仍可直接访问。
 ### 11. 甘特图与会议纪要（v2.2）
 - **会议纪要提炼并动态调整甘特图（v2.2）**：同一「甘特图」页的「会议纪要」页签可录入或导入 `.md / .markdown / .txt` 会议纪要（标题、日期、参会人、来源文件名），调用当前 AI 后端（DSH 默认模型 / API / CLI）提炼 `summary`、四类关键结论（进展 `progress` / 计划变更 `plan_change` / 决策 `decision` / 风险 `risk`，每条附纪要原文依据）与甘特图变更建议（`create` / `update` / `delete`，含起止日期、进度、状态、原因与依据）。AI 只提建议、不改数据；用户在纪要卡片中逐项勾选并点「应用所选变更」后才写入甘特图，重复应用被 409 拦截，任一目标失效整批不落库。
 - **变更可追溯**：每条变更建议保留 `proposed → applied` 状态、应用时间与前后快照；每次手动或会议驱动的甘特图改动都写入 `gantt_changes` 审计（来源、会议 / 建议 id、任务标题、动作、前后 JSON 快照与可读摘要）。「变更记录」页签可按项目查看前后对比、展开快照，并跳回对应会议纪要；会议失败可重试，服务重启自动收尾中断的 `analyzing` 记录。
-- 新表：`gantt_tasks.csv`（甘特任务）、`gantt_changes.csv`（变更审计）、`meetings.csv`（会议纪要原文与提炼状态）、`meeting_items.csv`（关键结论）、`meeting_changes.csv`（变更建议与前后快照）；纳入删除项目级联（保留会议原文记录，与灵感一致）与导出 / 导入。纯逻辑在 `server/lib/gantt.js`，路由 `GET /api/gantt`、`POST/PUT/DELETE /api/gantt/tasks*`、`GET/POST /api/meetings`、`POST /api/meetings/:id/retry|apply`。测试：`npm run test:gantt`（72 项）、`tests/api-test.js` 第 44 节（65 项）、`tests/web-smoke.js` 第 17 节（21 项）。
+- 新表：`gantt_tasks.csv`（甘特任务）、`gantt_changes.csv`（变更审计）、`meetings.csv`（会议纪要原文与提炼状态）、`meeting_items.csv`（关键结论）、`meeting_changes.csv`（变更建议与前后快照）；纳入删除项目级联（保留会议原文记录，与灵感一致）与导出 / 导入。纯逻辑在 `server/lib/gantt.js`，路由 `GET /api/gantt`、`POST/PUT/DELETE /api/gantt/tasks*`、`GET/POST /api/meetings`、`POST /api/meetings/:id/retry|apply`。测试：`npm run test:gantt`（72 项）、`tests/api-test.js` 第 44 节（63 项）、`tests/web-smoke.js` 第 17 节（21 项）。
 
 ### 12. 远期规划（本期未实现）
 任务复杂度评估 + 模型编排（方案设计用强模型、编码用便宜模型）→ 见 `docs/05-远期规划-模型编排.md`。
