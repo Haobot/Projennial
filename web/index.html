@@ -58,6 +58,16 @@
           <rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
         </svg><span>总览</span>
       </div>
+      <div class="nav-item" data-view="consult">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H8l-4 3V11.5A8.5 8.5 0 0 1 12.5 3h0A8.5 8.5 0 0 1 21 11.5z"/><path d="M9.8 10.5a2.3 2.3 0 1 1 3.4 2.1c-.8.4-1.2 1-1.2 1.9"/><path d="M12 17.3v.01"/>
+        </svg><span>咨询</span>
+      </div>
+      <div class="nav-item" data-view="work">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h18"/><path d="M10 12v2h4v-2"/>
+        </svg><span>我的工作</span>
+      </div>
       <div class="nav-item" data-view="projects">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>
@@ -167,6 +177,8 @@
   <main class="main" id="mainScroll">
     <div class="main-inner">
       <div id="view-dashboard"></div>
+      <div id="view-consult" class="hide"></div>
+      <div id="view-work" class="hide"></div>
       <div id="view-projects" class="hide"></div>
       <div id="view-commits" class="hide"></div>
       <div id="view-tasks" class="hide"></div>
@@ -198,6 +210,16 @@
         <rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/>
         <rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
       </svg><span>总览</span>
+    </button>
+    <button class="tab-item" data-view="consult">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H8l-4 3V11.5A8.5 8.5 0 0 1 12.5 3h0A8.5 8.5 0 0 1 21 11.5z"/><path d="M9.8 10.5a2.3 2.3 0 1 1 3.4 2.1c-.8.4-1.2 1-1.2 1.9"/><path d="M12 17.3v.01"/>
+      </svg><span>咨询</span>
+    </button>
+    <button class="tab-item" data-view="work">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h18"/><path d="M10 12v2h4v-2"/>
+      </svg><span>我的工作</span>
     </button>
     <button class="tab-item" data-view="projects">
       <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">

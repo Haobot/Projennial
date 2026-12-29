@@ -29,12 +29,15 @@ const inspiration = require('../lib/inspiration');
 const gantt = require('../lib/gantt');
 const harness = require('../lib/harness');
 const harnessHub = require('../lib/harnessHub');
+const mywork = require('../lib/mywork');
 const peerApi = require('./peer-api');
 const dshBridge = require('../lib/dshBridge');
 const taskArchive = require('../lib/taskArchive');
 const updateCheck = require('../lib/updateCheck');
+const schedule = require('../lib/schedule');
 const access = require('../lib/access');
 const team = require('../lib/team');
+const consult = require('../lib/consult');
 const { newId, nowStr, fmtDate, todayStr, toInt, toBool, safeJson, trunc, normPath, daysBetween, relTime, mapLimit } = require('../lib/util');
 
 // ---------------- 默认设置（扁平键，与 docs/02-数据字典.md 一致）----------------
@@ -233,6 +236,16 @@ async function seedDemo(app) {
   // 示例项目指向真实存在的目录：打包后 rootDir 在 asar 内，扫描会失败
   const root = app.sampleDir || app.rootDir;
 
+  // 示例团队：个人工作视图首次打开即可看到「团队 → 项目 → 待办/下一步」的分组
+  const teamA = await app.store.upsert('teams', 'name', '核心研发', {
+    id: '', name: '核心研发', description: '控制台与前后端模块的日常研发',
+    role: 'owner', is_demo: 1, created_at: now, updated_at: now
+  });
+  const teamB = await app.store.upsert('teams', 'name', '文档与个人项目', {
+    id: '', name: '文档与个人项目', description: '文档沉淀与长期维护',
+    role: 'member', is_demo: 1, created_at: now, updated_at: now
+  });
+
   const demoProjects = [
     {
       name: 'Projennial · 年轮控制台本体',
@@ -240,7 +253,8 @@ async function seedDemo(app) {
       repo_url: '', repo_type: 'git', category: '工具开发', tags: '控制台,Node',
       priority: 'P0', status: 'active',
       goal: '给 AI 时代写出来的项目做长期照料：记住、看清、照料、接力',
-      next_action: '把年轮品牌落到界面与说明文档，然后继续跑通扫描-检索-派发全链路'
+      next_action: '把年轮品牌落到界面与说明文档，然后继续跑通扫描-检索-派发全链路',
+      team_id: teamA.id
     },
     {
       name: '示例·服务端模块',
@@ -248,7 +262,8 @@ async function seedDemo(app) {
       repo_url: '', repo_type: 'none', category: '工具开发', tags: '示例,后端',
       priority: 'P1', status: 'active',
       goal: '服务端扫描与调度能力稳定可靠',
-      next_action: '补充异常路径的单元测试'
+      next_action: '补充异常路径的单元测试',
+      team_id: teamA.id
     },
     {
       name: '示例·前端模块',
@@ -256,7 +271,8 @@ async function seedDemo(app) {
       repo_url: '', repo_type: 'none', category: '工具开发', tags: '示例,前端',
       priority: 'P1', status: 'active',
       goal: '年轮品牌主题落地，7 套主题可用',
-      next_action: '校验品牌主视觉与移动端底部 Tab、按钮点击区域'
+      next_action: '校验品牌主视觉与移动端底部 Tab、按钮点击区域',
+      team_id: teamA.id
     },
     {
       name: '示例·项目文档体系',
@@ -264,7 +280,8 @@ async function seedDemo(app) {
       repo_url: '', repo_type: 'none', category: '文档', tags: '示例,文档',
       priority: 'P2', status: 'paused',
       goal: '方案、界面设计、数据字典三份文档协同',
-      next_action: '补充测试报告章节'
+      next_action: '补充测试报告章节',
+      team_id: teamB.id
     }
   ].map(p => Object.assign({
     id: '', scan_enabled: 1, is_demo: 1, created_at: now, updated_at: now
@@ -1039,6 +1056,63 @@ async function forwardFeedbackToCloud(app, content, source) {
   return { configured: true, ok: false, error: lastError };
 }
 
+// ---------------- 项目归属团队 / 项目组与排期字段 ----------------
+/**
+ * 校验并推导项目的团队、项目组、排期字段。
+ * - 指定 group_id 时，团队自动跟随项目组所属团队；若同时指定了不一致的 team_id 则拒绝。
+ * - 只修改 team_id 且原项目组不属于新团队时，自动解除项目组归属。
+ * - 新建到项目组或换组且未指定 schedule_order 时，自动排到组内末尾。
+ * @returns {{ok:boolean, error?:string, patch?:Object}}
+ */
+async function resolveProjectOrg(app, b, existing) {
+  const cur = existing || {};
+  const has = (k) => Object.prototype.hasOwnProperty.call(b, k);
+  const touched = has('team_id') || has('group_id') || has('schedule_enabled') || has('schedule_order');
+  if (!existing && !touched) {
+    return { ok: true, patch: { team_id: '', group_id: '', schedule_enabled: '1', schedule_order: '0' } };
+  }
+  const [teams, groups, projects] = await Promise.all([
+    app.store.read('teams'), app.store.read('project_groups'), app.store.read('projects')
+  ]);
+  let teamId = has('team_id') ? String(b.team_id || '') : String(cur.team_id || '');
+  let groupId = has('group_id') ? String(b.group_id || '') : String(cur.group_id || '');
+  let group = null;
+  if (groupId) {
+    group = groups.find(g => String(g.id) === groupId);
+    if (!group) return { ok: false, error: '项目组不存在' };
+    if (!has('group_id') && has('team_id') && teamId !== String(group.team_id || '')) {
+      groupId = '';
+      group = null;
+    } else if (has('group_id')) {
+      if (has('team_id') && teamId && teamId !== String(group.team_id || '')) {
+        return { ok: false, error: '项目组不属于所选团队' };
+      }
+      teamId = String(group.team_id || '');
+    } else if (!teamId) {
+      teamId = String(group.team_id || '');
+    }
+  }
+  if (teamId && !teams.some(t => String(t.id) === teamId)) return { ok: false, error: '指定的团队不存在' };
+  if (groupId && !teamId) return { ok: false, error: '项目组必须属于某个团队' };
+  const patch = {};
+  if (!existing || has('team_id') || has('group_id')) patch.team_id = teamId;
+  const teamChanged = has('team_id') && teamId !== String(cur.team_id || '');
+  if (!existing || has('group_id') || teamChanged) patch.group_id = groupId;
+  if (has('schedule_enabled')) patch.schedule_enabled = schedule.scheduleEnabled({ schedule_enabled: b.schedule_enabled }) ? '1' : '0';
+  else if (!existing) patch.schedule_enabled = '1';
+  if (has('schedule_order')) {
+    patch.schedule_order = String(Math.max(0, toInt(b.schedule_order, 0)));
+  } else if (groupId && (!existing || String(cur.group_id || '') !== groupId)) {
+    const max = projects.reduce((m, p) => (
+      p.id !== cur.id && String(p.group_id || '') === groupId ? Math.max(m, toInt(p.schedule_order, 0)) : m
+    ), 0);
+    patch.schedule_order = String(max + 1);
+  } else if (!existing) {
+    patch.schedule_order = '0';
+  }
+  return { ok: true, patch };
+}
+
 // ---------------- 甘特图条目（v2.2：里程碑 / 当前遇到的问题）----------------
 const GANTT_ITEM_KINDS = ['milestone', 'issue'];
 const GANTT_ITEM_STATUS = { milestone: ['todo', 'doing', 'done', 'blocked'], issue: ['open', 'watching', 'resolved'] };
@@ -1199,7 +1273,6 @@ function visibleBootstrapCounts(counts, ctx) {
   }
   return out;
 }
-
 // ---------------- 路由 ----------------
 async function handle(req, res, app, urlObj) {
   const method = (req.method || 'GET').toUpperCase();
@@ -1257,7 +1330,6 @@ async function handle(req, res, app, urlObj) {
       }
     }
 
-
     // ============ 客户端版本更新检查（左下角版本号旁的绿色箭头）============
     // 检查带缓存且不抛错；网络不可用时 available 恒为 false，不显示箭头。
     if (pathname === '/api/update' && method === 'GET') {
@@ -1278,11 +1350,13 @@ async function handle(req, res, app, urlObj) {
       const settings = await settingsForContext(app, ctx);
       const counts = visibleBootstrapCounts(await app.store.counts(), ctx);
       const projects = await app.store.read('projects');
+      const teams = access.hasPermission(ctx.permissions, 'tasks', 'view') ? await app.store.read('teams') : [];
       return ok(res, {
         settings, counts,
         version: app.version,
         hasProjects: projects.length > 0,
         themes: app.themes,
+        teams,
         auth: access.authInfo(ctx),
         // 前端据此决定「浏览…」按钮是否可用、不可用时怎么解释；
         // platform 一并下发：前端据此选示例路径写法（C:\Work 还是 /Users/.../Work）
@@ -1520,25 +1594,330 @@ async function handle(req, res, app, urlObj) {
       return ok(res, maskSettings(s));
     }
 
+    // ============ 团队（个人工作视图）============
+    // 单操作者本地模型：teams.csv 记录当前用户所属的团队（含「我的角色」），
+    // 项目通过 projects.team_id 归属团队；删除团队只清空项目归属，不删除项目与任务。
+    if (pathname === '/api/teams') {
+      if (method === 'GET') {
+        const [teams, projects, tasks, groups] = await Promise.all([
+          app.store.read('teams'), app.store.read('projects'), app.store.read('tasks'), app.store.read('project_groups')
+        ]);
+        return ok(res, teams.map(t => {
+          const own = projects.filter(p => String(p.team_id || '') === String(t.id) && String(p.status || 'active') !== 'archived');
+          const ids = new Set(own.map(p => p.id));
+          const ownGroups = schedule.sortRows(groups.filter(g => String(g.team_id || '') === String(t.id)));
+          return Object.assign({}, t, {
+            role_label: mywork.roleLabel(t.role),
+            project_count: own.length,
+            pending_count: tasks.filter(x => ids.has(x.project_id) && String(x.status || 'todo') !== 'done').length,
+            group_count: ownGroups.length,
+            groups: ownGroups.map(g => Object.assign({}, g, {
+              schedule_mode: schedule.normalizeMode(g.schedule_mode),
+              parallel_limit: schedule.normalizeLimit(g.parallel_limit),
+              project_count: projects.filter(p => String(p.group_id || '') === String(g.id)).length
+            }))
+          });
+        }));
+      }
+      if (method === 'POST') {
+        const b = await readBody(req);
+        const name = String(b.name || '').trim();
+        if (!name) return fail(res, '团队名称不能为空');
+        if (name.length > 80) return fail(res, '团队名称不能超过 80 个字符');
+        const role = b.role === undefined || b.role === '' ? 'owner' : String(b.role);
+        if (!mywork.isValidRole(role)) return fail(res, '无效的团队角色');
+        const teams = await app.store.read('teams');
+        if (teams.some(t => String(t.name || '').trim().toLowerCase() === name.toLowerCase())) return fail(res, '已存在同名团队', 409);
+        const now = nowStr();
+        await app.store.append('teams', [{
+          id: '', name, description: String(b.description || '').trim().slice(0, 500),
+          role, is_demo: 0, created_at: now, updated_at: now
+        }]);
+        const rows = await app.store.read('teams');
+        const row = rows[rows.length - 1];
+        return ok(res, Object.assign({}, row, { role_label: mywork.roleLabel(row.role), project_count: 0, pending_count: 0 }));
+      }
+    }
+
+    if (seg[0] === 'api' && seg[1] === 'teams' && seg[2] && !seg[3]) {
+      const id = seg[2];
+      const teams = await app.store.read('teams');
+      const team = teams.find(t => t.id === id);
+      if (!team) return fail(res, '团队不存在', 404);
+      if (method === 'PUT') {
+        const b = await readBody(req);
+        const patch = {};
+        if (Object.prototype.hasOwnProperty.call(b, 'name')) {
+          const name = String(b.name || '').trim();
+          if (!name) return fail(res, '团队名称不能为空');
+          if (name.length > 80) return fail(res, '团队名称不能超过 80 个字符');
+          if (teams.some(t => t.id !== id && String(t.name || '').trim().toLowerCase() === name.toLowerCase())) {
+            return fail(res, '已存在同名团队', 409);
+          }
+          patch.name = name;
+        }
+        if (Object.prototype.hasOwnProperty.call(b, 'description')) patch.description = String(b.description || '').trim().slice(0, 500);
+        if (Object.prototype.hasOwnProperty.call(b, 'role')) {
+          if (!mywork.isValidRole(String(b.role))) return fail(res, '无效的团队角色');
+          patch.role = String(b.role);
+        }
+        await app.store.update('teams', r => r.id === id, patch);
+        const fresh = (await app.store.read('teams')).find(t => t.id === id);
+        return ok(res, Object.assign({}, fresh, { role_label: mywork.roleLabel(fresh.role) }));
+      }
+      if (method === 'DELETE') {
+        const teamGroups = (await app.store.read('project_groups')).filter(g => String(g.team_id || '') === String(id));
+        if (teamGroups.length) await app.store.remove('project_groups', r => String(r.team_id || '') === String(id));
+        const n = await app.store.remove('teams', r => r.id === id);
+        const projects = await app.store.read('projects');
+        let cleared = 0;
+        for (const p of projects) {
+          if (String(p.team_id || '') === String(id)) {
+            await app.store.update('projects', r => r.id === p.id, { team_id: '', group_id: '' });
+            cleared++;
+          }
+        }
+        return ok(res, { deleted: n, clearedProjects: cleared, deletedGroups: teamGroups.length });
+      }
+    }
+
+    // ============ 项目组（v2.2）============
+    // 每个团队下可配置多个项目组；组内项目按 serial / parallel 模式排期运行。
+    if (pathname === '/api/groups' || pathname === '/api/project-groups') {
+      if (method === 'GET') {
+        const [groups, teams, projects] = await Promise.all([
+          app.store.read('project_groups'), app.store.read('teams'), app.store.read('projects')
+        ]);
+        const teamName = new Map(teams.map(t => [String(t.id), String(t.name || '')]));
+        const teamId = urlObj.searchParams.get('team_id') || '';
+        let list = schedule.sortRows(groups);
+        if (teamId) list = list.filter(g => String(g.team_id || '') === String(teamId));
+        return ok(res, list.map(g => Object.assign({}, g, {
+          team_name: teamName.get(String(g.team_id || '')) || '',
+          schedule_mode: schedule.normalizeMode(g.schedule_mode),
+          parallel_limit: schedule.normalizeLimit(g.parallel_limit),
+          project_count: projects.filter(p => String(p.group_id || '') === String(g.id)).length
+        })));
+      }
+      if (method === 'POST') {
+        const b = await readBody(req);
+        const teamId = String(b.team_id || '').trim();
+        const name = String(b.name || '').trim();
+        if (!teamId) return fail(res, '请选择所属团队');
+        if (!name) return fail(res, '项目组名称不能为空');
+        if (name.length > 80) return fail(res, '项目组名称不能超过 80 个字符');
+        const [teams, groups] = await Promise.all([app.store.read('teams'), app.store.read('project_groups')]);
+        const team = teams.find(t => String(t.id) === teamId);
+        if (!team) return fail(res, '指定的团队不存在');
+        if (groups.some(g => String(g.team_id) === teamId && String(g.name || '').trim().toLowerCase() === name.toLowerCase())) {
+          return fail(res, '该团队下已存在同名项目组', 409);
+        }
+        let mode = 'parallel';
+        if (b.schedule_mode !== undefined && b.schedule_mode !== '') {
+          if (schedule.SCHEDULE_MODES.indexOf(String(b.schedule_mode)) < 0) return fail(res, '排期模式只能是 serial（串行）或 parallel（并行）');
+          mode = String(b.schedule_mode);
+        }
+        let limit = schedule.normalizeLimit(b.parallel_limit);
+        if (b.parallel_limit !== undefined && b.parallel_limit !== '' && toInt(b.parallel_limit, -1) < 0) return fail(res, '并行上限不能为负数');
+        const maxOrder = groups.reduce((m, g) => (String(g.team_id) === teamId ? Math.max(m, toInt(g.sort_order, 0)) : m), 0);
+        const now = nowStr();
+        const row = {
+          id: '', team_id: teamId, name, description: String(b.description || '').trim().slice(0, 500),
+          schedule_mode: mode, parallel_limit: String(limit),
+          sort_order: String(b.sort_order !== undefined && b.sort_order !== '' ? Math.max(0, toInt(b.sort_order, maxOrder + 1)) : maxOrder + 1),
+          created_at: now, updated_at: now
+        };
+        await app.store.append('project_groups', [row]);
+        const fresh = (await app.store.read('project_groups')).find(g => String(g.id) === String(row.id));
+        return ok(res, Object.assign({}, fresh, {
+          team_name: team.name || '', schedule_mode: mode, parallel_limit: limit, project_count: 0
+        }));
+      }
+    }
+
+    if (seg[0] === 'api' && (seg[1] === 'groups' || seg[1] === 'project-groups') && seg[2] && !seg[3]) {
+      const id = seg[2];
+      const groups = await app.store.read('project_groups');
+      const group = groups.find(g => String(g.id) === id);
+      if (!group) return fail(res, '项目组不存在', 404);
+      if (method === 'PUT') {
+        const b = await readBody(req);
+        const teams = await app.store.read('teams');
+        const patch = {};
+        const nextTeamId = Object.prototype.hasOwnProperty.call(b, 'team_id') ? String(b.team_id || '').trim() : String(group.team_id || '');
+        if (Object.prototype.hasOwnProperty.call(b, 'team_id')) {
+          if (!nextTeamId) return fail(res, '请选择所属团队');
+          if (!teams.some(t => String(t.id) === nextTeamId)) return fail(res, '指定的团队不存在');
+          patch.team_id = nextTeamId;
+        }
+        if (Object.prototype.hasOwnProperty.call(b, 'name')) {
+          const name = String(b.name || '').trim();
+          if (!name) return fail(res, '项目组名称不能为空');
+          if (name.length > 80) return fail(res, '项目组名称不能超过 80 个字符');
+          if (groups.some(g => String(g.id) !== id && String(g.team_id) === nextTeamId && String(g.name || '').trim().toLowerCase() === name.toLowerCase())) {
+            return fail(res, '该团队下已存在同名项目组', 409);
+          }
+          patch.name = name;
+        }
+        if (Object.prototype.hasOwnProperty.call(b, 'description')) patch.description = String(b.description || '').trim().slice(0, 500);
+        if (Object.prototype.hasOwnProperty.call(b, 'schedule_mode')) {
+          if (schedule.SCHEDULE_MODES.indexOf(String(b.schedule_mode)) < 0) return fail(res, '排期模式只能是 serial（串行）或 parallel（并行）');
+          patch.schedule_mode = String(b.schedule_mode);
+        }
+        if (Object.prototype.hasOwnProperty.call(b, 'parallel_limit')) {
+          if (b.parallel_limit === '' || b.parallel_limit === null) patch.parallel_limit = '0';
+          else if (toInt(b.parallel_limit, -1) < 0) return fail(res, '并行上限不能为负数');
+          else patch.parallel_limit = String(schedule.normalizeLimit(b.parallel_limit));
+        }
+        if (Object.prototype.hasOwnProperty.call(b, 'sort_order')) patch.sort_order = String(Math.max(0, toInt(b.sort_order, 0)));
+        const prevTeamId = String(group.team_id || '');
+        await app.store.update('project_groups', r => String(r.id) === id, patch);
+        if (patch.team_id && patch.team_id !== prevTeamId) {
+          await app.store.update('projects', r => String(r.group_id || '') === id, { team_id: patch.team_id });
+        }
+        const fresh = (await app.store.read('project_groups')).find(g => String(g.id) === id);
+        const team = teams.find(t => String(t.id) === String(fresh.team_id)) || {};
+        return ok(res, Object.assign({}, fresh, {
+          team_name: team.name || '',
+          schedule_mode: schedule.normalizeMode(fresh.schedule_mode),
+          parallel_limit: schedule.normalizeLimit(fresh.parallel_limit)
+        }));
+      }
+      if (method === 'DELETE') {
+        const n = await app.store.remove('project_groups', r => String(r.id) === id);
+        const projects = (await app.store.read('projects')).filter(p => String(p.group_id || '') === id);
+        for (const p of projects) {
+          await app.store.update('projects', r => r.id === p.id, { group_id: '' });
+        }
+        return ok(res, { deleted: n, projects_unassigned: projects.length });
+      }
+    }
+
+    // ============ 项目排期：计划预览 / 按排期运行（v2.2）============
+    if (pathname === '/api/schedule/plan' && method === 'GET') {
+      const [teams, groups, projects] = await Promise.all([
+        app.store.read('teams'), app.store.read('project_groups'), app.store.read('projects')
+      ]);
+      const teamId = urlObj.searchParams.get('team_id') || '';
+      const groupId = urlObj.searchParams.get('group_id') || '';
+      if (groupId && !groups.some(g => String(g.id) === groupId)) return fail(res, '项目组不存在', 404);
+      let plans = schedule.buildTeamPlans(teams, groups, projects);
+      if (teamId) plans = plans.filter(t => String(t.team_id) === teamId);
+      if (groupId) {
+        plans = plans.map(t => Object.assign({}, t, {
+          groups: t.groups.filter(g => String(g.group_id) === groupId)
+        })).filter(t => t.groups.length);
+      }
+      let totalGroups = 0, totalScheduled = 0;
+      plans.forEach(t => t.groups.forEach(g => { totalGroups++; totalScheduled += g.total; }));
+      return ok(res, { generated_at: nowStr(), teams: plans, total_groups: totalGroups, total_scheduled: totalScheduled });
+    }
+
+    if (pathname === '/api/schedule/run' && method === 'POST') {
+      const b = await readBody(req).catch(() => ({}));
+      const teamId = String(b.team_id || '').trim();
+      const groupId = String(b.group_id || '').trim();
+      const [teams, groups, projects] = await Promise.all([
+        app.store.read('teams'), app.store.read('project_groups'), app.store.read('projects')
+      ]);
+      if (teamId && !teams.some(t => String(t.id) === teamId)) return fail(res, '指定的团队不存在');
+      if (groupId && !groups.some(g => String(g.id) === groupId)) return fail(res, '项目组不存在', 404);
+      let plans = schedule.buildTeamPlans(teams, groups, projects);
+      if (teamId) plans = plans.filter(t => String(t.team_id) === teamId);
+      if (groupId) {
+        plans = plans.map(t => Object.assign({}, t, {
+          groups: t.groups.filter(g => String(g.group_id) === groupId)
+        })).filter(t => t.groups.length);
+      }
+      const jobs = [];
+      plans.forEach(t => t.groups.forEach(g => jobs.push({ teamName: t.team_name, plan: g })));
+      const startedAt = nowStr();
+      const byId = new Map(projects.map(p => [String(p.id), p]));
+      // 不同项目组（不同团队）之间并行执行；组内按 serial / parallel 分批，批与批之间串行。
+      const groupResults = await Promise.all(jobs.map(async ({ teamName, plan }) => {
+        const wavesOut = [];
+        for (let i = 0; i < plan.waves.length; i++) {
+          const wave = plan.waves[i];
+          const waveProjects = wave.map(s => byId.get(String(s.id))).filter(Boolean);
+          let results = [];
+          if (waveProjects.length) {
+            results = await app.withCtx(ctx => scanner.scanAll(waveProjects, ctx, 'manual', Math.max(1, waveProjects.length)));
+          }
+          wavesOut.push({ wave: i + 1, project_ids: wave.map(s => s.id), results });
+        }
+        const flat = wavesOut.reduce((a, w) => a.concat(w.results || []), []);
+        const succeeded = flat.filter(x => x && x.ok === true).length;
+        return {
+          team_id: plan.team_id, team_name: teamName, group_id: plan.group_id, group_name: plan.group_name,
+          schedule_mode: plan.schedule_mode, parallel_limit: plan.parallel_limit,
+          effective_concurrency: plan.effective_concurrency, total: plan.total,
+          waves: wavesOut, succeeded, failed: flat.length - succeeded, skipped: plan.skipped
+        };
+      }));
+      const finishedAt = nowStr();
+      const total = groupResults.reduce((n, g) => n + g.total, 0);
+      const succeeded = groupResults.reduce((n, g) => n + g.succeeded, 0);
+      const failed = groupResults.reduce((n, g) => n + g.failed, 0);
+      if (jobs.length && typeof app.log === 'function') {
+        app.log(`按排期运行完成：${groupResults.length} 个项目组、${total} 个项目，成功 ${succeeded}、失败 ${failed}`);
+      }
+      return ok(res, {
+        started_at: startedAt, finished_at: finishedAt,
+        groups: groupResults, total, succeeded, failed,
+        summary: jobs.length ? `按排期运行 ${groupResults.length} 个项目组、${total} 个项目：成功 ${succeeded}、失败 ${failed}。` : '没有可运行的项目组。'
+      });
+    }
+
+    // ============ 个人工作（我的工作）============
+    // 聚合当前用户所属团队 → 项目 → 待办任务 / 下一步行动，并给出排序建议。
+    if (pathname === '/api/my-work' && method === 'GET') {
+      const [teams, projects, tasks, scans, groups] = await Promise.all([
+        app.store.read('teams'), app.store.read('projects'), app.store.read('tasks'), app.store.read('scans'), app.store.read('project_groups')
+      ]);
+      const lastScanIdx = buildLastScanIndex(scans);
+      const teamName = new Map(teams.map(t => [String(t.id), String(t.name || '')]));
+      const groupById = new Map(groups.map(g => [String(g.id), g]));
+      const decorated = projects.map(p => {
+        const g = groupById.get(String(p.group_id || ''));
+        return Object.assign(decorateProject(p, lastScanIdx), {
+          team_name: teamName.get(String(p.team_id || '')) || '',
+          group_name: g ? String(g.name || '') : '',
+          schedule_mode: g ? schedule.normalizeMode(g.schedule_mode) : ''
+        });
+      });
+      return ok(res, mywork.buildWorkView({ teams, projects: decorated, tasks, today: todayStr() }));
+    }
 
     // ============ 项目 ============
     if (pathname === '/api/projects') {
       if (method === 'GET') {
-        const [rows, scans, commits, tasks, queue, inspItems] = await Promise.all([
-          app.store.read('projects'), app.store.read('scans'), app.store.read('commits'),
-          app.store.read('tasks'), app.store.read('feature_queue'), app.store.read('inspiration_items')
-        ]);
+        const rows = await app.store.read('projects');
+        const scans = await app.store.read('scans');
+        const teams = await app.store.read('teams');
+        const groups = await app.store.read('project_groups');
+        const commits = await app.store.read('commits');
+        const tasks = await app.store.read('tasks');
+        const queue = await app.store.read('feature_queue');
+        const inspItems = await app.store.read('inspiration_items');
         const commitsByProject = countByProjectId(commits);
         const tasksByProject = countByProjectId(tasks);
         const queueByProject = countByProjectId(queue);
         const inspByProject = countByProjectId(inspItems);
         const lastScanIdx = buildLastScanIndex(scans);
+        const teamName = new Map(teams.map(t => [String(t.id), String(t.name || '')]));
+        const groupById = new Map(groups.map(g => [String(g.id), g]));
         return ok(res, rows.map(p => {
+          const g = groupById.get(String(p.group_id || ''));
           const decorated = decorateProject(p, lastScanIdx);
           const pid = String(p.id);
           const hotScore = (commitsByProject.get(pid) || 0) + (tasksByProject.get(pid) || 0) +
             (queueByProject.get(pid) || 0) + (inspByProject.get(pid) || 0);
           return Object.assign(decorated, {
+            team_name: teamName.get(String(p.team_id || '')) || '',
+            group_name: g ? String(g.name || '') : '',
+            schedule_mode: g ? schedule.normalizeMode(g.schedule_mode) : '',
+            parallel_limit: g ? schedule.normalizeLimit(g.parallel_limit) : 0,
+            schedule_enabled: schedule.scheduleEnabled(p) ? '1' : '0',
             hot_score: hotScore,
             last_edited_at: projectLastEditedAt(decorated)
           });
@@ -1548,12 +1927,15 @@ async function handle(req, res, app, urlObj) {
         const b = await readBody(req);
         if (!b.name || !String(b.name).trim()) return fail(res, '项目名称不能为空');
         if (!b.folder_path || !String(b.folder_path).trim()) return fail(res, '文件夹路径不能为空');
+        const org = await resolveProjectOrg(app, b, null);
+        if (!org.ok) return fail(res, org.error);
         const now = nowStr();
         const row = Object.assign({
-          id: '', repo_url: '', repo_type: 'git', category: '', tags: '',
+          id: '', repo_url: '', repo_type: 'git', category: '', tags: '', team_id: '',
+          group_id: '', schedule_enabled: '1', schedule_order: '0',
           priority: 'P1', status: 'active', goal: '', next_action: '',
           scan_enabled: 1, is_demo: 0, created_at: now, updated_at: now
-        }, b, { id: '', folder_path: normPath(b.folder_path) });
+        }, b, org.patch, { id: '', folder_path: normPath(b.folder_path) });
         const created = await app.store.append('projects', [row]);
         const rows = await app.store.read('projects');
         return ok(res, rows[rows.length - 1]);
@@ -1629,6 +2011,7 @@ async function handle(req, res, app, urlObj) {
           repo_type: isNonGit ? 'none' : 'git',
           category: String(b.category || ''),
           tags: String(b.tags || (isNonGit ? '自动发现,非git' : '自动发现')),
+          team_id: b.team_id ? String(b.team_id) : '',
           priority: String(b.priority || 'P1'),
           status: 'active',
           goal: '', next_action: '',
@@ -1699,6 +2082,9 @@ async function handle(req, res, app, urlObj) {
         delete b.id; delete b.created_at;
         if (b.folder_path) b.folder_path = normPath(b.folder_path);
         if (b.favorite !== undefined) b.favorite = toBool(b.favorite);
+        const org = await resolveProjectOrg(app, b, project);
+        if (!org.ok) return fail(res, org.error);
+        Object.assign(b, org.patch);
         const updated = await app.store.update('projects', r => r.id === id, b);
         const rows2 = await app.store.read('projects');
         return ok(res, rows2.find(p => p.id === id));
@@ -2942,6 +3328,27 @@ async function handle(req, res, app, urlObj) {
       return ok(res, rows);
     }
 
+    // ============ 项目状态咨询（只读问答，基于本地项目数据）============
+    // POST /api/consult { question, project_id?, lang? }
+    // 纯本地聚合：不调用外部模型、不写任何 CSV；问题长度、项目归属与解析方式见 server/lib/consult.js。
+    if (pathname === '/api/consult' && method === 'POST') {
+      const b = await readBody(req, 64 * 1024);
+      const settings = await getSettings(app);
+      const [projects, tasks, commits, scans, analyses, featureQueue] = await Promise.all([
+        app.store.read('projects'), app.store.read('tasks'), app.store.read('commits'),
+        app.store.read('scans'), app.store.read('analyses'), app.store.read('feature_queue')
+      ]);
+      const r = consult.ask({ projects, tasks, commits, scans, analyses, featureQueue }, {
+        question: b.question,
+        projectId: String(b.project_id || '').trim(),
+        hotProjectId: String(settings.hot_project_id || '').trim(),
+        lang: b.lang === 'en' ? 'en' : 'zh',
+        now: new Date()
+      });
+      if (!r.ok) return fail(res, r.error, r.code || 400);
+      return ok(res, r.data);
+    }
+
     // ============ 用户反馈（v2.1）============
     // 匿名提交、无需登录：本机单操作者把使用建议写进 data/feedback.csv。
     // 列表按提交时间倒序返回（含时间与正文）；权限沿用服务本身的边界
@@ -2973,7 +3380,7 @@ async function handle(req, res, app, urlObj) {
     // ============ 数据管理 ============
     if (pathname === '/api/export' && method === 'GET') {
       const out = {};
-      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'architectures', 'analyses', 'feature_queue', 'rules', 'rule_syncs', 'inspirations', 'inspiration_items', 'project_notes', 'feedback', 'gantt_items', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'memory_health', 'settings']) {
+      for (const t of ['teams', 'project_groups', 'projects', 'tasks', 'commits', 'scans', 'night_runs', 'architectures', 'analyses', 'feature_queue', 'rules', 'rule_syncs', 'inspirations', 'inspiration_items', 'project_notes', 'feedback', 'gantt_items', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'memory_health', 'settings']) {
         out[t] = await app.store.read(t);
       }
       for (const t of ['gantt_tasks', 'gantt_changes', 'meetings', 'meeting_items', 'meeting_changes']) {
@@ -2988,7 +3395,7 @@ async function handle(req, res, app, urlObj) {
     if (pathname === '/api/import' && method === 'POST') {
       const b = await readBody(req, 20 * 1024 * 1024);
       let n = 0;
-      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'feature_queue', 'inspirations', 'inspiration_items', 'project_notes', 'feedback', 'gantt_items', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'memory_health']) {
+      for (const t of ['teams', 'project_groups', 'projects', 'tasks', 'commits', 'scans', 'night_runs', 'feature_queue', 'inspirations', 'inspiration_items', 'project_notes', 'feedback', 'gantt_items', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'memory_health']) {
         if (Array.isArray(b[t]) && b[t].length) { await app.store.append(t, b[t]); n += b[t].length; }
       }
       for (const t of ['gantt_tasks', 'gantt_changes', 'meetings', 'meeting_items', 'meeting_changes']) {
@@ -3002,7 +3409,15 @@ async function handle(req, res, app, urlObj) {
       const p = await app.store.remove('projects', r => String(r.is_demo) === '1');
       const t = await app.store.remove('tasks', r => String(r.is_demo) === '1');
       if (demoIds.size) await app.store.remove('gantt_items', r => demoIds.has(String(r.project_id)));
-      return ok(res, { deletedProjects: p, deletedTasks: t });
+      const demoT = (await app.store.read('teams')).filter(r => String(r.is_demo) === '1');
+      if (demoT.length) {
+        const ids = new Set(demoT.map(r => String(r.id)));
+        await app.store.remove('project_groups', r => ids.has(String(r.team_id || '')));
+        const rest = (await app.store.read('projects')).filter(r => ids.has(String(r.team_id || '')));
+        for (const pr of rest) await app.store.update('projects', r => r.id === pr.id, { team_id: '', group_id: '' });
+      }
+      const tm = await app.store.remove('teams', r => String(r.is_demo) === '1');
+      return ok(res, { deletedProjects: p, deletedTasks: t, deletedTeams: tm });
     }
 
     if (pathname === '/api/reset' && method === 'POST') {

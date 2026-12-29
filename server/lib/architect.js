@@ -16,7 +16,7 @@ const { toInt, trunc } = require('./util');
 // 收集上限：文档数量 / 总体积 / 单文件体积
 const MAX_FILES = 20;
 const MAX_TOTAL_BYTES = 200 * 1024;
-const MAX_FILE_BYTES = 64 * 1024;
+const MAX_FILE_BYTES = 96 * 1024;
 
 /**
  * 遍历项目目录收集 .md 文件

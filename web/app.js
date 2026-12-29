@@ -8,8 +8,8 @@
   'use strict';
 
   // 导航标签：顺序可在「调整标签顺序」中修改，持久化到 settings.nav_order
-  const DEFAULT_NAV_ORDER = ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'gantt', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'feedback', 'settings'];
-  const NAV_LABELS = { dashboard: '总览', projects: '项目', commits: '提交', tasks: '任务', inspiration: '灵感', gantt: '甘特图', queue: '目标队列', architecture: '架构', analysis: '分析', rules: '规则', memory: '记忆', peer: '协作', feedback: '反馈', settings: '设置' };
+  const DEFAULT_NAV_ORDER = ['dashboard', 'consult', 'work', 'projects', 'commits', 'tasks', 'inspiration', 'gantt', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'feedback', 'settings'];
+  const NAV_LABELS = { dashboard: '总览', consult: '咨询', work: '我的工作', projects: '项目', commits: '提交', tasks: '任务', inspiration: '灵感', gantt: '甘特图', queue: '目标队列', architecture: '架构', analysis: '分析', rules: '规则', memory: '记忆', peer: '协作', feedback: '反馈', settings: '设置' };
   // 首屏加载期间用户是否已手动点过导航：是则 bootstrap 返回后不再用默认落地页覆盖
   let userPickedView = false;
 
@@ -25,9 +25,13 @@
     settings: {},
     harnessInfo: null,         // /api/harness 缓存：已连接 Harness 工具 + 默认工具
     activeHarnessRun: null,    // 任务执行抽屉里的「用指定 Harness 执行」回调
+    teams: [],                 // 我所属的团队（团队成员/项目归属选择）
+    groups: [],                // 团队下的项目组（串行 / 并行排期）
     cap: {},          // 服务端能力（bootstrap 下发），如 pickFolder 能否唤起系统选择窗口
     themes: [],
     dashboard: null,
+    // 个人工作视图：服务端 /api/my-work 聚合后的团队分组、推荐与统计
+    work: { data: null, teamFilter: 'all', showAllNext: false },
     projects: [],
     tasks: [],
     commits: { total: 0, items: [] },
@@ -36,6 +40,8 @@
     filters: {
       projectKeyword: '',
       projectPriority: '',
+      projectTeam: '',
+      projectGroup: '',
       commitQuery: '',
       commitProject: '',
       commitAuthor: '',
@@ -66,11 +72,11 @@
       hint: '',           // 下一次提交的归属项目（空 = 自动识别）
       submitting: false,
       openId: '',         // 展开的捕捉记录
-      showArchived: false, // 项目归档是否显示已归档任务（默认隐藏）
       selected: [],       // 灵感归档区当前列表勾选的任务 id（批量标记用）
       batchBusy: false    // 批量标记请求进行中
     },
     hotProjectId: '',     // 最近激活的热点项目：持久化到 localStorage pm_hot_project + settings.hot_project_id
+    projectSort: 'recent', // 项目选择框排序方式：recent 最近编辑 / hot 最热门 / name_asc 名称升序 / name_desc 名称降序（localStorage pm_project_sort + settings.project_sort）
     // 甘特图与会议纪要（v2.2）：任务、变更记录、会议纪要提炼结果与待确认变更
     gantt: {
       tab: 'chart',                 // chart | meetings | changes
@@ -86,9 +92,10 @@
       openMeetingId: '',
       selection: {}                 // meetingId -> 已勾选的待应用 change id 数组
     },
-    projectSort: 'recent', // 项目选择框排序方式：recent 最近编辑 / hot 最热门 / name_asc 名称升序 / name_desc 名称降序（localStorage pm_project_sort + settings.project_sort）
     // 用户反馈（v2.1）：提交的使用建议草稿 + 本机反馈收件箱列表
     feedback: { items: [], total: 0, draft: '', submitting: false, error: '', lastSubmittedAt: '', autofocus: false },
+    // 项目状态咨询（v2.2）：本地项目数据问答；历史记录存 localStorage（pm_consult_history）
+    consult: { projectId: '', question: '', submitting: false, error: '', result: null, history: [] },
     // 跨机协作（M13）：status/inbox 来自 /api/peer/*；tab 为当前子页；pair/mcp 为一次性拉取结果
     peer: {
       tab: 'overview',        // overview | inbox | handoff | board | settings
@@ -440,7 +447,6 @@
     h += '</div></div>';
     return h;
   }
-
 
   // ---------------- 工具 ----------------
   const $ = (s, r) => (r || document).querySelector(s);
@@ -891,8 +897,13 @@
       brain: '<path d="M9 4.5a3 3 0 0 0-3 3V9a3 3 0 0 0-1 5.4V16a3 3 0 0 0 3 3h1V4.5H9z"/><path d="M15 4.5a3 3 0 0 1 3 3V9a3 3 0 0 1 1 5.4V16a3 3 0 0 1-3 3h-1V4.5h0z"/><path d="M12 4.5v15"/>',
       bulb: '<path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.4 1 1.1 1 1.8V17h6v-.5c0-.7.4-1.4 1-1.8A7 7 0 0 0 12 2z"/>',
       feedback: '<path d="M21 12a8 8 0 0 1-8 8H8l-4 3V12a8 8 0 0 1 16 0z"/><path d="M8.5 10h8M8.5 14h5"/>',
-      star: '<path d="M12 3l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.8 6.2 20.9l1.1-6.5L2.6 9.8l6.5-.9z"/>',
-      archive: '<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9"/><path d="M10 13h4"/>'
+      users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+      work: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h18"/><path d="M10 12v2h4v-2"/>',
+      archive: '<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9"/><path d="M10 13h4"/>',
+      layers: '<path d="M12 2l9 5-9 5-9-5 9-5z"/><path d="M3 12l9 5 9-5M3 17l9 5 9-5"/>',
+      star: '<path d="M12 3l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.8 6.2 20.9l1.1-6.5L2.6 9.8l6.5-.9z"/>'
+      ,chat: '<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H8l-4 3V11.5A8.5 8.5 0 0 1 12.5 3h0A8.5 8.5 0 0 1 21 11.5z"/><path d="M9.8 10.5a2.3 2.3 0 1 1 3.4 2.1c-.8.4-1.2 1-1.2 1.9"/><path d="M12 17.3v.01"/>'
+      ,shield: '<path d="M12 3l8 3v5.5c0 4.6-3.2 8.2-8 9.5-4.8-1.3-8-4.9-8-9.5V6l8-3z"/><path d="M12 8v4.5M12 15.8v.01"/>'
     };
     return P + (M[name] || '') + '</svg>';
   }
@@ -950,10 +961,33 @@
         state.dashboard = d;
         state.projects = d.projects || [];
         renderDashboard();
-      } else if (v === 'projects') {
-        const p = await api('/api/projects');
+      } else if (v === 'work') {
+        const d = await api('/api/my-work');
         if (stale()) return;
-        state.projects = p;
+        state.work.data = d;
+        state.teams = d.teams || [];
+        // 同步项目与待办任务，供「打开任务」抽屉与任务/下一步编辑弹窗复用
+        const allProjects = [];
+        const allTasks = [];
+        (d.groups || []).forEach(g => {
+          (g.projects || []).forEach(p => {
+            allProjects.push(p);
+            (p.pending_tasks || []).forEach(t => allTasks.push(t));
+          });
+        });
+        state.projects = allProjects;
+        state.tasks = allTasks;
+        renderWork();
+      } else if (v === 'projects') {
+        const [p, t, g] = await Promise.all([
+          api('/api/projects'),
+          api('/api/teams').catch(() => []),
+          api('/api/groups').catch(() => [])
+        ]);
+        if (stale()) return;
+        state.projects = Array.isArray(p) ? p : [];
+        if (Array.isArray(t)) state.teams = t;
+        state.groups = Array.isArray(g) ? g : [];
         renderProjects();
       } else if (v === 'commits') {
         const qs = buildCommitQuery();
@@ -1072,6 +1106,15 @@
         state.memory.library = lib || { items: [], stats: null, targets: { types: [], labels: {} } };
         state.memory.projects = proj || { items: [], tools: [], targets: { types: [], labels: {} } };
         renderMemory();
+      } else if (v === 'consult') {
+        // 项目状态咨询：只需项目列表（回答数据由 POST /api/consult 读取真实表）
+        const cp = await api('/api/projects');
+        if (stale()) return;
+        state.projects = cp;
+        if (!state.consult.projectId || !cp.some(x => String(x.id) === String(state.consult.projectId))) {
+          state.consult.projectId = resolveHotProject(cp) || (cp.length ? cp[0].id : '');
+        }
+        renderConsult();
       } else if (v === 'feedback') {
         const f = await api('/api/feedback');
         if (stale()) return;
@@ -1340,6 +1383,7 @@
     return next;
   }
   const PROJECT_SORT_SELECT_IDS = ['insProjectSort', 'qProjectSort', 'archProjectSort', 'anProjectSort'];
+
   // ---------------- 项目收藏 ----------------
   // favorite=1 的项目在所有项目选择框中置顶，并在项目页收藏栏集中展示。
   function isFavoriteProject(p) {
@@ -1563,7 +1607,7 @@
   function applyViewChrome(v) {
     $$('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === v));
     $$('.tab-item').forEach(n => n.classList.toggle('active', n.dataset.view === v));
-    ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'gantt', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'feedback', 'settings'].forEach(k => {
+    ['dashboard', 'consult', 'work', 'projects', 'commits', 'tasks', 'inspiration', 'gantt', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'feedback', 'settings'].forEach(k => {
       const el = $('#view-' + k);
       if (el) el.classList.toggle('hide', k !== v);
     });
@@ -1726,19 +1770,531 @@
       '<div class="stat-foot">' + esc(foot || '') + '</div></div>';
   }
 
-  // ---------------- 渲染：项目 ----------------
+  // ---------------- 渲染：我的工作（个人工作项目管理）----------------
+  // 团队维度来自 teams.csv（当前用户所属团队），项目通过 team_id 归属；
+  // 页面同时回答两件事：*下一步做什么*（推荐列表）与 *怎么做*（目标/验收/下一步计划 + 执行面板）。
+  function workRoleLabel(role) {
+    return role === 'owner' ? '负责人' : role === 'observer' ? '关注者' : '成员';
+  }
+  function workDueBadge(t) {
+    if (!t || !t.due) return '';
+    const today = todayStr();
+    const diff = daysDiff(t.due, today);
+    if (t.status !== 'done' && diff !== null && diff < 0) {
+      return '<span class="task-due overdue">已逾期 ' + Math.abs(diff) + ' 天 · ' + esc(t.due) + '</span>';
+    }
+    if (diff === 0) return '<span class="task-due" style="color:var(--accent);font-weight:600">今天到期 · ' + esc(t.due) + '</span>';
+    return '<span class="task-due">截止 ' + esc(t.due) + '</span>';
+  }
+  function workTaskButtons(t) {
+    let html = '';
+    if (t.status === 'todo' || t.status === 'blocked') {
+      html += '<button class="btn btn-sm" data-work-status="doing" data-work-task="' + esc(t.id) + '">开始</button>';
+    }
+    html += '<button class="btn btn-sm" data-work-status="done" data-work-task="' + esc(t.id) + '">' + icon('check', 14) + ' 完成</button>';
+    if (t.status !== 'done' && t.due !== todayStr()) {
+      html += '<button class="btn btn-sm" data-work-due="today" data-work-task="' + esc(t.id) + '" title="把到期日设为今天">排到今天</button>';
+    }
+    html += '<button class="btn btn-sm" data-open-task="' + esc(t.id) + '">打开</button>';
+    return html;
+  }
+
+  function renderWork() {
+    const host = $('#view-work');
+    const data = state.work.data;
+    if (!host || !data) return;
+    const stats = data.stats || {};
+    const groups = data.groups || [];
+    const teams = data.teams || [];
+    const recs = data.recommendations || [];
+    const today = data.today || todayStr();
+    const filter = state.work.teamFilter || 'all';
+    const showAll = !!state.work.showAllNext;
+
+    let html = '<div class="page-head"><div>' +
+      '<div class="page-title">我的工作</div>' +
+      '<div class="page-sub">' + esc(today) + ' · 我所属的 ' + num(stats.teamCount) + ' 个团队 · ' + num(stats.projectCount) + ' 个项目 · ' + num(stats.pendingTasks) + ' 项待办</div>' +
+      '</div><div class="head-actions">' +
+      '<button class="btn btn-sm" id="btnWorkRefresh">' + icon('refresh', 15) + ' 刷新</button>' +
+      '<button class="btn btn-primary btn-sm" id="btnWorkTeams">' + icon('users', 15) + ' 管理团队与项目归属</button>' +
+      '</div></div>';
+
+    // 概览统计
+    html += '<div class="grid grid-stats mb16">';
+    html += statCard('users', stats.teamCount, '所属团队', teams.length ? '按团队分组查看项目' : '还没有加入团队');
+    html += statCard('folder', stats.projectCount, '跟进项目', num(stats.nextActionCount) + ' 个项目已填写下一步');
+    html += statCard('list', stats.pendingTasks, '待办任务', num(stats.todoTasks) + ' 待办 · ' + num(stats.doingTasks) + ' 进行中' + (num(stats.blockedTasks) ? ' · ' + num(stats.blockedTasks) + ' 阻塞' : ''));
+    html += statCard('bolt', num(stats.overdueTasks) + num(stats.dueTodayTasks), '需要优先处理', '逾期 ' + num(stats.overdueTasks) + ' · 今天到期 ' + num(stats.dueTodayTasks));
+    html += '</div>';
+
+    // 接下来做什么：按逾期 / 到期 / 优先级 / 项目下一步综合排序
+    const visibleRecs = showAll ? recs : recs.slice(0, 5);
+    html += '<div class="glass card work-next-card mb16">' +
+      '<div class="card-head">' + icon('bolt', 18) + '<span class="card-title">接下来做什么</span>' +
+      '<span class="pill">' + recs.length + ' 项建议</span><span class="spacer"></span>' +
+      '<span class="muted work-next-hint">按逾期、到期、优先级与项目下一步综合排序</span></div>';
+    if (!recs.length) {
+      html += emptyState('没有待处理的行动项：给项目填写「下一步行动」，或新建一条待办任务。');
+    } else {
+      html += '<div class="work-next-list">';
+      visibleRecs.forEach(r => {
+        const cls = r.overdue ? 'overdue' : (r.days_left === 0 ? 'today' : (r.kind === 'project' ? 'project' : ''));
+        html += '<div class="work-next-item ' + cls + '">' +
+          '<div class="work-next-main">' +
+          '<div class="work-next-title">' + (r.kind === 'project' ? '<span class="pill pill-accent">项目下一步</span> ' : '') + esc(r.title) + '</div>' +
+          '<div class="today-meta">' +
+          '<span class="pill pill-' + (r.priority === 'P0' ? 'p0' : r.priority === 'P1' ? 'p1' : 'p2') + '">' + esc(r.priority || 'P2') + '</span>' +
+          (r.team_name ? '<span class="pill">' + esc(r.team_name) + '</span>' : '') +
+          '<span class="pill">' + esc(r.project_name || '未关联项目') + '</span>' +
+          (r.kind === 'task' && r.status ? '<span class="pill">' + esc(statusLabel(r.status)) + '</span>' : '') +
+          (r.reason ? '<span class="work-reason">' + esc(r.reason) + '</span>' : '') +
+          (r.due ? workDueBadge({ due: r.due, status: r.kind === 'task' ? r.status : 'todo' }) : '') +
+          '</div>' +
+          '<div class="work-next-how"><span class="work-how-label">怎么做</span><span>' + esc(r.how || '') + '</span></div>' +
+          '</div>' +
+          '<div class="work-next-actions">' +
+          (r.kind === 'task'
+            ? ((r.status === 'todo' || r.status === 'blocked') ? '<button class="btn btn-sm" data-work-status="doing" data-work-task="' + esc(r.id) + '">开始</button>' : '') +
+              '<button class="btn btn-sm" data-work-status="done" data-work-task="' + esc(r.id) + '">' + icon('check', 14) + ' 完成</button>' +
+              '<button class="btn btn-primary btn-sm" data-open-task="' + esc(r.id) + '">打开任务</button>'
+            : '<button class="btn btn-sm" data-work-next="' + esc(r.project_id) + '">' + icon('edit', 14) + ' 修改下一步</button>' +
+              '<button class="btn btn-primary btn-sm" data-work-newtask="' + esc(r.project_id) + '">新建任务</button>') +
+          '</div></div>';
+      });
+      html += '</div>';
+      if (recs.length > 5) {
+        html += '<div class="row mt12" style="justify-content:center"><button class="btn btn-sm" id="btnWorkToggleNext">' + (showAll ? '收起，只看前 5 项' : '展开全部 ' + recs.length + ' 项') + '</button></div>';
+      }
+    }
+    html += '</div>';
+
+    // 团队筛选
+    html += '<div class="work-filters">' +
+      '<button class="work-filter' + (filter === 'all' ? ' active' : '') + '" data-work-team-filter="all">全部团队 <span>' + num(stats.projectCount) + ' 个项目</span></button>';
+    groups.forEach(g => {
+      const key = g.is_ungrouped ? '__none__' : String(g.id);
+      html += '<button class="work-filter' + (filter === key ? ' active' : '') + '" data-work-team-filter="' + esc(key) + '">' + esc(g.name) + ' <span>' + num(g.project_count) + ' 个项目</span></button>';
+    });
+    html += '</div>';
+
+    const visibleGroups = filter === 'all' ? groups : groups.filter(g => (g.is_ungrouped ? '__none__' : String(g.id)) === filter);
+    if (!groups.length) {
+      html += '<div class="glass card">' + emptyState('还没有团队。创建团队并把项目归属进去，就能在这里按团队查看待办与下一步行动。',
+        '<button class="btn btn-primary btn-sm" id="btnWorkTeamsEmpty">' + icon('plus', 15) + ' 创建第一个团队</button>') + '</div>';
+    } else if (!visibleGroups.length) {
+      html += '<div class="glass card">' + emptyState('没有匹配的团队') + '</div>';
+    } else {
+      visibleGroups.forEach(g => {
+        html += '<section class="glass card work-team mb16">';
+        html += '<div class="work-team-head">' +
+          '<div class="work-team-title-wrap"><div class="work-team-title">' + icon('users', 17) + esc(g.name) +
+          (g.is_ungrouped ? '' : '<span class="pill pill-accent">我是' + esc(g.role_label || workRoleLabel(g.role)) + '</span>') +
+          '</div>' + (g.description ? '<div class="muted work-team-desc">' + esc(g.description) + '</div>' : '') + '</div>' +
+          '<div class="work-team-counts"><span class="pill">' + num(g.project_count) + ' 个项目</span><span class="pill">' + num(g.pending_count) + ' 项待办</span>' +
+          (num(g.overdue_count) ? '<span class="pill pill-danger">' + num(g.overdue_count) + ' 项逾期</span>' : '') + '</div>' +
+          '</div>';
+        if (!g.projects || !g.projects.length) {
+          html += '<div class="work-empty-team">' + emptyState('这个团队下还没有项目，可在「管理团队与项目归属」里把项目分配过来。') + '</div>';
+        } else {
+          html += '<div class="work-projects">';
+          g.projects.forEach(p => {
+            html += '<div class="work-project">' +
+              '<div class="work-project-head">' +
+              '<div class="work-project-name">' + esc(p.name) + '</div>' +
+              (p.group_name ? '<span class="pill">' + esc(p.group_name) + '</span>' : '') +
+              '<span class="pill pill-' + (p.priority === 'P0' ? 'p0' : p.priority === 'P1' ? 'p1' : 'p2') + '">' + esc(p.priority || 'P1') + '</span>' +
+              (p.status === 'paused' ? '<span class="pill">已暂停</span>' : '<span class="pill pill-ok">进行中</span>') +
+              '<span class="spacer"></span>' +
+              (p.branch ? '<span class="pill">' + esc(p.branch) + '</span>' : '') +
+              '<span class="muted work-health">健康 ' + num(p.health) + '</span>' +
+              '</div>' +
+              (p.goal ? '<div class="work-project-goal"><span class="work-field-label">项目目标</span>' + esc(p.goal) + '</div>' : '') +
+              '<div class="proj-next work-project-next" data-work-next="' + esc(p.id) + '" title="点击修改下一步行动">' +
+              '<span class="proj-next-label">下一步行动</span>' + esc(p.next_action || '（点击填写下一步行动）') + '</div>' +
+              '<div class="work-task-list">';
+            if (!p.pending_tasks || !p.pending_tasks.length) {
+              html += '<div class="work-no-task muted">暂无待办任务' + (num(p.done_count) ? '（已完成 ' + num(p.done_count) + ' 项）' : '') + '</div>';
+            } else {
+              p.pending_tasks.forEach(t => {
+                const overdue = t.status !== 'done' && t.due && t.due < today;
+                html += '<div class="work-task' + (overdue ? ' overdue' : '') + '">' +
+                  '<div class="work-task-main">' +
+                  '<div class="work-task-top">' +
+                  '<span class="work-task-title" data-open-task="' + esc(t.id) + '">' + esc(t.title) + '</span>' +
+                  '<span class="pill pill-' + (t.priority === 'P0' ? 'p0' : t.priority === 'P1' ? 'p1' : 'p2') + '">' + esc(t.priority || 'P2') + '</span>' +
+                  '<span class="pill' + (t.status === 'doing' ? ' pill-info' : t.status === 'blocked' ? ' pill-danger' : '') + '">' + esc(statusLabel(t.status)) + '</span>' +
+                  workDueBadge(t) +
+                  '</div>' +
+                  (t.goal || t.acceptance ? '<div class="work-task-how">' + esc(t.goal || ('验收标准：' + t.acceptance)) + '</div>' : '') +
+                  '</div>' +
+                  '<div class="work-task-actions">' + workTaskButtons(t) + '</div>' +
+                  '</div>';
+              });
+            }
+            html += '</div>';
+            if (num(p.done_count)) html += '<div class="work-project-foot muted">已完成 ' + num(p.done_count) + ' 项</div>';
+            html += '</div>';
+          });
+          html += '</div>';
+        }
+        html += '</section>';
+      });
+    }
+    renderInto(host, html);
+  }
+
+  // ---------------- 弹窗：团队与项目归属 ----------------
+  // 单操作者模式：新增 / 编辑 / 删除自己所属的团队，并给项目选择归属团队。
+  async function openWorkTeamsModal(editTeamId, editGroupId, addGroupTeamId) {
+    let teams = [], projects = [], groups = [];
+    try {
+      const r = await Promise.all([api('/api/teams'), api('/api/projects'), api('/api/groups').catch(() => [])]);
+      teams = Array.isArray(r[0]) ? r[0] : [];
+      projects = Array.isArray(r[1]) ? r[1] : [];
+      groups = Array.isArray(r[2]) ? r[2] : [];
+    } catch (e) { return toast('加载团队失败：' + e.message, 'err'); }
+    state.teams = teams;
+    state.projects = projects;
+    state.groups = groups;
+    const host = $('#modalHost');
+    if (!host) return;
+    const editing = editTeamId ? teams.find(x => x.id === editTeamId) : null;
+    const t = editing || { name: '', description: '', role: 'owner' };
+    const editingGroup = editGroupId ? groups.find(g => g.id === editGroupId) : null;
+    const groupFormOpen = !!(editingGroup || addGroupTeamId);
+    const g = editingGroup || { team_id: addGroupTeamId || (teams[0] ? teams[0].id : ''), name: '', description: '', schedule_mode: 'parallel', parallel_limit: 0, sort_order: '' };
+    const gMode = String(g.schedule_mode || '') === 'serial' ? 'serial' : 'parallel';
+    const sortedGroupsOf = (teamId) => groups.filter(x => String(x.team_id || '') === String(teamId || '')).slice().sort((a, b) => {
+      const oa = num(a.sort_order), ob = num(b.sort_order);
+      if (oa !== ob) return oa - ob;
+      return String(a.created_at || '').localeCompare(String(b.created_at || ''));
+    });
+    const groupOptions = (teamId, selected) => '<option value="">未分配项目组</option>' +
+      sortedGroupsOf(teamId).map(x => '<option value="' + esc(x.id) + '"' + (String(selected || '') === String(x.id) ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('');
+    host.innerHTML = '<div class="scrim" id="scrim"><div class="modal modal-wide" id="teamModal">' +
+      '<div class="modal-head"><span class="modal-title">团队与项目组管理</span>' +
+      '<span class="spacer"></span><button class="btn btn-icon btn-sm" id="tmClose" aria-label="关闭">' + icon('close', 16) + '</button></div>' +
+      '<div class="tm-section">' +
+      '<div class="card-head">' + icon('users', 17) + '<span class="card-title">' + (editing ? '编辑团队' : '新增团队') + '</span></div>' +
+      '<div class="field-row">' +
+      '<div class="field"><label class="field-label">团队名称 *</label><input class="input" id="tm_name" placeholder="例如：产品研发团队" value="' + esc(t.name || '') + '"></div>' +
+      '<div class="field"><label class="field-label">我的角色</label><select class="select" id="tm_role">' +
+      [['owner', '负责人'], ['member', '成员'], ['observer', '关注者']].map(x => '<option value="' + x[0] + '"' + ((t.role || 'owner') === x[0] ? ' selected' : '') + '>' + x[1] + '</option>').join('') +
+      '</select></div></div>' +
+      '<div class="field"><label class="field-label">团队说明</label><input class="input" id="tm_desc" placeholder="这个团队负责什么（可选）" value="' + esc(t.description || '') + '"></div>' +
+      '<div class="row" style="flex-wrap:wrap">' +
+      '<button class="btn btn-primary btn-sm" id="tmSave">' + icon('save', 15) + (editing ? ' 保存修改' : ' 添加团队') + '</button>' +
+      (editing ? '<button class="btn btn-sm" id="tmCancelEdit">取消编辑</button>' : '') +
+      '</div></div>' +
+      (groupFormOpen ? '<div class="tm-section" id="tmGroupForm">' +
+        '<div class="card-head">' + icon('layers', 17) + '<span class="card-title">' + (editingGroup ? '编辑项目组' : '新增项目组') + '</span></div>' +
+        '<div class="field-row">' +
+        '<div class="field"><label class="field-label">所属团队 *</label><select class="select" id="tg_team">' +
+        teams.map(x => '<option value="' + esc(x.id) + '"' + (String(g.team_id || '') === String(x.id) ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') +
+        '</select></div>' +
+        '<div class="field"><label class="field-label">项目组名称 *</label><input class="input" id="tg_name" placeholder="例如：核心交付组" value="' + esc(g.name || '') + '"></div>' +
+        '</div><div class="field-row">' +
+        '<div class="field"><label class="field-label">排期模式</label><select class="select" id="tg_mode">' +
+        '<option value="parallel"' + (gMode === 'parallel' ? ' selected' : '') + '>并行排期（同时运行多个项目）</option>' +
+        '<option value="serial"' + (gMode === 'serial' ? ' selected' : '') + '>串行排期（按顺序逐个运行）</option>' +
+        '</select></div>' +
+        '<div class="field" id="tg_limit_field"' + (gMode === 'serial' ? ' style="display:none"' : '') + '><label class="field-label">并行上限</label><input class="input" type="number" min="0" max="99" id="tg_limit" value="' + num(g.parallel_limit) + '"><div class="hint">0 表示不限并发；并行模式下每批最多同时运行几个项目。</div></div>' +
+        '</div>' +
+        '<div class="field"><label class="field-label">项目组说明</label><input class="input" id="tg_desc" placeholder="这个项目组负责什么（可选）" value="' + esc(g.description || '') + '"></div>' +
+        '<div class="row" style="flex-wrap:wrap"><button class="btn btn-primary btn-sm" id="tgSave">' + icon('save', 15) + (editingGroup ? ' 保存项目组' : ' 创建项目组') + '</button>' +
+        '<button class="btn btn-sm" id="tgCancel">取消</button></div>' +
+        '</div>' : '') +
+      '<div class="tm-section">' +
+      '<div class="card-head">' + icon('list', 17) + '<span class="card-title">我所属的团队（' + teams.length + '）</span></div>' +
+      (teams.length ? '<div class="tm-team-list">' + teams.map(x => {
+        const xGroups = sortedGroupsOf(x.id);
+        return '<div class="tm-team-row"><div class="tm-team-main"><div class="tm-team-name">' + esc(x.name) + ' <span class="pill pill-accent">' + esc(x.role_label || workRoleLabel(x.role)) + '</span></div>' +
+        (x.description ? '<div class="muted" style="font-size:12px;margin-top:3px">' + esc(x.description) + '</div>' : '') +
+        '<div class="muted" style="font-size:11.5px;margin-top:4px">' + num(x.project_count) + ' 个项目 · ' + xGroups.length + ' 个项目组 · ' + num(x.pending_count) + ' 项待办</div>' +
+        '<div class="tm-groups"><div class="tm-groups-head"><span class="muted">项目组</span>' +
+        '<button class="btn btn-sm" data-tm-group-add="' + esc(x.id) + '">' + icon('plus', 13) + ' 新增项目组</button></div>' +
+        (xGroups.length ? xGroups.map(gr => '<div class="tm-group-row"><div class="tm-group-main">' +
+          '<span class="pill ' + (String(gr.schedule_mode || '') === 'serial' ? 'pill-accent' : 'pill-info') + '">' + (String(gr.schedule_mode || '') === 'serial' ? '串行排期' : '并行排期') + '</span>' +
+          '<b>' + esc(gr.name) + '</b>' +
+          (String(gr.schedule_mode || '') !== 'serial' && num(gr.parallel_limit) > 0 ? '<span class="muted">每批最多 ' + num(gr.parallel_limit) + ' 个</span>' : '') +
+          '<span class="muted">' + num(gr.project_count) + ' 个项目</span></div>' +
+          '<div class="row" style="gap:4px"><button class="btn btn-sm" data-tm-group-edit="' + esc(gr.id) + '" title="编辑项目组">' + icon('edit', 13) + '</button>' +
+          '<button class="btn btn-sm btn-danger" data-tm-group-del="' + esc(gr.id) + '" title="删除项目组">' + icon('trash', 13) + '</button></div></div>').join('')
+          : '<div class="muted" style="font-size:12px">该团队下还没有项目组，点击「新增项目组」配置串行 / 并行排期。</div>') +
+        '</div></div>' +
+        '<div class="row" style="gap:5px;flex-wrap:wrap"><button class="btn btn-sm" data-tm-edit="' + esc(x.id) + '">' + icon('edit', 14) + ' 编辑</button>' +
+        '<button class="btn btn-sm btn-danger" data-tm-del="' + esc(x.id) + '">' + icon('trash', 14) + ' 删除</button></div>' +
+        '</div>'; }).join('') + '</div>' : '<div class="muted" style="font-size:12.5px">还没有团队，先在上方添加一个。</div>') +
+      '</div>' +
+      '<div class="tm-section">' +
+      '<div class="card-head">' + icon('folder', 17) + '<span class="card-title">项目归属与排期（' + projects.length + '）</span></div>' +
+      (projects.length ? '<div class="tm-project-list">' + projects.map(p => '<div class="tm-project-row">' +
+        '<div class="tm-project-main"><div class="tm-project-name">' + esc(p.name) + '</div>' +
+        '<div class="muted" style="font-size:11.5px">' + esc(p.priority || 'P1') + (p.status === 'archived' ? ' · 已归档' : p.status === 'paused' ? ' · 已暂停' : ' · 进行中') + ' · ' + (p.group_name ? esc(p.group_name) : '未分配项目组') + (num(p.schedule_order) > 0 && p.group_name ? ' · 排期 #' + num(p.schedule_order) : '') + '</div></div>' +
+        '<div class="tm-project-controls">' +
+        '<select class="select tm-project-select" data-tm-assign-team="' + esc(p.id) + '" aria-label="所属团队">' +
+        '<option value="">未分组</option>' +
+        teams.map(x => '<option value="' + esc(x.id) + '"' + (String(p.team_id || '') === String(x.id) ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') +
+        '</select>' +
+        '<select class="select tm-project-select" data-tm-assign-group="' + esc(p.id) + '" aria-label="所属项目组">' + groupOptions(p.team_id, p.group_id) + '</select>' +
+        '</div></div>').join('') + '</div>' : '<div class="muted" style="font-size:12.5px">还没有项目。</div>') +
+      '</div>' +
+      '<div class="modal-foot"><button class="btn" id="tmDone">完成</button></div>' +
+      '</div></div>';
+
+    const close = () => { host.innerHTML = ''; };
+    const view = state.view === 'projects' ? 'projects' : 'work';
+    const refreshModal = async (opts) => {
+      const o = opts || {};
+      await refreshAll(view);
+      await openWorkTeamsModal(o.team || '', o.group || '', o.addGroup || '');
+    };
+    $('#tmClose').onclick = close;
+    $('#tmDone').onclick = close;
+    $('#scrim').onclick = (e) => { if (e.target.id === 'scrim') close(); };
+    $('#tmSave').onclick = async () => {
+      const body = {
+        name: ($('#tm_name') ? $('#tm_name').value : '').trim(),
+        role: $('#tm_role') ? $('#tm_role').value : 'owner',
+        description: ($('#tm_desc') ? $('#tm_desc').value : '').trim()
+      };
+      if (!body.name) return toast('请填写团队名称', 'err');
+      try {
+        if (editing) await api('/api/teams/' + editing.id, { method: 'PUT', body });
+        else await api('/api/teams', { method: 'POST', body });
+        toast(editing ? '团队已保存' : '团队已创建', 'ok');
+        await refreshModal();
+      } catch (e) { toast('保存失败：' + e.message, 'err'); }
+    };
+    const cancelEdit = $('#tmCancelEdit');
+    if (cancelEdit) cancelEdit.onclick = () => openWorkTeamsModal();
+    const tgMode = $('#tg_mode');
+    if (tgMode) tgMode.onchange = () => {
+      const f = $('#tg_limit_field');
+      if (f) f.style.display = tgMode.value === 'serial' ? 'none' : '';
+    };
+    const tgSave = $('#tgSave');
+    if (tgSave) tgSave.onclick = async () => {
+      const body = {
+        team_id: $('#tg_team') ? $('#tg_team').value : '',
+        name: ($('#tg_name') ? $('#tg_name').value : '').trim(),
+        description: ($('#tg_desc') ? $('#tg_desc').value : '').trim(),
+        schedule_mode: $('#tg_mode') ? $('#tg_mode').value : 'parallel',
+        parallel_limit: $('#tg_limit') ? Math.max(0, num($('#tg_limit').value)) : 0
+      };
+      if (!body.team_id) return toast('请选择所属团队', 'err');
+      if (!body.name) return toast('请填写项目组名称', 'err');
+      try {
+        if (editingGroup) await api('/api/groups/' + editingGroup.id, { method: 'PUT', body });
+        else await api('/api/groups', { method: 'POST', body });
+        toast(editingGroup ? '项目组已保存' : '项目组已创建', 'ok');
+        await refreshModal();
+      } catch (e) { toast('保存失败：' + e.message, 'err'); }
+    };
+    const tgCancel = $('#tgCancel');
+    if (tgCancel) tgCancel.onclick = () => openWorkTeamsModal();
+    $$('#teamModal [data-tm-edit]').forEach(btn => {
+      btn.onclick = () => openWorkTeamsModal(btn.getAttribute('data-tm-edit'));
+    });
+    $$('#teamModal [data-tm-del]').forEach(btn => {
+      btn.onclick = async () => {
+        const x = teams.find(v => v.id === btn.getAttribute('data-tm-del'));
+        if (!x || !confirm('确定删除团队「' + x.name + '」？项目与任务不会删除，项目会移入未分组；该团队下的项目组也会一并删除。')) return;
+        try {
+          await api('/api/teams/' + x.id, { method: 'DELETE' });
+          toast('团队已删除，项目已移入未分组', 'ok');
+          await refreshModal();
+        } catch (e) { toast('删除失败：' + e.message, 'err'); }
+      };
+    });
+    $$('#teamModal [data-tm-group-add]').forEach(btn => {
+      btn.onclick = () => openWorkTeamsModal('', '', btn.getAttribute('data-tm-group-add'));
+    });
+    $$('#teamModal [data-tm-group-edit]').forEach(btn => {
+      btn.onclick = () => openWorkTeamsModal('', btn.getAttribute('data-tm-group-edit'));
+    });
+    $$('#teamModal [data-tm-group-del]').forEach(btn => {
+      btn.onclick = async () => {
+        const gr = groups.find(v => v.id === btn.getAttribute('data-tm-group-del'));
+        if (!gr || !confirm('确定删除项目组「' + gr.name + '」？组内项目不会删除，但会变成所属团队下的未分组项目。')) return;
+        try {
+          await api('/api/groups/' + gr.id, { method: 'DELETE' });
+          toast('项目组已删除，组内项目已移出项目组', 'ok');
+          await refreshModal();
+        } catch (e) { toast('删除失败：' + e.message, 'err'); }
+      };
+    });
+    $$('#teamModal [data-tm-assign-team]').forEach(sel => {
+      sel.onchange = async () => {
+        const pid = sel.getAttribute('data-tm-assign-team');
+        try {
+          await api('/api/projects/' + pid, { method: 'PUT', body: { team_id: sel.value, group_id: '' } });
+          toast(sel.value ? '已调整项目归属' : '已移入未分组', 'ok');
+          await refreshModal();
+        } catch (e) { toast('调整失败：' + e.message, 'err'); }
+      };
+    });
+    $$('#teamModal [data-tm-assign-group]').forEach(sel => {
+      sel.onchange = async () => {
+        const pid = sel.getAttribute('data-tm-assign-group');
+        const p = projects.find(v => v.id === pid) || {};
+        const gr = groups.find(v => v.id === sel.value);
+        const teamId = gr ? String(gr.team_id || '') : String(p.team_id || '');
+        try {
+          await api('/api/projects/' + pid, { method: 'PUT', body: { team_id: teamId, group_id: sel.value } });
+          toast(sel.value ? '已加入项目组' : '已移出项目组', 'ok');
+          await refreshModal();
+        } catch (e) { toast('调整失败：' + e.message, 'err'); }
+      };
+    });
+  }
+
+  // ---------------- 项目组排期辅助（与服务端 schedule.js 规则一致）----------------
+  function projectSchedEnabled(p) {
+    const v = p && p.schedule_enabled;
+    return !(v === 0 || v === false || String(v) === '0' || String(v) === 'false');
+  }
+  function sortScheduleProjects(list) {
+    const orderOf = (p) => { const n = num(p.schedule_order); return n > 0 ? n : Number.MAX_SAFE_INTEGER; };
+    return list.slice().sort((a, b) => {
+      const oa = orderOf(a), ob = orderOf(b);
+      if (oa !== ob) return oa - ob;
+      const ca = String(a.created_at || ''), cb = String(b.created_at || '');
+      if (ca !== cb) return ca < cb ? -1 : 1;
+      return String(a.id || '').localeCompare(String(b.id || ''));
+    });
+  }
+  function schedulePlanFor(projects, group) {
+    const all = sortScheduleProjects((projects || []).filter(p => String(p.group_id || '') === String(group.id)));
+    const runnable = all.filter(p => projectSchedEnabled(p) && String(p.status || 'active') === 'active');
+    const mode = String(group.schedule_mode || '') === 'serial' ? 'serial' : 'parallel';
+    const limit = Math.max(0, num(group.parallel_limit));
+    const waves = [];
+    if (mode === 'serial') runnable.forEach(p => waves.push([p]));
+    else {
+      const size = limit > 0 ? limit : Math.max(1, runnable.length);
+      for (let i = 0; i < runnable.length; i += size) waves.push(runnable.slice(i, i + size));
+    }
+    const waveOf = {};
+    waves.forEach((w, i) => w.forEach(p => { waveOf[p.id] = i + 1; }));
+    return { all, runnable, waves, waveOf, mode, limit, skipped: all.length - runnable.length };
+  }
+  function groupScheduleSummary(projects, group) {
+    const plan = schedulePlanFor(projects, group);
+    if (!plan.runnable.length) {
+      return { plan, text: plan.all.length ? '暂无参与排期的进行中项目' : '暂无参与排期的项目' };
+    }
+    if (plan.mode === 'serial') {
+      return { plan, text: '串行排期：' + plan.waves.map((w, i) => (i + 1) + '. ' + w[0].name).join(' → ') };
+    }
+    const lim = plan.limit > 0 ? '每批最多 ' + plan.limit + ' 个' : '不限并发';
+    return { plan, text: '并行排期（' + lim + '）：' + plan.waves.map((w, i) => '第 ' + (i + 1) + ' 批 ' + w.map(p => p.name).join('、')).join('；') };
+  }
+  function sortedTeams() {
+    return (state.teams || []).slice().sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
+  }
+  function sortedGroups() {
+    return (state.groups || []).slice().sort((a, b) => {
+      const oa = num(a.sort_order), ob = num(b.sort_order);
+      if (oa !== ob) return oa - ob;
+      return String(a.created_at || '').localeCompare(String(b.created_at || ''));
+    });
+  }
+  function projectCardHtml(p, opt) {
+    const o = opt || {};
+    const hc = num(p.health) >= 80 ? 'var(--ok)' : num(p.health) >= 60 ? 'var(--info)' : num(p.health) >= 40 ? 'var(--warn)' : 'var(--danger)';
+    const recent = p.recent_files || [];
+    const fav = isFavoriteProject(p);
+    let schedulePill = '';
+    if (p.group_id) {
+      if (o.sched && o.sched.waveOf[p.id]) {
+        schedulePill = '<span class="pill pill-info">' + (o.sched.mode === 'serial' ? '串行 #' : '第 ') + o.sched.waveOf[p.id] + (o.sched.mode === 'serial' ? '' : ' 批') + '</span>';
+      } else if (!(projectSchedEnabled(p) && String(p.status || 'active') === 'active')) {
+        schedulePill = '<span class="pill">不参与排期</span>';
+      }
+    }
+    let html = '<div class="glass proj-card glass-hover' + (fav ? ' is-fav' : '') + '" id="proj-' + esc(p.id) + '">' +
+      '<div class="proj-top">' +
+      '<div class="proj-name ellipsis">' + esc(p.name) + '</div>' +
+      (o.showTeam !== false && p.team_name ? '<span class="pill">' + esc(p.team_name) + '</span>' : '') +
+      (o.showGroup && p.group_name ? '<span class="pill">' + esc(p.group_name) + '</span>' : '') +
+      schedulePill +
+      '<span class="pill pill-' + (p.priority === 'P0' ? 'p0' : p.priority === 'P1' ? 'p1' : 'p2') + '">' + esc(p.priority) + '</span>' +
+      '<div class="proj-actions">' +
+      '<button class="btn btn-icon btn-sm fav-btn' + (fav ? ' active' : '') + '" data-fav="' + esc(p.id) + '" title="' + (fav ? '取消收藏' : '收藏') + '" aria-label="' + (fav ? '取消收藏' : '收藏') + '" aria-pressed="' + (fav ? 'true' : 'false') + '">' + icon('star', 15) + '</button>' +
+      '<button class="btn btn-icon btn-sm" data-scan="' + esc(p.id) + '" title="立即扫描" aria-label="扫描">' + icon('scan', 15) + '</button>' +
+      '<button class="btn btn-icon btn-sm" data-edit="' + esc(p.id) + '" title="编辑" aria-label="编辑">' + icon('edit', 15) + '</button>' +
+      '<button class="btn btn-icon btn-sm" data-del="' + esc(p.id) + '" title="删除" aria-label="删除">' + icon('trash', 15) + '</button>' +
+      '</div></div>';
+    html += '<div class="proj-path mono ellipsis" title="' + esc(p.folder_path) + '">' + esc(p.folder_path) + '</div>';
+    if (p.last_commit_msg) {
+      html += '<div class="proj-commit"><span style="color:' + 'var(--accent)' + '">' + esc(p.branch || '—') + '</span> · ' +
+        esc(p.last_commit_msg) + '<div class="muted" style="margin-top:3px;font-size:11.5px">' + esc(p.rel_commit || p.last_commit_at || '') + '</div></div>';
+    } else if (p.is_git === 1 || p.is_git === '1') {
+      html += '<div class="proj-commit muted">git 仓库，暂无提交记录</div>';
+    } else {
+      html += '<div class="proj-commit muted">非 git 仓库，仅按文件变更追踪</div>';
+    }
+    html += '<div class="proj-metrics">' +
+      '<span>文件 <b>' + nfmt(p.file_count) + '</b></span>' +
+      '<span>代码行 <b>' + nfmt(p.code_lines) + '</b></span>' +
+      '<span>健康 <b style="color:' + hc + '">' + num(p.health) + '</b></span>' +
+      (num(p.dirty_count) > 0 ? '<span style="color:var(--warn)">未提交 <b>' + num(p.dirty_count) + '</b></span>' : '') +
+      '</div>';
+    if (p.auto_summary) {
+      html += '<div class="muted" style="font-size:12px;line-height:1.55">' + esc(p.auto_summary) + '</div>';
+    }
+    if (recent.length) {
+      html += '<div class="muted" style="font-size:11.5px">最近改动：' +
+        esc(recent.slice(0, 2).map(f => String(f.path).split(/[\\/]/).pop()).join('、')) + '</div>';
+    }
+    html += '<div class="proj-next" data-next="' + esc(p.id) + '" title="点击编辑下一步计划">' +
+      '<span class="proj-next-label">下一步计划</span>' +
+      esc(p.next_action || '（点击填写下一步计划）') + '</div>';
+    if (p.last_scan_at) {
+      html += '<div class="muted" style="font-size:11.5px">上次扫描：' + esc(p.last_scan_at) + '</div>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  // ---------------- 渲染：项目（团队 → 项目组 → 项目，支持串行 / 并行排期）----------------
   function renderProjects() {
     const host = $('#view-projects');
-    const kw = state.filters.projectKeyword.toLowerCase();
-    const pr = state.filters.projectPriority;
-    let list = state.projects || [];
-    if (kw) list = list.filter(p => (p.name + ' ' + (p.folder_path || '') + ' ' + (p.tags || '')).toLowerCase().includes(kw));
-    if (pr) list = list.filter(p => p.priority === pr);
+    if (!host) return;
+    const allProjects = state.projects || [];
+    const teams = sortedTeams();
+    const groups = sortedGroups();
+    const teamById = {}, groupById = {};
+    teams.forEach(t => { teamById[String(t.id)] = t; });
+    groups.forEach(g => { groupById[String(g.id)] = g; });
+    const kw = String(state.filters.projectKeyword || '').toLowerCase();
+    const pr = state.filters.projectPriority || '';
+    let teamFilter = state.filters.projectTeam || '';
+    let groupFilter = state.filters.projectGroup || '';
+    if (teamFilter && !teamById[teamFilter]) { teamFilter = ''; state.filters.projectTeam = ''; }
+    if (groupFilter) {
+      const g = groupById[groupFilter];
+      if (!g || (teamFilter && String(g.team_id || '') !== teamFilter)) { groupFilter = ''; state.filters.projectGroup = ''; }
+    }
+    const matches = (p) => {
+      if (kw && !((p.name || '') + ' ' + (p.folder_path || '') + ' ' + (p.tags || '') + ' ' + (p.group_name || '') + ' ' + (p.team_name || '')).toLowerCase().includes(kw)) return false;
+      if (pr && p.priority !== pr) return false;
+      if (teamFilter && String(p.team_id || '') !== teamFilter) return false;
+      if (groupFilter && String(p.group_id || '') !== groupFilter) return false;
+      return true;
+    };
+    const matched = allProjects.filter(matches);
+    const narrow = !!(kw || pr || groupFilter);
+    const teamMatches = (p) => !!teamById[String(p.team_id || '')];
+    const groupOf = (p) => groupById[String(p.group_id || '')];
 
     let html = '<div class="page-head"><div>' +
       '<div class="page-title">项目</div>' +
-      '<div class="page-sub">共 ' + (state.projects || []).length + ' 个项目' + (list.length !== (state.projects || []).length ? '，筛选出 ' + list.length + ' 个' : '') + '</div>' +
+      '<div class="page-sub">共 ' + allProjects.length + ' 个项目 · ' + teams.length + ' 个团队 · ' + groups.length + ' 个项目组' +
+      (matched.length !== allProjects.length ? '，筛选出 ' + matched.length + ' 个' : '') + '</div>' +
       '</div><div class="head-actions">' +
+      '<button class="btn btn-sm" id="btnProjectTeams" title="创建团队与项目组，调整项目的团队 / 项目组归属">' + icon('users', 15) + ' 团队与项目组</button>' +
       '<button class="btn btn-sm" data-discover title="指定一个总目录，扫描旗下的子项目并批量导入">' + icon('folder', 15) + ' 扫描目录导入</button>' +
       '<button class="btn btn-sm" id="btnScanAll">' + icon('scan', 15) + ' 扫描全部</button>' +
       '<button class="btn btn-primary btn-sm" id="btnNewProject">' + icon('plus', 15) + ' 新增项目</button>' +
@@ -1747,13 +2303,19 @@
     html += '<div class="searchbar">' +
       '<div style="position:relative;flex:1;min-width:180px;display:flex;align-items:center">' +
       '<span style="position:absolute;left:11px;color:var(--text-3);display:flex">' + icon('search', 16) + '</span>' +
-      '<input class="input" id="fProjectKw" style="padding-left:36px" placeholder="搜索项目名 / 路径 / 标签" value="' + esc(state.filters.projectKeyword) + '">' +
+      '<input class="input" id="fProjectKw" style="padding-left:36px" placeholder="搜索项目名 / 路径 / 标签 / 项目组" value="' + esc(state.filters.projectKeyword) + '">' +
       '</div>' +
+      '<select class="select" id="fProjectTeam"><option value="">全部团队</option>' +
+      teams.map(t => '<option value="' + esc(t.id) + '"' + (teamFilter === String(t.id) ? ' selected' : '') + '>' + esc(t.name) + '</option>').join('') +
+      '</select>' +
+      '<select class="select" id="fProjectGroup"><option value="">全部项目组</option>' +
+      groups.filter(g => !teamFilter || String(g.team_id || '') === teamFilter).map(g => '<option value="' + esc(g.id) + '"' + (groupFilter === String(g.id) ? ' selected' : '') + '>' + esc(g.name) + '</option>').join('') +
+      '</select>' +
       '<select class="select" id="fProjectPri"><option value="">全部优先级</option>' +
       ['P0', 'P1', 'P2'].map(p => '<option value="' + p + '"' + (state.filters.projectPriority === p ? ' selected' : '') + '>' + p + '</option>').join('') +
       '</select></div>';
 
-    const favs = (state.projects || []).filter(isFavoriteProject);
+    const favs = allProjects.filter(isFavoriteProject);
     if (favs.length) {
       html += '<div class="glass card quick-favs" aria-label="收藏项目">' +
         '<span class="quick-favs-label">' + icon('star', 14) + ' 收藏项目</span>' +
@@ -1761,67 +2323,96 @@
         '</div>';
     }
 
-    if (!list.length) {
-      html += '<div class="glass card">' + emptyState(
-        (state.projects || []).length ? '没有匹配的项目' : '还没有配置项目',
-        '<button class="btn btn-primary btn-sm" id="btnNewProject2">' + icon('plus', 15) + ' 新增第一个项目</button>'
-      ) + '</div>';
+    if (!allProjects.length) {
+      html += '<div class="glass card">' + emptyState('还没有配置项目',
+        '<button class="btn btn-primary btn-sm" id="btnNewProject2">' + icon('plus', 15) + ' 新增第一个项目</button>') + '</div>';
       renderInto(host, html);
       return;
     }
 
-    html += '<div class="grid grid-cards">';
-    list.forEach(p => {
-      const hc = num(p.health) >= 80 ? 'var(--ok)' : num(p.health) >= 60 ? 'var(--info)' : num(p.health) >= 40 ? 'var(--warn)' : 'var(--danger)';
-      const recent = p.recent_files || [];
-      const fav = isFavoriteProject(p);
-      html += '<div class="glass proj-card glass-hover' + (fav ? ' is-fav' : '') + '" id="proj-' + esc(p.id) + '">' +
-        '<div class="proj-top">' +
-        '<div class="proj-name ellipsis">' + esc(p.name) + '</div>' +
-        '<span class="pill pill-' + (p.priority === 'P0' ? 'p0' : p.priority === 'P1' ? 'p1' : 'p2') + '">' + esc(p.priority) + '</span>' +
-        '<div class="proj-actions">' +
-        '<button class="btn btn-icon btn-sm fav-btn' + (fav ? ' active' : '') + '" data-fav="' + esc(p.id) + '" title="' + (fav ? '取消收藏' : '收藏') + '" aria-label="' + (fav ? '取消收藏' : '收藏') + '" aria-pressed="' + (fav ? 'true' : 'false') + '">' + icon('star', 15) + '</button>' +
-        '<button class="btn btn-icon btn-sm" data-scan="' + esc(p.id) + '" title="立即扫描" aria-label="扫描">' + icon('scan', 15) + '</button>' +
-        '<button class="btn btn-icon btn-sm" data-edit="' + esc(p.id) + '" title="编辑" aria-label="编辑">' + icon('edit', 15) + '</button>' +
-        '<button class="btn btn-icon btn-sm" data-del="' + esc(p.id) + '" title="删除" aria-label="删除">' + icon('trash', 15) + '</button>' +
+    if (!teams.length) {
+      html += '<div class="glass card team-onboard mb16"><div class="row-wrap">' +
+        '<div style="flex:1;min-width:220px"><div class="card-title">' + icon('users', 16) + ' 还没有团队与项目组</div>' +
+        '<div class="muted mt8" style="font-size:12.5px;line-height:1.6">创建团队并在团队下配置项目组，即可给同组项目安排串行或并行排期。当前所有项目先显示在下方「未分组项目」。</div></div>' +
+        '<button class="btn btn-primary btn-sm" id="btnProjectTeamsEmpty">' + icon('plus', 15) + ' 创建团队与项目组</button>' +
         '</div></div>';
+    }
 
-      html += '<div class="proj-path mono ellipsis" title="' + esc(p.folder_path) + '">' + esc(p.folder_path) + '</div>';
-
-      if (p.last_commit_msg) {
-        html += '<div class="proj-commit"><span style="color:' + 'var(--accent)' + '">' + esc(p.branch || '—') + '</span> · ' +
-          esc(p.last_commit_msg) + '<div class="muted" style="margin-top:3px;font-size:11.5px">' + esc(p.rel_commit || p.last_commit_at || '') + '</div></div>';
-      } else if (p.is_git === 1 || p.is_git === '1') {
-        html += '<div class="proj-commit muted">git 仓库，暂无提交记录</div>';
-      } else {
-        html += '<div class="proj-commit muted">非 git 仓库，仅按文件变更追踪</div>';
+    const teamBlocks = [];
+    const teamsToShow = teams.filter(t => !teamFilter || String(t.id) === teamFilter);
+    teamsToShow.forEach(t => {
+      const tid = String(t.id);
+      const teamGroups = groups.filter(g => String(g.team_id || '') === tid && (!groupFilter || String(g.id) === groupFilter));
+      const teamAllProjects = allProjects.filter(p => String(p.team_id || '') === tid);
+      const teamMatched = matched.filter(p => String(p.team_id || '') === tid);
+      let groupHtml = '';
+      teamGroups.forEach(g => {
+        const gid = String(g.id);
+        const gProjects = teamMatched.filter(p => String(p.group_id || '') === gid);
+        if (narrow && !gProjects.length && groupFilter !== gid) return;
+        const summary = groupScheduleSummary(allProjects, g);
+        const totalInGroup = allProjects.filter(p => String(p.group_id || '') === gid).length;
+        groupHtml += '<div class="glass group-board" data-group="' + esc(gid) + '">' +
+          '<div class="group-board-head"><div class="group-board-title-wrap">' +
+          '<div class="group-board-title">' + icon('layers', 15) + esc(g.name) +
+          '<span class="pill ' + (summary.plan.mode === 'serial' ? 'pill-accent' : 'pill-info') + '">' + (summary.plan.mode === 'serial' ? '串行排期' : '并行排期') + '</span>' +
+          (summary.plan.mode === 'parallel' && summary.plan.limit > 0 ? '<span class="pill">并发上限 ' + summary.plan.limit + '</span>' : '') +
+          '<span class="pill">' + totalInGroup + ' 个项目</span></div>' +
+          (g.description ? '<div class="muted group-desc">' + esc(g.description) + '</div>' : '') +
+          '<div class="group-plan">' + esc(summary.text) + (summary.plan.skipped ? '（' + summary.plan.skipped + ' 个不参与）' : '') + '</div>' +
+          '</div><div class="group-board-actions">' +
+          '<button class="btn btn-sm" data-group-run="' + esc(gid) + '" title="按排期顺序逐个（串行）或分批并发（并行）扫描项目">' + icon('play', 13) + ' 按排期运行</button>' +
+          '<button class="btn btn-sm" data-group-edit="' + esc(gid) + '">' + icon('edit', 13) + ' 排期设置</button>' +
+          '<button class="btn btn-sm" data-group-add-project="' + esc(gid) + '">' + icon('plus', 13) + ' 项目</button>' +
+          '</div></div>' +
+          (gProjects.length
+            ? '<div class="grid grid-cards">' + gProjects.map(p => projectCardHtml(p, { sched: summary.plan, showTeam: false })).join('') + '</div>'
+            : '<div class="group-empty muted">' + (narrow ? '没有匹配的项目' : '这个项目组还没有项目，点击「项目」添加。') + '</div>') +
+          '</div>';
+      });
+      const ungroupedTeamProjects = teamMatched.filter(p => {
+        const g = groupOf(p);
+        return !g || String(g.team_id || '') !== tid;
+      });
+      if (ungroupedTeamProjects.length) {
+        groupHtml += '<div class="glass group-board group-board-ungrouped" data-group="">' +
+          '<div class="group-board-head"><div class="group-board-title-wrap">' +
+          '<div class="group-board-title">' + icon('layers', 15) + esc(t.name) + ' · 未分组项目<span class="pill">' + ungroupedTeamProjects.length + ' 个项目</span></div>' +
+          '<div class="group-plan">这些项目属于该团队但未加入项目组，不参与项目组排期；可在项目编辑里选择项目组。</div>' +
+          '</div></div>' +
+          '<div class="grid grid-cards">' + ungroupedTeamProjects.map(p => projectCardHtml(p, { showGroup: false, showTeam: false })).join('') + '</div>' +
+          '</div>';
       }
-
-      html += '<div class="proj-metrics">' +
-        '<span>文件 <b>' + nfmt(p.file_count) + '</b></span>' +
-        '<span>代码行 <b>' + nfmt(p.code_lines) + '</b></span>' +
-        '<span>健康 <b style="color:' + hc + '">' + num(p.health) + '</b></span>' +
-        (num(p.dirty_count) > 0 ? '<span style="color:var(--warn)">未提交 <b>' + num(p.dirty_count) + '</b></span>' : '') +
-        '</div>';
-
-      if (p.auto_summary) {
-        html += '<div class="muted" style="font-size:12px;line-height:1.55">' + esc(p.auto_summary) + '</div>';
-      }
-      if (recent.length) {
-        html += '<div class="muted" style="font-size:11.5px">最近改动：' +
-          esc(recent.slice(0, 2).map(f => String(f.path).split(/[\\/]/).pop()).join('、')) + '</div>';
-      }
-
-      html += '<div class="proj-next" data-next="' + esc(p.id) + '" title="点击编辑下一步计划">' +
-        '<span class="proj-next-label">下一步计划</span>' +
-        esc(p.next_action || '（点击填写下一步计划）') + '</div>';
-
-      if (p.last_scan_at) {
-        html += '<div class="muted" style="font-size:11.5px">上次扫描：' + esc(p.last_scan_at) + '</div>';
-      }
-      html += '</div>';
+      if (narrow && !groupHtml) return;
+      teamBlocks.push('<section class="team-board" data-team="' + esc(tid) + '">' +
+        '<div class="glass team-board-head">' +
+        '<div class="team-board-main"><div class="team-board-title">' + icon('users', 17) + esc(t.name) +
+        (t.role_label || t.role ? '<span class="pill pill-accent">' + esc(t.role_label || workRoleLabel(t.role)) + '</span>' : '') +
+        '<span class="pill">' + teamGroups.length + ' 个项目组</span><span class="pill">' + teamAllProjects.length + ' 个项目</span></div>' +
+        (t.description ? '<div class="muted team-board-desc">' + esc(t.description) + '</div>' : '') +
+        '</div><div class="team-board-actions">' +
+        '<button class="btn btn-sm" data-team-add-group="' + esc(tid) + '">' + icon('plus', 13) + ' 新增项目组</button>' +
+        '<button class="btn btn-sm" data-team-manage="' + esc(tid) + '">' + icon('edit', 13) + ' 管理</button>' +
+        '</div></div>' +
+        (groupHtml || '<div class="glass group-board group-board-empty"><div class="group-empty muted">这个团队还没有项目组，点击「新增项目组」开始配置串行 / 并行排期。</div></div>') +
+        '</section>');
     });
-    html += '</div>';
+    if (teamBlocks.length) html += '<div class="team-board-list">' + teamBlocks.join('') + '</div>';
+
+    const unassigned = matched.filter(p => !teamMatches(p));
+    if (unassigned.length) {
+      html += '<section class="team-board team-board-unassigned" data-team="">' +
+        '<div class="glass team-board-head"><div class="team-board-main"><div class="team-board-title">' + icon('users', 17) + '未分组项目' +
+        '<span class="pill">' + unassigned.length + ' 个项目</span></div>' +
+        '<div class="muted team-board-desc">还没有归属团队；可在项目编辑里选择团队和项目组，参与团队排期。</div></div></div>' +
+        '<div class="glass group-board group-board-ungrouped"><div class="grid grid-cards">' +
+        unassigned.map(p => projectCardHtml(p, { showGroup: false })).join('') +
+        '</div></div></section>';
+    }
+
+    if (!teamBlocks.length && !unassigned.length) {
+      html += '<div class="glass card">' + emptyState('没有匹配的项目') + '</div>';
+    }
     renderInto(host, html);
   }
 
@@ -1886,7 +2477,7 @@
   }
 
   // ---------------- 渲染：任务 ----------------
-  // 已完成满 3 天的任务按已归档处理（服务端启动/读取时也会落盘为 archived；这里做前端兜底）
+  // 已完成满 3 天的任务，即使服务端尚未回写 archived，前端也按已归档处理（默认列表隐藏）
   const TASK_ARCHIVE_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
   function isTaskArchived(t, nowMs) {
     if (!t) return false;
@@ -1909,10 +2500,8 @@
     const today = todayStr();
     const allTasks = state.tasks || [];
     const archivedCount = allTasks.filter(t => isTaskArchived(t)).length;
-    const fs = state.filters.taskStatus;
     let list = allTasks.filter(t => !isTaskArchived(t));
-    if (fs === 'archived') list = allTasks.filter(t => isTaskArchived(t));
-    else if (fs) list = list.filter(t => effectiveTaskStatus(t) === fs);
+    const fs = state.filters.taskStatus;
 
     let html = '<div class="page-head"><div>' +
       '<div class="page-title">任务调度</div>' +
@@ -1923,6 +2512,9 @@
       '<button class="btn btn-sm" id="btnNightRun">' + icon('clock', 15) + ' 立即执行</button>' +
       '<button class="btn btn-primary btn-sm" id="btnNewTask">' + icon('plus', 15) + ' 新建任务</button>' +
       '</div></div>';
+
+    if (fs === 'archived') list = allTasks.filter(t => isTaskArchived(t));
+    else if (fs) list = list.filter(t => effectiveTaskStatus(t) === fs);
 
     // 空列表提前返回：原实现是先把 4 列看板拼完、再发现没任务把整段 html 扔掉重拼 ——
     // 白做一遍字符串拼接，也让「空态」这段逻辑读起来像事后补丁。
@@ -1979,10 +2571,9 @@
     note: { label: '备注', icon: 'edit' }
   };
   const INSP_TASK_TYPE = { bug: '缺陷', requirement: '需求', refactor: '重构 / 架构', research: '调研', other: '其他' };
-  /** 灵感归档区当前项目 / 分类下可操作的任务（过滤规则与列表渲染一致：默认排除已归档任务） */
+  /** 灵感归档区当前项目 / 分类下可操作的任务（过滤规则与列表渲染一致：排除已归档任务） */
   function inspTaskList(pid, tab) {
-    const includeArchived = !!(state.inspiration && state.inspiration.showArchived);
-    const base = (state.tasks || []).filter(t => t.project_id === pid && (includeArchived || !isTaskArchived(t)));
+    const base = (state.tasks || []).filter(t => t.project_id === pid && !isTaskArchived(t));
     if (tab === 'bug') return base.filter(t => t.type === 'bug');
     if (tab === 'todo') return base.filter(t => t.type !== 'bug');
     return [];
@@ -2037,10 +2628,9 @@
     const newest = (a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''));
     const allTasks = state.tasks || [];
     const archivedTasks = allTasks.filter(t => isTaskArchived(t));
-    const projectTasks = allTasks.filter(t => t.project_id === pid);
-    const visibleTasks = ins.showArchived ? projectTasks : projectTasks.filter(t => !isTaskArchived(t));
-    const bugTasks = visibleTasks.filter(t => t.type === 'bug').slice().sort(newest);
-    const todoTasks = visibleTasks.filter(t => t.type !== 'bug').slice().sort(newest);
+    const projectTasks = allTasks.filter(t => t.project_id === pid && !isTaskArchived(t));
+    const bugTasks = projectTasks.filter(t => t.type === 'bug').slice().sort(newest);
+    const todoTasks = projectTasks.filter(t => t.type !== 'bug').slice().sort(newest);
     const projectNotes = (ins.notes || []).filter(n => n.project_id === pid).slice().sort(newest);
     const tab = ['bug', 'todo', 'note'].includes(ins.tab) ? ins.tab : 'bug';
     const currentTasks = tab === 'bug' ? bugTasks : tab === 'todo' ? todoTasks : [];
@@ -2059,10 +2649,7 @@
     html += '<div class="glass insp-archive">' +
       '<div class="insp-section-head"><div><div class="insp-section-title">' + icon('target', 17) + ' 项目归档</div>' +
       '<div class="hint">AI 自动写入的清单 · Bug / ToDo 可直接打开任务执行面板</div></div>' +
-      '<div class="insp-archive-controls">' +
-      (project ? '<label class="insp-show-archived" title="已完成满 3 天的任务会自动归档并默认隐藏">' +
-        '<input type="checkbox" id="insShowArchived"' + (ins.showArchived ? ' checked' : '') + '>' +
-        '<span>显示已归档</span><span class="pill">' + archivedTasks.length + '</span></label>' : '') +
+      '<div class="insp-archive-tools">' +
       (projects.length ? '<select class="select insp-project-select" id="insProject" aria-label="选择归档项目">' +
         projectSelectOptions(projects, pid) +
         '</select>' + projectSortSelectHtml('insProjectSort') : '') +
@@ -2392,6 +2979,7 @@
     ta.dispatchEvent(new Event('input', { bubbles: true })); // 让草稿与字数计数同步
   }
 
+  // ---------------- 渲染：用户反馈（v2.1） ----------------
   // ---------------- 渲染：甘特图与会议纪要（v2.2） ----------------
   const GANTT_STATUS = { todo: '待开始', doing: '进行中', done: '已完成', blocked: '阻塞' };
   const GANTT_STATUS_PILL = { todo: '', doing: 'pill-info', done: 'pill-ok', blocked: 'pill-danger' };
@@ -3382,8 +3970,243 @@
     reader.readAsText(file, 'utf-8');
   }
 
-  // ---------------- 渲染：用户反馈（v2.1） ----------------
+
   // 反馈入口在网页控制台（桌面版 / DSH 插件内嵌页）都可用；列表即「网页后端」的反馈收件箱。
+  // ---------------- 渲染：项目状态咨询（v2.2） ----------------
+  // 只读问答：把问题、项目与语言发给 POST /api/consult，由服务端依据本地项目数据生成四章节回答；
+  // 最近 6 条咨询存在 localStorage（pm_consult_history），刷新或 DSH 抽屉卸载重开后仍可回看。
+  const LS_CONSULT_HISTORY = 'pm_consult_history';
+  const CONSULT_HISTORY_MAX = 6;
+  const CONSULT_LEVEL = {
+    zh: { high: '高', mid: '中', low: '低', info: '提示' },
+    en: { high: 'High', mid: 'Medium', low: 'Low', info: 'Info' }
+  };
+  const CONSULT_SECTION_ICONS = { progress: 'gauge', blockers: 'alert', milestones: 'flag', risks: 'shield' };
+
+  function readConsultHistory() {
+    try {
+      const raw = localStorage.getItem(LS_CONSULT_HISTORY);
+      if (!raw) return [];
+      const arr = JSON.parse(raw);
+      if (!Array.isArray(arr)) return [];
+      return arr.filter(x => x && typeof x === 'object' && x.result && typeof x.result.answer === 'string' && Array.isArray(x.result.sections)).slice(0, CONSULT_HISTORY_MAX);
+    } catch (e) { return []; }
+  }
+  function saveConsultHistory() {
+    try {
+      const arr = (state.consult.history || []).slice(0, CONSULT_HISTORY_MAX);
+      if (arr.length) localStorage.setItem(LS_CONSULT_HISTORY, JSON.stringify(arr));
+      else localStorage.removeItem(LS_CONSULT_HISTORY);
+    } catch (e) { /* 本地存储不可用：仅保留当前会话 */ }
+  }
+  function pushConsultHistory(result, question) {
+    if (!result || !result.project) return;
+    const pid = String(result.project.id || '');
+    const entry = {
+      question: String(question || ''),
+      asked_at: String(result.generated_at || ''),
+      project: { id: pid, name: String(result.project.name || '') },
+      result: result
+    };
+    const rest = (state.consult.history || []).filter(h => !(h && h.question === entry.question && h.project && String(h.project.id) === pid));
+    state.consult.history = [entry].concat(rest).slice(0, CONSULT_HISTORY_MAX);
+    saveConsultHistory();
+  }
+  function consultQuickAsks() {
+    const en = state.lang === 'en';
+    return [
+      { label: en ? 'Overall assessment' : '整体评估', question: en ? 'Give me an overall assessment of this project' : '请整体评估一下这个项目的状态' },
+      { label: en ? 'Current progress' : '当前进展如何？', question: en ? 'What is the current progress of this project?' : '这个项目目前的进展如何？' },
+      { label: en ? 'Blockers' : '有哪些阻力点？', question: en ? 'What are the current blockers?' : '当前有哪些阻力点？' },
+      { label: en ? 'Milestones' : '最近的里程碑？', question: en ? 'What are the upcoming milestones?' : '最近的里程碑是什么？' },
+      { label: en ? 'Potential risks' : '潜在风险？', question: en ? 'What are the potential risks?' : '有哪些潜在风险？' }
+    ];
+  }
+
+  function renderConsultAnswer(result) {
+    if (!result || !Array.isArray(result.sections)) return '';
+    // 历史回答按当时生成的语言渲染标签，避免切换界面语言后旧回答标签与正文语言不一致
+    const en = (result.lang || state.lang) === 'en';
+    const levels = en ? CONSULT_LEVEL.en : CONSULT_LEVEL.zh;
+    const focusText = result.overview
+      ? (en ? 'Overall assessment' : '整体评估')
+      : (en ? ('Focus: ' + (result.focus_labels || []).join(' · ')) : ('本次关注：' + (result.focus_labels || []).join(' · ')));
+    const project = result.project || {};
+    let html = '<div class="glass consult-answer" data-i18n-skip="1">' +
+      '<div class="consult-answer-head">' +
+      '<span class="consult-answer-icon">' + icon('chat', 18) + '</span>' +
+      '<div class="consult-answer-headmain">' +
+      '<div class="consult-answer-project">' + esc(project.name || '') + '</div>' +
+      '<div class="consult-answer-meta">' + esc(result.generated_at || '') + ' · ' + esc(focusText) + '</div>' +
+      '</div><span class="spacer"></span>' +
+      (project.health !== null && project.health !== undefined
+        ? '<span class="pill">' + (en ? 'Health ' : '健康度 ') + esc(project.health) + (project.health_label ? ' · ' + esc(project.health_label) : '') + '</span>'
+        : '') +
+      '</div>' +
+      '<div class="consult-answer-lead">' + esc(result.answer || '') + '</div>' +
+      '<div class="consult-sections">';
+    result.sections.forEach(sec => {
+      const points = Array.isArray(sec.points) ? sec.points : [];
+      const pts = points.map(p => {
+        const lv = p && p.level ? String(p.level) : 'info';
+        return '<li class="consult-point"><span class="consult-level lv-' + esc(lv) + '">' + esc(levels[lv] || levels.info) + '</span><span class="consult-point-text">' + esc(p && p.text ? p.text : '') + '</span></li>';
+      }).join('');
+      html += '<section class="consult-section' + (sec.focus ? ' is-focus' : '') + '">' +
+        '<div class="consult-section-head"><span class="consult-section-title">' + icon(CONSULT_SECTION_ICONS[sec.key] || 'chat', 15) + ' ' + esc(sec.title || '') + '</span>' +
+        (sec.focus ? '<span class="pill pill-accent">' + (en ? 'Focus' : '本次关注') + '</span>' : '') + '</div>' +
+        '<div class="consult-section-headline">' + esc(sec.headline || '') + '</div>' +
+        (pts ? '<ul class="consult-points">' + pts + '</ul>' : '<div class="consult-sec-empty">' + (en ? 'No more details' : '暂无更多细节') + '</div>') +
+        '</section>';
+    });
+    html += '</div>';
+    const sources = Array.isArray(result.sources) ? result.sources : [];
+    html += '<div class="consult-sources"><div class="consult-sources-title">' + icon('list', 14) + ' ' + (en ? 'Data basis' : '数据依据') + '</div>' +
+      '<div class="consult-source-list">' + sources.map(s => '<span class="consult-source"><b>' + esc(s.label || '') + '</b>' + esc(s.detail || '') + '</span>').join('') + '</div></div>';
+    html += '</div>';
+    return html;
+  }
+
+  function renderConsult() {
+    const host = $('#view-consult');
+    if (!host) return;
+    const c = state.consult || {};
+    const projects = state.projects || [];
+    const projectId = String(c.projectId || '');
+    const draft = String(c.question || '');
+    const canAsk = projects.length > 0 && !c.submitting;
+    const quicks = consultQuickAsks();
+
+    let html = '<div class="page-head"><div>' +
+      '<div class="page-title">项目状态咨询</div>' +
+      '<div class="page-sub">用一句话询问项目状态，依据本机项目数据回答进展、阻力点、里程碑与潜在风险</div>' +
+      '</div><div class="head-actions">' +
+      '<span class="insp-ai-pill is-ok" title="回答仅使用本机已保存的项目数据，只读、不调用外部模型"><i></i>本地项目数据 · 只读</span>' +
+      '</div></div>';
+
+    html += '<div class="glass consult-ask">' +
+      '<div class="consult-ask-head"><div class="consult-ask-title">' + icon('chat', 19) + ' 问问项目状态</div>' +
+      '<span class="hint">回答只读引用项目数据，不会修改任何文件</span></div>' +
+      '<div class="consult-ask-desc">选择项目后直接提问，答案来自项目档案、扫描结论、任务、提交与项目分析；不会调用外部模型。</div>' +
+      '<div class="consult-form">' +
+      '<div class="consult-field consult-field-project"><label class="field-label" for="consultProject">项目</label>' +
+      '<select class="select" id="consultProject" aria-label="选择咨询项目"' + (projects.length ? '' : ' disabled') + '>' +
+      (projects.length
+        ? projects.map(p => '<option value="' + esc(p.id) + '"' + (String(p.id) === projectId ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('')
+        : '<option value="">还没有项目</option>') +
+      '</select></div>' +
+      '<div class="consult-field consult-field-question"><label class="field-label" for="consultInput">你的问题</label>' +
+      '<textarea class="textarea consult-textarea" id="consultInput" maxlength="500" rows="2" spellcheck="false" aria-label="咨询问题" placeholder="例如：这个项目目前进展如何？有哪些风险？">' + esc(draft) + '</textarea></div>' +
+      '</div>' +
+      '<div class="consult-form-foot">' +
+      '<span class="consult-count" id="consultCount">' + draft.length + ' / 500</span>' +
+      '<span class="consult-kbd"><kbd>Enter</kbd> 提交 · <kbd>Shift</kbd> + <kbd>Enter</kbd> 换行</span>' +
+      '<span class="spacer"></span>' +
+      '<button class="btn btn-primary" id="btnConsultAsk" type="button"' + (canAsk ? '' : ' disabled') + '>' +
+      icon('search', 15) + (c.submitting ? ' 正在梳理项目数据…' : ' 开始咨询') + '</button>' +
+      '</div>' +
+      '<div class="consult-quick"><span class="consult-quick-label">快速提问</span>' +
+      quicks.map(q => '<button type="button" class="consult-chip" data-consult-ask="' + esc(q.question) + '"' + (canAsk ? '' : ' disabled') + '>' + esc(q.label) + '</button>').join('') +
+      '</div>' +
+      (!projects.length
+        ? '<div class="insp-warning">' + icon('alert', 16) + '<span><b>还没有项目：</b>请先在「项目」页创建项目，再回来咨询它的状态。</span></div>'
+        : '') +
+      (c.error ? '<div class="fb-error" id="consultError" role="alert">' + icon('alert', 15) + '<span>' + esc(c.error) + '</span></div>' : '') +
+      '</div>';
+
+    if (c.result) {
+      html += renderConsultAnswer(c.result);
+    } else if (!c.submitting) {
+      html += '<div class="glass consult-guide">' +
+        '<div class="consult-guide-title">' + icon('chat', 17) + ' 四类问题，一次看清</div>' +
+        '<div class="consult-guide-grid">' +
+        '<div class="consult-guide-item"><div class="consult-guide-name">' + icon('gauge', 15) + ' 进展</div><div class="hint">健康度、任务完成情况、最近提交与扫描结论</div></div>' +
+        '<div class="consult-guide-item"><div class="consult-guide-name">' + icon('alert', 15) + ' 阻力点</div><div class="hint">阻塞 / 逾期任务、工作区与远端状态</div></div>' +
+        '<div class="consult-guide-item"><div class="consult-guide-name">' + icon('flag', 15) + ' 里程碑</div><div class="hint">项目目标、下一步计划、到期与已完成节点</div></div>' +
+        '<div class="consult-guide-item"><div class="consult-guide-name">' + icon('shield', 15) + ' 潜在风险</div><div class="hint">项目分析结论与派生风险提示</div></div>' +
+        '</div>' +
+        '<div class="hint">回答完全依据本机项目数据，不调用外部模型、不修改任何文件；咨询记录仅保存在本机浏览器。</div>' +
+        '</div>';
+    }
+
+    const history = Array.isArray(c.history) ? c.history : [];
+    if (history.length) {
+      html += '<div class="glass consult-history">' +
+        '<div class="consult-history-head"><div class="set-title">' + icon('clock', 17) + ' 最近咨询</div>' +
+        '<button class="btn btn-sm" id="btnConsultClearHistory" type="button">' + icon('trash', 14) + ' 清空记录</button></div>' +
+        '<div class="consult-history-list">' +
+        history.map((h, i) => '<button type="button" class="consult-history-item" data-consult-open="' + i + '">' +
+          '<span class="consult-history-q" data-i18n-skip="1">' + esc(h.question || '') + '</span>' +
+          '<span class="consult-history-meta"><span class="pill" data-i18n-skip="1">' + esc((h.project && h.project.name) || '') + '</span>' +
+          '<span class="muted">' + esc(relTime(h.asked_at || '') || h.asked_at || '') + '</span></span>' +
+          '</button>').join('') +
+        '</div></div>';
+    }
+
+    renderInto(host, html);
+  }
+
+  function insertConsultNewline(ta) {
+    if (!ta) return;
+    if (ta.value.length - (ta.selectionEnd - ta.selectionStart) >= 500) return;
+    let inserted = false;
+    try { inserted = document.execCommand('insertText', false, '\n'); } catch (e) { inserted = false; }
+    if (inserted) return;
+    const start = ta.selectionStart, end = ta.selectionEnd;
+    ta.setRangeText('\n', start, end, 'end');
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  async function submitConsult(questionOverride) {
+    const c = state.consult;
+    if (!c || c.submitting) return;
+    const question = String(questionOverride !== undefined && questionOverride !== null ? questionOverride : (c.question || '')).trim();
+    if (!question) {
+      c.error = '请先输入你想咨询的问题';
+      renderConsult();
+      toast(c.error, 'err');
+      return;
+    }
+    if (question.length > 500) {
+      c.error = '咨询问题不能超过 500 个字符';
+      renderConsult();
+      toast(c.error, 'err');
+      return;
+    }
+    const projects = state.projects || [];
+    if (!projects.length) {
+      c.error = '还没有项目，请先在「项目」页创建项目';
+      renderConsult();
+      toast(c.error, 'err');
+      return;
+    }
+    c.question = question;
+    c.submitting = true;
+    c.error = '';
+    c.result = null;
+    renderConsult();
+    let result = null, err = null;
+    try {
+      const pid = projects.some(p => String(p.id) === String(c.projectId)) ? c.projectId : '';
+      result = await api('/api/consult', { method: 'POST', body: { question: question, project_id: pid, lang: state.lang === 'en' ? 'en' : 'zh' } });
+    } catch (e) { err = e; }
+    c.submitting = false;
+    if (result) {
+      c.result = result;
+      c.error = '';
+      if (result.project && result.project.id) {
+        c.projectId = String(result.project.id);
+        rememberHotProject(c.projectId);
+      }
+      pushConsultHistory(result, question);
+      renderConsult();
+      toast('已生成项目状态回答', 'ok');
+    } else {
+      c.error = '咨询失败：' + ((err && err.message) || '未知错误');
+      renderConsult();
+      toast(c.error, 'err');
+    }
+  }
+
   function fbSourceLabel(s) { return s === 'dsh' ? 'DSH 插件' : '网页控制台'; }
 
   function renderFeedback() {
@@ -4977,6 +5800,13 @@
 
   function renderSettings() {
     const host = $('#view-settings');
+    if (!host) return;
+    if (state.auth && state.auth.permissions && !can('settings', 'view')) {
+      renderInto(host, '<div class="page-head"><div>' +
+        '<div class="page-title">团队与权限</div>' +
+        '<div class="page-sub">角色 · 成员 · 查看与修改范围</div></div></div>' + teamSettingsHtml());
+      return;
+    }
     const s = state.settings || {};
     const ths = state.themes || [];
     const on = (v) => String(v) === '1' || v === true || v === 'true';
@@ -5569,9 +6399,24 @@
   }
 
   // ---------------- 弹窗：项目编辑 ----------------
-  function openProjectModal(project) {
+  async function openProjectModal(project, presets) {
+    try {
+      const [tm, gp] = await Promise.all([api('/api/teams').catch(() => null), api('/api/groups').catch(() => null)]);
+      if (Array.isArray(tm)) state.teams = tm;
+      if (Array.isArray(gp)) state.groups = gp;
+    } catch (e) { }
     const isEdit = !!project;
     const p = project || {};
+    const pre = presets || {};
+    const curTeam = String(p.team_id !== undefined && p.team_id !== null && p.team_id !== '' ? p.team_id : (pre.team_id || ''));
+    const curGroup = String(p.group_id || pre.group_id || '');
+    const groups = sortedGroups();
+    const groupOptions = (teamId, selected) => {
+      const list = groups.filter(g => String(g.team_id || '') === String(teamId || ''));
+      return '<option value="">未分配项目组</option>' + list.map(g =>
+        '<option value="' + esc(g.id) + '"' + (String(selected || '') === String(g.id) ? ' selected' : '') + '>' + esc(g.name) + '</option>'
+      ).join('');
+    };
     const html = '<div class="scrim" id="scrim"><div class="modal">' +
       '<div class="modal-head"><span class="modal-title">' + (isEdit ? '编辑项目' : '新增项目') + '</span>' +
       '<span class="spacer"></span><button class="btn btn-icon btn-sm" id="mClose" aria-label="关闭">' + icon('close', 16) + '</button></div>' +
@@ -5581,6 +6426,19 @@
       '<button class="btn btn-sm" id="p_validate" type="button">校验</button></div>' +
       '<div class="hint" id="p_pathHint">填写项目的本地绝对路径，服务会扫描该目录的文件变更与 git 状态（只读，不会修改）。</div></div>' +
       '<div class="field"><label class="field-label">仓库地址</label><input class="input" id="p_repo" placeholder="https://gitee.com/user/repo.git" value="' + esc(p.repo_url || '') + '"></div>' +
+      '<div class="field"><label class="field-label">所属团队</label><select class="select" id="p_team">' +
+      '<option value="">未分组</option>' +
+      (state.teams || []).map(t => '<option value="' + esc(t.id) + '"' + (curTeam === String(t.id) ? ' selected' : '') + '>' + esc(t.name) + '</option>').join('') +
+      '</select><div class="hint">「我的工作」会按团队分组展示该项目的待办任务与下一步行动；可在「我的工作 → 管理团队与项目归属」或项目页「团队与项目组」新增。</div></div>' +
+      '<div class="field-row">' +
+      '<div class="field"><label class="field-label">所属项目组</label><select class="select" id="p_group">' + groupOptions(curTeam, curGroup) + '</select>' +
+      '<div class="hint">选择团队后列出该团队的项目组；组内项目参与串行 / 并行排期。</div></div>' +
+      '<div class="field"><label class="field-label">排期顺序</label><input class="input" type="number" min="1" id="p_sched_order" placeholder="自动排到最后" value="' + esc(num(p.schedule_order) > 0 ? p.schedule_order : '') + '">' +
+      '<div class="hint">数字越小越先运行；留空自动排到组内末尾。</div></div>' +
+      '</div>' +
+      '<div class="set-row" id="p_sched_row"><div class="set-label">参与项目排期<small>关闭后「按排期运行」会跳过该项目</small></div>' +
+      '<div class="set-ctrl"><label class="switch"><input type="checkbox" id="p_sched_enabled"' + ((p.schedule_enabled === undefined || p.schedule_enabled === '' || String(p.schedule_enabled) !== '0') ? ' checked' : '') + '>' +
+      '<span class="switch-slider"></span></label></div></div>' +
       '<div class="field-row">' +
       '<div class="field"><label class="field-label">优先级</label><select class="select" id="p_priority">' +
       ['P0', 'P1', 'P2'].map(x => '<option value="' + x + '"' + ((p.priority || 'P1') === x ? ' selected' : '') + '>' + x + '（' + (x === 'P0' ? '最高' : x === 'P1' ? '中' : '低') + '）</option>').join('') +
@@ -5603,6 +6461,18 @@
     $('#modalHost').innerHTML = html;
 
     const close = () => { $('#modalHost').innerHTML = ''; };
+    const syncGroupField = () => {
+      const teamSel = $('#p_team'), grpSel = $('#p_group');
+      if (!teamSel || !grpSel) return;
+      grpSel.innerHTML = groupOptions(teamSel.value, grpSel.value);
+      const row = $('#p_sched_row');
+      if (row) row.classList.toggle('hide', !grpSel.value);
+    };
+    const teamSel = $('#p_team');
+    if (teamSel) teamSel.onchange = () => { const gs = $('#p_group'); if (gs) gs.value = ''; syncGroupField(); };
+    const grpSel = $('#p_group');
+    if (grpSel) grpSel.onchange = () => { const row = $('#p_sched_row'); if (row) row.classList.toggle('hide', !grpSel.value); };
+    syncGroupField();
     $('#mClose').onclick = close;
     $('#mCancel').onclick = close;
     $('#scrim').onclick = (e) => { if (e.target.id === 'scrim') close(); };
@@ -5620,6 +6490,9 @@
         name: $('#p_name').value.trim(),
         folder_path: $('#p_path').value.trim(),
         repo_url: $('#p_repo').value.trim(),
+        team_id: $('#p_team') ? $('#p_team').value : '',
+        group_id: $('#p_group') ? $('#p_group').value : '',
+        schedule_enabled: $('#p_sched_enabled') && $('#p_sched_enabled').checked ? 1 : 0,
         priority: $('#p_priority').value,
         status: $('#p_status').value,
         category: $('#p_category').value.trim(),
@@ -5628,6 +6501,8 @@
         next_action: $('#p_next').value.trim(),
         scan_enabled: $('#p_scan').checked ? 1 : 0
       };
+      const orderRaw = $('#p_sched_order') ? String($('#p_sched_order').value).trim() : '';
+      if (orderRaw !== '') body.schedule_order = Math.max(0, num(orderRaw));
       if (!body.name) return toast('请填写项目名称', 'err');
       if (!body.folder_path) return toast('请填写文件夹路径', 'err');
       try {
@@ -5648,9 +6523,10 @@
   }
 
   // ---------------- 弹窗：任务编辑 ----------------
-  function openTaskModal(task) {
+  function openTaskModal(task, presetProjectId) {
     const isEdit = !!task;
-    const t = task || {};
+    const t = task || { project_id: presetProjectId || '' };
+    const curStatus = isEdit ? effectiveTaskStatus(t) : (t.status || 'todo');
     const html = '<div class="scrim" id="scrim"><div class="modal">' +
       '<div class="modal-head"><span class="modal-title">' + (isEdit ? '编辑任务' : '新建任务') + '</span>' +
       '<span class="spacer"></span><button class="btn btn-icon btn-sm" id="mClose" aria-label="关闭">' + icon('close', 16) + '</button></div>' +
@@ -5669,7 +6545,7 @@
       '<div class="field-row">' +
       '<div class="field"><label class="field-label">状态</label><select class="select" id="t_status">' +
       [['todo', '待办'], ['doing', '进行中'], ['done', '已完成'], ['blocked', '阻塞'], ['archived', '已归档']]
-        .map(x => '<option value="' + x[0] + '"' + ((t.status || 'todo') === x[0] ? ' selected' : '') + '>' + x[1] + '</option>').join('') +
+        .map(x => '<option value="' + x[0] + '"' + (curStatus === x[0] ? ' selected' : '') + '>' + x[1] + '</option>').join('') +
       '</select></div>' +
       '<div class="field"><label class="field-label">到期日</label><input class="input" type="date" id="t_due" value="' + esc(t.due || '') + '"></div>' +
       '</div>' +
@@ -6974,7 +7850,6 @@
     document.addEventListener('click', async (e) => {
       const t = e.target;
       const el = (sel) => t.closest ? t.closest(sel) : null;
-
       // 团队与权限（角色 / 成员 / 身份登录）
       if (el('#btnAuthAction')) {
         if (state.auth && !state.auth.builtin) {
@@ -7148,11 +8023,94 @@
       if (el('[data-discover]')) { openDiscoverModal(); return; }
       // 新增项目
       if (el('#btnNewProject') || el('#btnNewProject2')) { openProjectModal(null); return; }
+      // 项目页：团队与项目组 / 排期配置 / 按排期运行
+      if (el('#btnProjectTeams') || el('#btnProjectTeamsEmpty') || el('[data-team-manage]')) { openWorkTeamsModal(); return; }
+      const teamAddGroup = el('[data-team-add-group]');
+      if (teamAddGroup) { openWorkTeamsModal('', '', teamAddGroup.getAttribute('data-team-add-group')); return; }
+      const groupEditBtn = el('[data-group-edit]');
+      if (groupEditBtn) { openWorkTeamsModal('', groupEditBtn.getAttribute('data-group-edit'), ''); return; }
+      const groupAddProject = el('[data-group-add-project]');
+      if (groupAddProject) {
+        const gid = groupAddProject.getAttribute('data-group-add-project');
+        const gr = (state.groups || []).find(x => String(x.id) === String(gid));
+        openProjectModal(null, { team_id: gr ? gr.team_id : '', group_id: gid });
+        return;
+      }
+      const groupRunBtn = el('[data-group-run]');
+      if (groupRunBtn) {
+        const gid = groupRunBtn.getAttribute('data-group-run');
+        if (groupRunBtn.disabled) return;
+        groupRunBtn.disabled = true;
+        const old = groupRunBtn.innerHTML;
+        groupRunBtn.innerHTML = '运行中…';
+        try {
+          const r = await api('/api/schedule/run', { method: 'POST', body: { group_id: gid } });
+          const gr = (r.groups || [])[0] || {};
+          toast(r.summary || ('按排期运行完成：成功 ' + num(r.succeeded) + '、失败 ' + num(r.failed)), num(r.failed) ? 'err' : 'ok');
+          await refreshAll(state.view === 'projects' ? 'projects' : state.view);
+        } catch (err) {
+          toast('按排期运行失败：' + err.message, 'err');
+          groupRunBtn.disabled = false;
+          groupRunBtn.innerHTML = old;
+        }
+        return;
+      }
       if (el('#btnNewTask') || el('#btnNewTask2')) {
         if (!(state.projects || []).length) { try { state.projects = await api('/api/projects'); } catch (err) { } }
         if (!(state.projects || []).length) return toast('请先创建至少一个项目', 'err');
         openTaskModal(null); return;
       }
+      // 我的工作：团队管理 / 筛选 / 快捷安排
+      if (el('#btnWorkTeams') || el('#btnWorkTeamsEmpty')) { openWorkTeamsModal(); return; }
+      if (el('#btnWorkRefresh')) { refreshAll('work'); return; }
+      if (el('#btnWorkToggleNext')) { state.work.showAllNext = !state.work.showAllNext; renderWork(); return; }
+      const wtf = el('[data-work-team-filter]');
+      if (wtf) {
+        state.work.teamFilter = wtf.getAttribute('data-work-team-filter') || 'all';
+        renderWork();
+        return;
+      }
+      const wst = el('[data-work-status]');
+      if (wst) {
+        const tid = wst.getAttribute('data-work-task');
+        const status = wst.getAttribute('data-work-status');
+        if (!tid || !status) return;
+        wst.disabled = true;
+        try {
+          await api('/api/tasks/' + tid, { method: 'PUT', body: { status } });
+          toast(status === 'done' ? '已标记完成' : '已开始推进', 'ok');
+          refreshAll('work');
+        } catch (err) { toast('更新失败：' + err.message, 'err'); wst.disabled = false; }
+        return;
+      }
+      const wdue = el('[data-work-due]');
+      if (wdue) {
+        const tid = wdue.getAttribute('data-work-task');
+        if (!tid) return;
+        wdue.disabled = true;
+        try {
+          await api('/api/tasks/' + tid, { method: 'PUT', body: { due: todayStr() } });
+          toast('已安排到今天', 'ok');
+          refreshAll('work');
+        } catch (err) { toast('更新失败：' + err.message, 'err'); wdue.disabled = false; }
+        return;
+      }
+      const wnext = el('[data-work-next]');
+      if (wnext) {
+        const pid = wnext.getAttribute('data-work-next');
+        const p = (state.projects || []).find(x => x.id === pid);
+        if (!p) return;
+        const v = prompt('下一步行动（会显示在「我的工作」并写进自动生成的提示词）', p.next_action || '');
+        if (v === null) return;
+        try {
+          await api('/api/projects/' + pid, { method: 'PUT', body: { next_action: v } });
+          toast('已更新下一步行动', 'ok');
+          refreshAll('work');
+        } catch (err) { toast(err.message, 'err'); }
+        return;
+      }
+      const wnt = el('[data-work-newtask]');
+      if (wnt) { openTaskModal(null, wnt.getAttribute('data-work-newtask')); return; }
       // 扫描
       if (el('#btnScanAll') || el('#btnScanAll2') || el('#btnScanNow')) {
         const btn = el('#btnScanAll') || el('#btnScanAll2') || el('#btnScanNow');
@@ -7435,6 +8393,37 @@
       if (ot) { openTaskDrawer(ot.dataset.openTask); return; }
       // 用户反馈：提交
       if (el('#btnFbSubmit')) { submitFeedback(); return; }
+      // 项目状态咨询：提问 / 快捷提问 / 打开历史 / 清空记录
+      if (el('#btnConsultAsk')) { submitConsult(); return; }
+      const consultAskBtn = el('[data-consult-ask]');
+      if (consultAskBtn) {
+        const q = consultAskBtn.getAttribute('data-consult-ask') || '';
+        state.consult.question = q;
+        submitConsult(q);
+        return;
+      }
+      const consultOpenBtn = el('[data-consult-open]');
+      if (consultOpenBtn) {
+        const idx = parseInt(consultOpenBtn.getAttribute('data-consult-open'), 10);
+        const entry = (state.consult.history || [])[idx];
+        if (entry && entry.result) {
+          state.consult.result = entry.result;
+          state.consult.question = entry.question || '';
+          state.consult.error = '';
+          if (entry.project && (state.projects || []).some(p => String(p.id) === String(entry.project.id))) {
+            state.consult.projectId = String(entry.project.id);
+          }
+          renderConsult();
+        }
+        return;
+      }
+      if (el('#btnConsultClearHistory')) {
+        state.consult.history = [];
+        saveConsultHistory();
+        renderConsult();
+        toast('咨询记录已清空', 'ok');
+        return;
+      }
       // 灵感捕捉：提交 / 分类切换 / 重试 / 打开任务 / 删除备注
       if (el('#btnInsSubmit')) { submitInspiration(); return; }
       if (el('#btnInsBatchClear')) { state.inspiration.selected = []; renderInspiration(); return; }
@@ -7808,6 +8797,12 @@
         reportDshHold();
         return;
       }
+      if (id === 'consultInput') {
+        state.consult.question = e.target.value;
+        const cc = $('#consultCount');
+        if (cc) cc.textContent = String(e.target.value.length) + ' / 500';
+        return;
+      }
       if (id === 'fProjectKw' || id === 'fCommitQ' || id === 'fCommitAuthor') {
         clearTimeout(timer);
         const val = e.target.value;
@@ -7835,6 +8830,13 @@
       if (id === 'memKind') { state.memory.filterKind = e.target.value; renderMemory(); return; }
       if (id === 'memScope') { state.memory.filterScope = e.target.value; renderMemory(); return; }
       if (id === 'fProjectPri') { state.filters.projectPriority = e.target.value; renderProjects(); }
+      if (id === 'fProjectTeam') {
+        state.filters.projectTeam = e.target.value;
+        const g = (state.groups || []).find(x => String(x.id) === String(state.filters.projectGroup || ''));
+        if (state.filters.projectGroup && (!g || (e.target.value && String(g.team_id || '') !== e.target.value))) state.filters.projectGroup = '';
+        renderProjects();
+      }
+      if (id === 'fProjectGroup') { state.filters.projectGroup = e.target.value; renderProjects(); }
       if (id === 'fCommitProj') { state.filters.commitProject = e.target.value; refreshAll('commits'); }
       if (id === 'fCommitFrom') { state.filters.commitFrom = e.target.value; refreshAll('commits'); }
       if (id === 'fCommitTo') { state.filters.commitTo = e.target.value; refreshAll('commits'); }
@@ -7860,6 +8862,7 @@
         state.analysis.prompt = '';
         refreshAll('analysis');
       }
+      if (id === 'insHint') state.inspiration.hint = e.target.value;
       const insCheckId = e.target && e.target.getAttribute ? e.target.getAttribute('data-ins-check') : null;
       if (insCheckId) {
         if (!state.inspiration.batchBusy) {
@@ -7883,6 +8886,15 @@
         return;
       }
       if (id === 'insHint') state.inspiration.hint = e.target.value;
+      if (id === 'insProject') { state.inspiration.projectId = e.target.value; state.inspiration.selected = []; rememberHotProject(e.target.value); renderInspiration(); }
+      if (id === 'consultProject') {
+        state.consult.projectId = e.target.value;
+        state.consult.result = null;
+        state.consult.error = '';
+        rememberHotProject(e.target.value);
+        renderConsult();
+        return;
+      }
       if (id === 'planProject') {
         state.gantt.projectId = e.target.value;
         rememberHotProject(e.target.value);
@@ -7912,7 +8924,6 @@
         }
         return;
       }
-      if (id === 'insProject') { state.inspiration.projectId = e.target.value; state.inspiration.selected = []; rememberHotProject(e.target.value); renderInspiration(); }
       if (PROJECT_SORT_SELECT_IDS.indexOf(id) >= 0) {
         setProjectSort(e.target.value);
         if (id === 'insProjectSort') renderInspiration();
@@ -7920,11 +8931,18 @@
         else if (id === 'archProjectSort') renderArchitecture();
         else if (id === 'anProjectSort') renderAnalysis();
       }
-      if (id === 'insShowArchived') { state.inspiration.showArchived = !!e.target.checked; renderInspiration(); }
     });
 
     // 灵感输入框：Enter 提交，Ctrl/Cmd + Enter 插入换行；ESC 关闭
     document.addEventListener('keydown', (e) => {
+      if (e.target && e.target.id === 'consultInput' && e.key === 'Enter') {
+        if (e.isComposing || e.keyCode === 229) return; // 输入法选词中，回车只确认候选
+        if (e.ctrlKey || e.metaKey) { e.preventDefault(); insertConsultNewline(e.target); return; }
+        if (e.shiftKey || e.altKey) return; // Shift/Alt + Enter 保留原生换行，不提交
+        e.preventDefault();
+        submitConsult();
+        return;
+      }
       if (e.target && e.target.id === 'insText' && e.key === 'Enter') {
         if (e.isComposing || e.keyCode === 229) return; // 输入法选词中，回车只确认候选
         if (e.ctrlKey || e.metaKey) {
@@ -8024,6 +9042,8 @@
     // 恢复上次未提交的灵感草稿（抽屉隐藏 / 重新加载后，已输入的文字还在）
     const savedInspDraft = readInspirationDraft();
     if (savedInspDraft) state.inspiration.draft = savedInspDraft;
+    // 恢复本机保存的咨询历史（最多 6 条；不自动展开旧回答，点击最近咨询即可回看）
+    state.consult.history = readConsultHistory();
     // 恢复会议纪要未提交草稿（含导入的文件名与会议信息）
     const savedMeetDraft = readMeetingDraft();
     if (savedMeetDraft) state.gantt.meetingDraft = Object.assign(newMeetingDraft(savedMeetDraft.projectId || ''), savedMeetDraft);
@@ -8059,6 +9079,7 @@
       state.settings = b.settings || {};
       state.cap = b.cap || {};
       state.auth = b.auth || null;
+      state.teams = b.teams || [];
       if (b.version) renderSidebarVersion(b.version);
       if (!state.hotProjectId) {
         state.hotProjectId = String(state.settings.hot_project_id || '');

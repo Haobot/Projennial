@@ -41,8 +41,16 @@ jobs:
         run: node tests/i18n-unit.js
       - name: Run team permissions tests
         run: node tests/permissions-test.js
+      - name: Run My Work unit tests
+        run: node tests/mywork-unit.js
+      - name: Run team / project group scheduling unit tests
+        run: node tests/schedule-unit.js
+      - name: Run team / project group scheduling API tests
+        run: node tests/schedule-api-test.js
       - name: Run inspiration unit tests
         run: node tests/inspiration-unit.js
+      - name: Run project consultation tests
+        run: node tests/consult-unit.js
       - name: Run Gantt/meeting unit tests
         run: node tests/gantt-unit.js
       - name: Run task archive tests

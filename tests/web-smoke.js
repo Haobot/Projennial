@@ -43,6 +43,35 @@ const T1 = { id: 't1', project_id: 'p1', title: '任务一号', type: 'requireme
 const Q1 = { id: 'q1', project_id: 'p1', title: '功能一号', status: 'draft', priority: 'P1',
   sort_order: 1, description: '', depends_on: '', ai_summary: '', dev_prompt: '', complexity: 0,
   created_at: '2026-10-12 00:00:00' };
+const WORK_TEAMS = [
+  { id: 'team1', name: '核心研发', description: '控制台研发', role: 'owner', role_label: '负责人', project_count: 2, pending_count: 1 }
+];
+const WORK_TASK = Object.assign({}, T1, {
+  title: '个人工作台任务', status: 'todo', priority: 'P0', due: '2026-12-27',
+  overdue: 1, goal: '完成任务目标', acceptance: '验收通过',
+  project_name: '示例项目', team_name: '核心研发', team_id: 'team1'
+});
+const MYWORK = {
+  today: '2026-12-29',
+  stats: { teamCount: 1, projectCount: 2, pendingTasks: 2, todoTasks: 1, doingTasks: 1, blockedTasks: 0, overdueTasks: 1, dueTodayTasks: 0, nextActionCount: 2 },
+  teams: WORK_TEAMS,
+  groups: [
+    { id: 'team1', name: '核心研发', description: '控制台研发', role: 'owner', role_label: '负责人', is_ungrouped: false,
+      project_count: 1, pending_count: 1, overdue_count: 1,
+      projects: [Object.assign({}, P1, { team_id: 'team1', team_name: '核心研发', goal: '把个人工作台做好', next_action: '继续推进个人工作台',
+        pending_tasks: [WORK_TASK], pending_count: 1, done_count: 2, overdue_count: 1 })] },
+    { id: '', name: '未分组项目', description: '尚未归属到任何团队的项目', role: '', role_label: '', is_ungrouped: true,
+      project_count: 1, pending_count: 1, overdue_count: 0,
+      projects: [Object.assign({}, P2, { team_id: '', team_name: '', goal: '', next_action: '',
+        pending_tasks: [Object.assign({}, T1, { id: 't2', title: '未分组待办', project_id: 'p2', status: 'doing', priority: 'P1', due: '2026-12-29', goal: '未分组目标', acceptance: '' })], pending_count: 1, done_count: 0, overdue_count: 0 })] }
+  ],
+  recommendations: [
+    { key: 'task:t1', kind: 'task', id: 't1', title: '个人工作台任务', reason: '已逾期 2 天 · P0 高优先级', priority: 'P0', status: 'todo', due: '2026-12-27', overdue: 1, days_left: -2,
+      project_id: 'p1', project_name: '示例项目', team_id: 'team1', team_name: '核心研发', goal: '完成任务目标', acceptance: '验收通过', next_action: '继续推进个人工作台', how: '完成任务目标' },
+    { key: 'project:p1', kind: 'project', id: 'p1', title: '继续推进个人工作台', reason: '项目下一步行动 · P0 高优先级', priority: 'P0', status: 'active', due: '', overdue: 0, days_left: null,
+      project_id: 'p1', project_name: '示例项目', team_id: 'team1', team_name: '核心研发', goal: '把个人工作台做好', acceptance: '', next_action: '继续推进个人工作台', how: '项目目标：把个人工作台做好' }
+  ]
+};
 
 const SETTINGS = { theme: 'oled', density: 'normal', scan_enabled: '1', dispatch_channel: 'manual',
   night_enabled: '0', api_key: 'sk-1234567890abcdef', prompt_continue: '模板A' };
@@ -132,6 +161,8 @@ function defaultRoute(url) {
   if (u.startsWith('/api/gantt-items')) return { data: { ok: true, data: { project_id: 'p1', tasks: [Object.assign({}, T1, { start_date: '2026-12-20', due: '2026-12-31', status: 'doing' })], items: [], milestones: [], issues: [], today: '2026-12-29' } } };
   if (u.startsWith('/api/gantt')) return { data: { ok: true, data: { tasks: [], changes: [] } } };
   if (u.startsWith('/api/meetings')) return { data: { ok: true, data: { records: [], ai: { available: true, channel: 'dsh', provider: 'mock', model: 'mock-model', label: 'DSH · mock-model', reason: '' } } } };
+  if (u.startsWith('/api/my-work')) return { data: { ok: true, data: MYWORK } };
+  if (u.startsWith('/api/teams')) return { data: { ok: true, data: WORK_TEAMS } };
   if (u.startsWith('/api/rules/backups')) return { data: { ok: true, data: { items: [{ target: 'claude-global', stamp: '20261016-120000', files: [{ name: 'CLAUDE.md', bytes: 123 }], path: 'rules-backups/claude-global/20261016-120000' }], backupRoot: '/tmp/data/rules-backups' } } };
   if (u.startsWith('/api/rules/discover')) return { data: { ok: true, data: { items: [{ slug: 'auto-commit-and-push', name: '提交与推送：测试成功即自动提交并推送', description: 'd', body: 'x', sources: ['claude-global', 'codebuddy-rule'], claude_coverage: '2/2', in_library: false, rule_id: '', section_count: 2 }], paths: {} } } };
   if (u.startsWith('/api/rules')) return { data: { ok: true, data: { items: [{ id: 'r1', slug: 'feature-branch-workflow', name: '新功能开发：先建分支', description: '核心法则', targets: 'claude-global,codebuddy-rule,zcode-memory', content_hash: 'a'.repeat(64), enabled: '1', last_sync_at: '', syncs: { 'claude-global': { status: 'in-sync', synced_at: '2026-10-16 12:00:00', checked_at: '', target_path: '~/.claude/CLAUDE.md', error: '', detail: null }, 'zcode-memory': { status: 'unmatched', synced_at: '', checked_at: '', target_path: '', error: '', detail: { matched: {}, unmatched: [{ id: 'p9', name: '歧义项目', reason: '匹配到 2 个 ZCode 记忆目录，无法唯一确定，已跳过（零写入）' }] } } } }], targets: ['claude-global', 'codebuddy-rule', 'zcode-memory'], labels: { 'claude-global': 'Claude 全局', 'codebuddy-rule': 'CodeBuddy 规则', 'zcode-memory': 'ZCode 项目记忆' }, paths: { 'claude-global': '~/.claude/CLAUDE.md', 'codebuddy-rule': '~/.codebuddy/rules', 'zcode-memory': '~/.zcode/cli/memories/projects' } } } };
@@ -329,6 +360,8 @@ function makeEnv(opts = {}) {
 
   const sandbox = {
     window: windowObj, document, location, navigator, localStorage, fetch,
+    prompt: (...args) => windowObj.prompt(...args),
+    confirm: (...args) => (typeof windowObj.confirm === 'function' ? windowObj.confirm(...args) : false),
     setTimeout, clearTimeout, setInterval, clearInterval, console,
     URL, URLSearchParams, JSON, Math, Date, Promise, RegExp, String, Number, Array, Object,
     encodeURIComponent, decodeURIComponent, isNaN, parseInt, parseFloat,
@@ -381,9 +414,9 @@ async function waitFor(fn, ms) {
 }
 
 (async () => {
-  // ---------- 1. 九个视图渲染冒烟 ----------
-  console.log('\n── 1. 十四个视图渲染冒烟 ──');
-  const views = ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'gantt', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'feedback', 'settings'];
+  // ---------- 1. 视图渲染冒烟 ----------
+  console.log('\n── 1. 十六个视图渲染冒烟 ──');
+  const views = ['dashboard', 'consult', 'work', 'projects', 'commits', 'tasks', 'inspiration', 'gantt', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'feedback', 'settings'];
   for (const v of views) {
     globalErrors.length = 0;
     const env = makeEnv({ search: '?view=' + v });
@@ -1262,8 +1295,208 @@ async function waitFor(fn, ms) {
 
     check('跟随系统主题无未处理异常', globalErrors.length === 0, globalErrors[0]);
   }
-  // ---------- 13. 已完成满 3 天自动按归档处理并默认隐藏 ----------
-  console.log('\n── 13. 已完成满 3 天自动归档：默认隐藏、可切换查看 ──');
+
+  // ---------- 13. 任务手动归档 + 灵感页查看归档图标入口 ----------
+  console.log('\n── 13. 任务手动归档 + 灵感页查看归档 ──');
+  {
+    globalErrors.length = 0;
+    let tasks13 = [
+      Object.assign({}, T1, { id: 'a1', title: '活动任务甲', status: 'todo', type: 'requirement', created_at: '2026-12-20 10:00:00', updated_at: '2026-12-20 10:00:00' }),
+      Object.assign({}, T1, { id: 'a2', title: '归档任务乙', status: 'archived', type: 'bug', priority: 'P0', created_at: '2026-12-19 10:00:00', updated_at: '2026-12-25 10:00:00', archived_at: '2026-12-25 10:00:00' }),
+      Object.assign({}, T1, { id: 'a3', title: '缺陷任务丙', status: 'todo', type: 'bug', priority: 'P2', created_at: '2026-12-21 10:00:00', updated_at: '2026-12-21 10:00:00' })
+    ];
+    const putLog13 = [];
+    const route13 = (u, init) => {
+      if (u.startsWith('/api/tasks/') && init && init.method === 'PUT') {
+        const id = u.slice('/api/tasks/'.length);
+        const body = JSON.parse(init.body || '{}');
+        putLog13.push({ id, body });
+        const row = tasks13.find(x => x.id === id);
+        if (row) Object.assign(row, body, { updated_at: '2026-12-29 11:30:00' });
+        return { data: { ok: true, data: row ? Object.assign({}, row) : null } };
+      }
+      if (u === '/api/tasks') return { data: { ok: true, data: tasks13.map(x => Object.assign({}, x)) } };
+      return defaultRoute(u, init);
+    };
+    const env = makeEnv({ search: '?view=inspiration', route: route13, ls: { pm_hot_project: 'p1' } });
+    run(env);
+    await waitFor(() => {
+      const h = env.registry.get('view-inspiration');
+      return h && h.innerHTML.includes('项目归档') && h.innerHTML.includes('活动任务甲');
+    }, 4000);
+    await sleep(60);
+    const insHtml = env.registry.get('view-inspiration').innerHTML;
+    check('灵感页项目归档标题栏有可见的查看归档图标入口',
+      /id="btnInsArchive"/.test(insHtml) && insHtml.includes('aria-label="查看归档"') && /id="btnInsArchive"[^>]*>[\s\S]*?<svg/.test(insHtml), insHtml.slice(0, 200));
+    check('归档入口默认只显示图标与数量，悬停/聚焦在图标旁展开「查看归档」',
+      /\.ins-archive-btn\s+\.ins-archive-label\s*\{[^}]*display:\s*none;/.test(CSS_SRC)
+      && /\.ins-archive-btn:hover\s+\.ins-archive-label[^{]*\{[^}]*display:\s*inline;/.test(CSS_SRC));
+    check('归档入口显示已归档数量 1', insHtml.includes('class="ins-archive-count">1</span>'));
+    check('项目归档列表排除已归档任务（归档任务乙不出现，未归档缺陷仍在）',
+      !insHtml.includes('归档任务乙') && insHtml.includes('缺陷任务丙'));
+
+    const iconTarget = { closest: (sel) => (sel === '#btnInsArchive' ? env.registry.get('btnInsArchive') : null) };
+    fire(env, 'click', { target: iconTarget, preventDefault() {} });
+    await sleep(30);
+    const modalHtml = env.registry.get('modalHost').innerHTML;
+    check('点击归档图标后弹出已归档任务列表',
+      modalHtml.includes('已归档任务') && modalHtml.includes('归档任务乙') && modalHtml.includes('示例项目') && modalHtml.includes('恢复到待办'), modalHtml.slice(0, 240));
+    check('已归档列表只含归档任务（不含未归档任务）', !modalHtml.includes('活动任务甲') && !modalHtml.includes('缺陷任务丙'));
+
+    const restoreObj = { disabled: false, dataset: { archRestore: 'a2' }, getAttribute: (k) => (k === 'data-arch-restore' ? 'a2' : null) };
+    fire(env, 'click', { target: { closest: (sel) => (sel === '[data-arch-restore]' ? restoreObj : null) }, preventDefault() {} });
+    await waitFor(() => putLog13.some(x => x.id === 'a2' && x.body.status === 'todo'), 2000);
+    await sleep(120);
+    check('在归档列表点「恢复」把任务状态改回 todo', putLog13.some(x => x.id === 'a2' && x.body.status === 'todo'), JSON.stringify(putLog13));
+    check('恢复后弹出「已恢复到待办」提示', env.htmlLog.some(x => x.html.includes('已恢复到待办')));
+    check('恢复后归档列表刷新为空态', env.registry.get('modalHost').innerHTML.includes('还没有已归档的任务'), env.registry.get('modalHost').innerHTML.slice(0, 200));
+
+    let tasks13b = [
+      Object.assign({}, T1, { id: 'b1', title: '活动任务甲', status: 'todo', type: 'requirement' }),
+      Object.assign({}, T1, { id: 'b2', title: '归档任务乙', status: 'archived', type: 'bug', priority: 'P0', archived_at: '2026-12-25 10:00:00', updated_at: '2026-12-25 10:00:00' }),
+      Object.assign({}, T1, { id: 'b3', title: '缺陷任务丙', status: 'todo', type: 'bug', priority: 'P2' })
+    ];
+    const putLog13b = [];
+    const route13b = (u, init) => {
+      if (u.startsWith('/api/tasks/') && init && init.method === 'PUT') {
+        const id = u.slice('/api/tasks/'.length);
+        const body = JSON.parse(init.body || '{}');
+        putLog13b.push({ id, body });
+        const row = tasks13b.find(x => x.id === id);
+        if (row) Object.assign(row, body, { updated_at: '2026-12-29 11:35:00' });
+        return { data: { ok: true, data: row ? Object.assign({}, row) : null } };
+      }
+      if (u === '/api/tasks') return { data: { ok: true, data: tasks13b.map(x => Object.assign({}, x)) } };
+      return defaultRoute(u, init);
+    };
+    const env2 = makeEnv({ search: '?view=tasks', route: route13b, ls: { pm_hot_project: 'p1' } });
+    run(env2);
+    await waitFor(() => {
+      const h = env2.registry.get('view-tasks');
+      return h && h.innerHTML.includes('活动任务甲');
+    }, 4000);
+    await sleep(60);
+    const taskHtml = env2.registry.get('view-tasks').innerHTML;
+    check('任务看板隐藏已归档任务并提示归档数量', !taskHtml.includes('归档任务乙') && taskHtml.includes('已归档 1 个'), taskHtml.slice(0, 240));
+    check('任务卡片上有可见的手动归档操作',
+      /data-archive-task="b1"/.test(taskHtml) && taskHtml.includes('title="归档任务"') && taskHtml.includes('aria-label="归档任务"'));
+
+    const archiveBtnObj = { disabled: false, dataset: { archiveTask: 'b1' }, getAttribute: (k) => (k === 'data-archive-task' ? 'b1' : null) };
+    const archiveTarget = {
+      closest: (sel) => (sel === '[data-archive-task]' ? archiveBtnObj : (sel === '[data-open-task]' ? { dataset: { openTask: 'b1' } } : null))
+    };
+    fire(env2, 'click', { target: archiveTarget, preventDefault() {} });
+    await waitFor(() => putLog13b.some(x => x.id === 'b1' && x.body.status === 'archived'), 2000);
+    await sleep(120);
+    check('点击任务卡片「归档」→ PUT status=archived', putLog13b.some(x => x.id === 'b1' && x.body.status === 'archived'), JSON.stringify(putLog13b));
+    check('归档成功提示可在灵感页查看归档', env2.htmlLog.some(x => x.html.includes('已归档，可在「灵感」页查看归档')));
+    check('点击归档按钮不会误打开任务抽屉', !(env2.registry.get('drawerHost').innerHTML || '').includes('id="drawer"'));
+    await waitFor(() => !env2.registry.get('view-tasks').innerHTML.includes('活动任务甲'), 2000);
+    check('归档后看板刷新：活动任务甲移出，归档数变 2',
+      !env2.registry.get('view-tasks').innerHTML.includes('活动任务甲') && env2.registry.get('view-tasks').innerHTML.includes('已归档 2 个'),
+      env2.registry.get('view-tasks').innerHTML.slice(0, 200));
+
+    const openTarget = { closest: (sel) => (sel === '[data-open-task]' ? { dataset: { openTask: 'b3' }, getAttribute: (k) => (k === 'data-open-task' ? 'b3' : null) } : null) };
+    fire(env2, 'click', { target: openTarget, preventDefault() {} });
+    await waitFor(() => !!env2.registry.get('btnArchiveTask'), 2000);
+    check('任务详情抽屉提供「归档」按钮', !!env2.registry.get('btnArchiveTask') && env2.registry.get('drawerHost').innerHTML.includes('归档'));
+    try { await env2.registry.get('btnArchiveTask').onclick(); } catch (e) { globalErrors.push('archiveDrawer: ' + e.stack); }
+    await waitFor(() => putLog13b.some(x => x.id === 'b3' && x.body.status === 'archived'), 2000);
+    await sleep(80);
+    check('任务抽屉点「归档」→ PUT status=archived 并关闭抽屉',
+      putLog13b.some(x => x.id === 'b3' && x.body.status === 'archived') && env2.registry.get('drawerHost').innerHTML === '', JSON.stringify(putLog13b));
+
+    const openArchivedTarget = { closest: (sel) => (sel === '[data-open-task]' ? { dataset: { openTask: 'b2' }, getAttribute: (k) => (k === 'data-open-task' ? 'b2' : null) } : null) };
+    fire(env2, 'click', { target: openArchivedTarget, preventDefault() {} });
+    await waitFor(() => !!env2.registry.get('btnRestoreTask'), 2000);
+    const drawerArchHtml = env2.registry.get('drawerHost').innerHTML;
+    check('归档任务详情显示「已归档」并提供「恢复到待办」',
+      drawerArchHtml.includes('已归档') && !!env2.registry.get('btnRestoreTask') && !env2.registry.get('btnArchiveTask'), drawerArchHtml.slice(0, 200));
+    try { await env2.registry.get('btnRestoreTask').onclick(); } catch (e) { globalErrors.push('restoreDrawer: ' + e.stack); }
+    await waitFor(() => putLog13b.some(x => x.id === 'b2' && x.body.status === 'todo'), 2000);
+    check('抽屉点「恢复到待办」→ PUT status=todo', putLog13b.some(x => x.id === 'b2' && x.body.status === 'todo'), JSON.stringify(putLog13b));
+
+    tasks13 = [Object.assign({}, T1, { id: 'c1', title: '归档可点任务', status: 'archived', type: 'bug', priority: 'P1', archived_at: '2026-12-28 09:00:00', updated_at: '2026-12-28 09:00:00' })];
+    const env3 = makeEnv({ search: '?view=inspiration', route: route13, ls: { pm_hot_project: 'p1' } });
+    run(env3);
+    await waitFor(() => {
+      const h = env3.registry.get('view-inspiration');
+      return h && h.innerHTML.includes('项目归档');
+    }, 4000);
+    await sleep(60);
+    fire(env3, 'click', { target: { closest: (sel) => (sel === '#btnInsArchive' ? env3.registry.get('btnInsArchive') : null) }, preventDefault() {} });
+    await sleep(30);
+    check('归档列表项带打开详情入口 data-arch-open', env3.registry.get('modalHost').innerHTML.includes('data-arch-open="c1"'));
+    const archOpenObj = { disabled: false, dataset: { archOpen: 'c1' }, getAttribute: (k) => (k === 'data-arch-open' ? 'c1' : null) };
+    fire(env3, 'click', { target: { closest: (sel) => (sel === '[data-arch-open]' ? archOpenObj : null) }, preventDefault() {} });
+    await waitFor(() => !!env3.registry.get('btnRestoreTask'), 2000);
+    check('点击已归档任务关闭列表弹窗并打开任务抽屉',
+      env3.registry.get('modalHost').innerHTML === '' && env3.registry.get('drawerHost').innerHTML.includes('归档可点任务'));
+    check('手动归档与查看归档流程无未处理异常', globalErrors.length === 0, globalErrors[0]);
+  }
+  // ---------- 14. 左下角版本号与更新提示箭头 ----------
+  console.log('\n── 14. 左下角版本号与更新提示箭头 ──');
+  {
+    globalErrors.length = 0;
+    const footHtml = (HTML_SRC.match(/<div class="sidebar-foot">([\s\S]*?)<\/aside>/) || ['', ''])[1];
+    check('侧栏底部包含版本号节点与默认隐藏的更新箭头',
+      footHtml.includes('id="sidebarVersion"') && footHtml.includes('id="sidebarVersionNum"')
+      && /class="update-arrow hide"[^>]*id="updateArrow"/.test(footHtml)
+      && /<svg[\s\S]*?M12 19V5M5 12l7-7 7 7/.test(footHtml));
+    check('原有侧栏底部元素仍在（调整标签顺序 / 完成 / 服务连接状态）',
+      footHtml.includes('id="btnNavOrder"') && footHtml.includes('id="btnNavOrderDone"') && footHtml.includes('id="svcStatus"'));
+    check('更新箭头使用主题绿色 --ok，且在 macOS 拖拽区允许点击',
+      /\.update-arrow\s*\{[^}]*color:\s*var\(--ok\)/.test(CSS_SRC)
+      && /\.pm-mac\s+\.sidebar\s+\.sidebar-version\s*\{[^}]*no-drag/.test(CSS_SRC));
+
+    // 无新版本：版本号来自 bootstrap，箭头保持隐藏
+    const envNo = makeEnv({ search: '?view=dashboard' });
+    run(envNo);
+    await waitFor(() => envNo.registry.get('sidebarVersionNum').textContent === '2.0.1', 4000);
+    await waitFor(() => envNo.fetchLog.some(x => x.startsWith('/api/update')), 4000);
+    await sleep(60);
+    check('左下角显示当前客户端版本号（2.0.1）', envNo.registry.get('sidebarVersionNum').textContent === '2.0.1');
+    check('无新版本时不显示更新箭头', envNo.registry.get('updateArrow').classList.contains('hide'));
+    check('无新版本时更新检查接口被调用、无未处理异常',
+      envNo.fetchLog.some(x => x.startsWith('/api/update')) && globalErrors.length === 0, globalErrors[0]);
+
+    // 有新版本：箭头显示且指向下载页
+    const routeUpd = (u, init) => {
+      if (u.startsWith('/api/update')) return { data: { ok: true, data: { current: '2.0.1', latest: '2.0.2', available: true, checkedAt: '2026-12-29T03:00:00.000Z', error: '', downloadUrl: 'https://dl.davenger.cloud/projennial/' } } };
+      return defaultRoute(u, init);
+    };
+    const envUpd = makeEnv({ search: '?view=dashboard', route: routeUpd });
+    run(envUpd);
+    await waitFor(() => {
+      const a = envUpd.registry.get('updateArrow');
+      return a && a.getAttribute('title') && String(a.getAttribute('title')).includes('2.0.2');
+    }, 4000);
+    await sleep(40);
+    const arrowUpd = envUpd.registry.get('updateArrow');
+    check('有新版本时显示绿色向上箭头（移除 hide）', !arrowUpd.classList.contains('hide'));
+    check('更新箭头可打开下载页并带版本说明',
+      arrowUpd.getAttribute('href') === 'https://dl.davenger.cloud/projennial/'
+      && String(arrowUpd.getAttribute('title') || '').includes('2.0.2')
+      && String(arrowUpd.getAttribute('aria-label') || '').includes('2.0.2'));
+    check('有新版本时版本号仍为当前版本 2.0.1', envUpd.registry.get('sidebarVersionNum').textContent === '2.0.1');
+
+    // 更新检查失败：不误报箭头，版本号仍可见
+    const routeFail = (u, init) => {
+      if (u.startsWith('/api/update')) return { data: { ok: false, error: '网络不可用' } };
+      return defaultRoute(u, init);
+    };
+    const envFail = makeEnv({ search: '?view=dashboard', route: routeFail });
+    run(envFail);
+    await waitFor(() => envFail.registry.get('sidebarVersionNum').textContent === '2.0.1', 4000);
+    await waitFor(() => envFail.fetchLog.some(x => x.startsWith('/api/update')), 4000);
+    await sleep(60);
+    check('更新检查失败时不显示箭头，版本号仍正常显示',
+      envFail.registry.get('updateArrow').classList.contains('hide') && envFail.registry.get('sidebarVersionNum').textContent === '2.0.1');
+    check('版本号与更新箭头流程无未处理异常', globalErrors.length === 0, globalErrors[0]);
+  }
+
+  // ---------- 15. 已完成满 3 天自动按归档处理并默认隐藏 ----------
+  console.log('\n── 15. 已完成满 3 天自动归档：默认隐藏、可查看 ──');
   {
     globalErrors.length = 0;
     const agoStr = (days) => {
@@ -1271,7 +1504,7 @@ async function waitFor(fn, ms) {
       const p = n => String(n).padStart(2, '0');
       return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
     };
-    const tasks = [
+    const tasks15 = [
       Object.assign({}, T1, { id: 'x1', title: '未归档缺陷', status: 'todo', type: 'bug', created_at: agoStr(1), updated_at: agoStr(1) }),
       Object.assign({}, T1, { id: 'x2', title: '两天前完成缺陷', status: 'done', type: 'bug', completed_at: agoStr(2), created_at: agoStr(4), updated_at: agoStr(2) }),
       Object.assign({}, T1, { id: 'x3', title: '四天前完成缺陷', status: 'done', type: 'bug', completed_at: agoStr(4), created_at: agoStr(6), updated_at: agoStr(4) }),
@@ -1279,166 +1512,55 @@ async function waitFor(fn, ms) {
       Object.assign({}, T1, { id: 'x5', title: '一天前完成需求', status: 'done', type: 'requirement', completed_at: agoStr(1), created_at: agoStr(3), updated_at: agoStr(1) }),
       Object.assign({}, T1, { id: 'x6', title: '已归档缺陷', status: 'archived', type: 'bug', completed_at: agoStr(7), archived_at: agoStr(1), created_at: agoStr(9), updated_at: agoStr(1) })
     ];
-    const route = (u) => {
-      if (u === '/api/tasks') return { data: { ok: true, data: tasks.map(x => Object.assign({}, x)) } };
+    const route15 = (u) => {
+      if (u === '/api/tasks') return { data: { ok: true, data: tasks15.map(x => Object.assign({}, x)) } };
       if (u.startsWith('/api/notes')) return { data: { ok: true, data: [] } };
       if (u.startsWith('/api/inspirations')) return { data: { ok: true, data: { records: [], ai: { available: true, label: 'DSH · mock', reason: '' } } } };
       return defaultRoute(u);
     };
-    const env = makeEnv({ search: '?view=inspiration', route, ls: { pm_hot_project: 'p1' } });
-    run(env);
+    const env15 = makeEnv({ search: '?view=inspiration', route: route15, ls: { pm_hot_project: 'p1' } });
+    run(env15);
     await waitFor(() => {
-      const h = env.registry.get('view-inspiration');
+      const h = env15.registry.get('view-inspiration');
       return h && h.innerHTML.includes('项目归档') && h.innerHTML.includes('未归档缺陷');
     }, 4000);
     await sleep(60);
-    const insHtml = env.registry.get('view-inspiration').innerHTML;
-    check('默认列表保留未满 3 天的已完成任务', insHtml.includes('两天前完成缺陷'));
+    const ins15 = env15.registry.get('view-inspiration').innerHTML;
+    const todoTab15 = { getAttribute: () => 'todo' };
+    fire(env15, 'click', { target: { closest: (sel) => (sel === '[data-ins-tab]' ? todoTab15 : null) }, preventDefault() {} });
+    await sleep(20);
+    const ins15Todo = env15.registry.get('view-inspiration').innerHTML;
+    check('默认列表保留未满 3 天的已完成任务（Bug 与 ToDo）',
+      ins15.includes('两天前完成缺陷') && ins15Todo.includes('一天前完成需求'));
     check('默认列表隐藏完成满 3 天的已完成任务（含前端兜底）与已归档任务',
-      !insHtml.includes('四天前完成缺陷') && !insHtml.includes('已归档缺陷'));
+      !ins15.includes('四天前完成缺陷') && !ins15Todo.includes('四天前完成需求') && !ins15.includes('已归档缺陷'));
     check('归档标签计数不含已归档 / 满 3 天任务',
-      /data-ins-tab="bug">Bug 追踪<span>2<\/span><\/button>/.test(insHtml)
-      && /data-ins-tab="todo">ToDo 执行<span>1<\/span><\/button>/.test(insHtml), insHtml.slice(0, 400));
-    check('「显示已归档」开关默认关闭并显示归档数量 3',
-      /id="insShowArchived"/.test(insHtml) && !/id="insShowArchived"[^>]*checked/.test(insHtml)
-      && insHtml.includes('显示已归档</span><span class="pill">3</span>'));
-    fire(env, 'change', { target: { id: 'insShowArchived', checked: true } });
-    await sleep(20);
-    const shownBug = env.registry.get('view-inspiration').innerHTML;
-    check('打开「显示已归档」后可见满 3 天与已归档任务',
-      shownBug.includes('四天前完成缺陷') && shownBug.includes('已归档缺陷'));
-    const todoTab = { getAttribute: () => 'todo' };
-    fire(env, 'click', { target: { closest: (sel) => (sel === '[data-ins-tab]' ? todoTab : null) }, preventDefault() {} });
-    await sleep(20);
-    const shownTodo = env.registry.get('view-inspiration').innerHTML;
-    check('ToDo 标签显示满 3 天任务与未满 3 天任务',
-      shownTodo.includes('四天前完成需求') && shownTodo.includes('一天前完成需求'));
-    fire(env, 'change', { target: { id: 'insShowArchived', checked: false } });
-    await sleep(20);
-    const hiddenTodo = env.registry.get('view-inspiration').innerHTML;
-    check('关闭开关后满 3 天任务再次隐藏、未满 3 天任务仍显示',
-      !hiddenTodo.includes('四天前完成需求') && hiddenTodo.includes('一天前完成需求'));
+      /data-ins-tab="bug">Bug 追踪<span>2<\/span><\/button>/.test(ins15)
+      && /data-ins-tab="todo">ToDo 执行<span>1<\/span><\/button>/.test(ins15), ins15.slice(0, 400));
+    check('查看归档入口数量包含满 3 天的已完成任务',
+      ins15.includes('class="ins-archive-count">3</span>'), ins15.slice(0, 260));
+    const icon15 = { closest: (sel) => (sel === '#btnInsArchive' ? env15.registry.get('btnInsArchive') : null) };
+    fire(env15, 'click', { target: icon15, preventDefault() {} });
+    await sleep(30);
+    const modal15 = env15.registry.get('modalHost').innerHTML;
+    check('打开归档列表可看到满 3 天与已归档任务，未归档任务不混入',
+      modal15.includes('四天前完成缺陷') && modal15.includes('四天前完成需求') && modal15.includes('已归档缺陷')
+      && !modal15.includes('未归档缺陷') && !modal15.includes('两天前完成缺陷'));
 
-    const envTasks = makeEnv({ search: '?view=tasks', route, ls: { pm_hot_project: 'p1' } });
-    run(envTasks);
+    const env15b = makeEnv({ search: '?view=tasks', route: route15, ls: { pm_hot_project: 'p1' } });
+    run(env15b);
     await waitFor(() => {
-      const h = envTasks.registry.get('view-tasks');
+      const h = env15b.registry.get('view-tasks');
       return h && h.innerHTML.includes('未归档缺陷');
     }, 4000);
     await sleep(60);
-    const thtml = envTasks.registry.get('view-tasks').innerHTML;
+    const thtml15 = env15b.registry.get('view-tasks').innerHTML;
     check('任务看板默认隐藏满 3 天的已完成任务并排除计数',
-      !thtml.includes('四天前完成缺陷') && !thtml.includes('四天前完成需求')
-      && thtml.includes('两天前完成缺陷') && thtml.includes('一天前完成需求') && /共 3 个任务/.test(thtml), thtml.slice(0, 260));
+      !thtml15.includes('四天前完成缺陷') && !thtml15.includes('四天前完成需求')
+      && thtml15.includes('两天前完成缺陷') && thtml15.includes('一天前完成需求')
+      && /共 3 个任务/.test(thtml15) && thtml15.includes('已归档 3 个'), thtml15.slice(0, 260));
     check('自动归档默认隐藏流程无未处理异常', globalErrors.length === 0, globalErrors[0]);
   }
-
-  console.log('\n── 13b. 灵感页项目归档区多选与批量标记 ──');
-  {
-    globalErrors.length = 0;
-    const mkTask = (id, title, type, status, projectId) => Object.assign({}, T1, {
-      id, title, type, status, project_id: projectId || 'p1',
-      created_at: '2026-10-1' + (id.slice(-1) || '0') + ' 00:00:00', updated_at: '2026-10-12 00:00:00'
-    });
-    let tasks = [
-      mkTask('b1', '缺陷甲', 'bug', 'todo'),
-      mkTask('b2', '缺陷乙', 'bug', 'todo'),
-      mkTask('r1', '需求甲', 'requirement', 'todo'),
-      mkTask('a1', '归档缺陷', 'bug', 'archived'),
-      mkTask('p9', '他项缺陷', 'bug', 'todo', 'p2'),
-      mkTask('r9', '他项需求', 'requirement', 'todo', 'p2')
-    ];
-    const notes = [
-      { id: 'n1', project_id: 'p1', title: '备忘甲', content: '备注内容', created_at: '2026-10-12 00:00:00' },
-      { id: 'n2', project_id: 'p2', title: '备忘乙', content: '另一条备注', created_at: '2026-10-12 00:00:00' }
-    ];
-    const putLog = [];
-    const cleanSettings = Object.assign({}, SETTINGS, { hot_project_id: '' });
-    const route = (u, init) => {
-      if (u.startsWith('/api/bootstrap')) return { data: { ok: true, data: { version: '2.0.1', settings: cleanSettings, counts: {}, hasProjects: true, themes: [{ id: 'oled', name: '纯黑', dark: true }], cap: { pickFolder: { supported: false } } } } };
-      if (u === '/api/tasks') return { data: { ok: true, data: tasks.map(x => Object.assign({}, x)) } };
-      if (u.startsWith('/api/tasks/') && init && init.method === 'PUT') {
-        const id = decodeURIComponent(u.slice('/api/tasks/'.length));
-        const body = JSON.parse(init.body || '{}');
-        putLog.push({ id, body });
-        const row = tasks.find(x => x.id === id);
-        if (row) Object.assign(row, body, { updated_at: '2026-12-29 11:40:00' });
-        return { data: { ok: true, data: row ? Object.assign({}, row) : null } };
-      }
-      if (u.startsWith('/api/inspirations')) return { data: { ok: true, data: { records: [], ai: { available: true, channel: 'dsh', provider: 'mock', model: 'm', label: 'DSH · mock', reason: '' } } } };
-      if (u.startsWith('/api/notes')) return { data: { ok: true, data: notes } };
-      return defaultRoute(u, init);
-    };
-    const env = makeEnv({ search: '?view=inspiration', route, ls: { pm_hot_project: 'p1' } });
-    run(env);
-    await waitFor(() => env.registry.get('insProject') && env.registry.get('view-inspiration').innerHTML.includes('缺陷甲'), 4000);
-    await sleep(60);
-    const insHtml = () => (env.registry.get('view-inspiration') || {}).innerHTML || '';
-    check('任务卡片带独立复选框且不嵌套在打开任务的按钮里',
-      /<label class="insp-task-check" title="选择此任务"><input type="checkbox" data-ins-check="b1"[^>]*><\/label><button type="button" class="insp-card-main" data-open-task="b1"/.test(insHtml()),
-      insHtml().slice(0, 400));
-    check('复选框只出现在当前分类的未归档任务上',
-      insHtml().includes('data-ins-check="b1"') && insHtml().includes('data-ins-check="b2"')
-      && !insHtml().includes('data-ins-check="r1"') && !insHtml().includes('data-ins-check="a1"') && !insHtml().includes('data-ins-check="p9"'));
-    check('默认未选中：显示全选与计数，不显示批量操作按钮',
-      insHtml().includes('id="insSelectAll"') && insHtml().includes('全选') && insHtml().includes('已选 0 / 2')
-      && !insHtml().includes('btnInsBatchDoing') && !insHtml().includes('btnInsBatchDone') && !insHtml().includes('btnInsBatchClear'));
-
-    fire(env, 'change', { target: { getAttribute: (k) => (k === 'data-ins-check' ? 'b1' : null), checked: true } });
-    check('单选后计数与批量入口出现，选中卡片高亮',
-      insHtml().includes('已选 1 / 2') && insHtml().includes('btnInsBatchDoing') && insHtml().includes('btnInsBatchDone')
-      && insHtml().includes('id="btnInsBatchClear"') && insHtml().includes('data-ins-check="b1" checked')
-      && !insHtml().includes('data-ins-check="b2" checked') && insHtml().includes('is-selected'), insHtml().slice(-500));
-    check('部分选中时全选复选框为半选态', env.registry.get('insSelectAll').indeterminate === true);
-
-    fire(env, 'change', { target: { id: 'insSelectAll', checked: true } });
-    check('一键全选选中当前列表全部任务',
-      insHtml().includes('已选 2 / 2') && insHtml().includes('data-ins-check="b1" checked') && insHtml().includes('data-ins-check="b2" checked')
-      && insHtml().includes('id="insSelectAll" checked') && !insHtml().includes('data-ins-check="p9"')
-      && env.registry.get('insSelectAll').indeterminate === false);
-
-    fire(env, 'change', { target: { id: 'insSelectAll', checked: false } });
-    check('再次点击全选复选框一键取消全选',
-      insHtml().includes('已选 0 / 2') && !insHtml().includes('btnInsBatchDoing') && !insHtml().includes('is-selected'));
-
-    fire(env, 'change', { target: { getAttribute: (k) => (k === 'data-ins-check' ? 'b1' : null), checked: true } });
-    fire(env, 'click', { target: { closest: (sel) => (sel === '#btnInsBatchClear' ? { disabled: false, dataset: {}, getAttribute: () => null } : null) }, preventDefault() {} });
-    check('「取消选择」清空选择并收起批量操作入口', insHtml().includes('已选 0 / 2') && !insHtml().includes('btnInsBatchDoing'));
-
-    fire(env, 'change', { target: { id: 'insSelectAll', checked: true } });
-    const doneTarget = { closest: (sel) => (sel === '#btnInsBatchDone' ? { disabled: false, dataset: {}, getAttribute: () => null } : null) };
-    fire(env, 'click', { target: doneTarget, preventDefault() {} });
-    await waitFor(() => putLog.length === 2 && tasks.find(t => t.id === 'b1').status === 'done' && tasks.find(t => t.id === 'b2').status === 'done', 4000);
-    await sleep(120);
-    check('批量标记完成只更新所选任务，未选中项不受影响',
-      tasks.find(t => t.id === 'b1').status === 'done' && tasks.find(t => t.id === 'b2').status === 'done'
-      && tasks.find(t => t.id === 'r1').status === 'todo' && tasks.find(t => t.id === 'a1').status === 'archived'
-      && tasks.find(t => t.id === 'p9').status === 'todo' && tasks.find(t => t.id === 'r9').status === 'todo', JSON.stringify(tasks));
-    check('批量请求仅提交 status=done', putLog.length === 2 && putLog.every(x => JSON.stringify(x.body) === '{"status":"done"}'), JSON.stringify(putLog));
-    check('批量完成后列表刷新为已完成并清空选择',
-      insHtml().includes('已选 0 / 2') && !insHtml().includes('btnInsBatchDone') && (insHtml().match(/已完成/g) || []).length >= 2, insHtml().slice(-400));
-
-    fire(env, 'click', { target: { closest: (sel) => (sel === '[data-ins-tab]' ? { getAttribute: () => 'todo' } : null) }, preventDefault() {} });
-    check('切到 ToDo 分类只出现该分类未归档任务的复选框',
-      insHtml().includes('data-ins-check="r1"') && !insHtml().includes('data-ins-check="b1"') && !insHtml().includes('data-ins-check="r9"'));
-    fire(env, 'change', { target: { getAttribute: (k) => (k === 'data-ins-check' ? 'r1' : null), checked: true } });
-    putLog.length = 0;
-    const doingTarget = { closest: (sel) => (sel === '#btnInsBatchDoing' ? { disabled: false, dataset: {}, getAttribute: () => null } : null) };
-    fire(env, 'click', { target: doingTarget, preventDefault() {} });
-    await waitFor(() => putLog.length === 1 && tasks.find(t => t.id === 'r1').status === 'doing', 4000);
-    await sleep(100);
-    check('批量标记进行中只更新所选 ToDo', tasks.find(t => t.id === 'r1').status === 'doing' && tasks.find(t => t.id === 'b1').status === 'done' && tasks.find(t => t.id === 'p9').status === 'todo');
-    check('批量标记进行中请求仅提交 status=doing', putLog.length === 1 && putLog[0].id === 'r1' && JSON.stringify(putLog[0].body) === '{"status":"doing"}', JSON.stringify(putLog));
-    check('批量标记进行中后列表显示进行中并清空选择', insHtml().includes('已选 0 / 1') && insHtml().includes('进行中') && !insHtml().includes('btnInsBatchDoing'));
-
-    fire(env, 'change', { target: { id: 'insProject', value: 'p2' } });
-    check('切换项目清空原项目选择并只显示新项目任务', insHtml().includes('他项需求') && !insHtml().includes('他项缺陷') && insHtml().includes('已选 0 / 1') && !insHtml().includes('缺陷乙'));
-
-    fire(env, 'click', { target: { closest: (sel) => (sel === '[data-ins-tab]' ? { getAttribute: () => 'note' } : null) }, preventDefault() {} });
-    check('备注分类不渲染任务复选框与批量栏', insHtml().includes('备忘乙') && !insHtml().includes('data-ins-check=') && !insHtml().includes('insp-bulkbar'));
-    check('归档区多选与批量标记无未处理异常', globalErrors.length === 0, globalErrors[0]);
-  }
-
   // ---------- 16. 项目收藏：卡片按钮切换、收藏栏、选择框置顶、重开后保留 ----------
   console.log('\n── 16. 项目收藏（置顶 + 收藏栏 + 持久化）──');
   {
@@ -1549,66 +1671,191 @@ async function waitFor(fn, ms) {
       && reloadSelHtml16.search(/<option value="p2"[^>]*>★ 第二个项目<\/option>/) < reloadSelHtml16.search(/<option value="p1"/));
     check('项目收藏测试无未处理异常', globalErrors.length === 0, globalErrors[0]);
   }
-
-  // ---------- 14. 左下角版本号与更新提示箭头 ----------
-  console.log('\n── 14. 左下角版本号与更新提示箭头 ──');
+  // ---------- 13. 我的工作（个人工作项目管理）----------
+  console.log('\n── 13. 我的工作：团队分组 / 推荐 / 快捷安排 ──');
   {
     globalErrors.length = 0;
-    const footHtml = (HTML_SRC.match(/<div class="sidebar-foot">([\s\S]*?)<\/aside>/) || ['', ''])[1];
-    check('侧栏底部包含版本号节点与默认隐藏的更新箭头',
-      footHtml.includes('id="sidebarVersion"') && footHtml.includes('id="sidebarVersionNum"')
-      && /class="update-arrow hide"[^>]*id="updateArrow"/.test(footHtml)
-      && /<svg[\s\S]*?M12 19V5M5 12l7-7 7 7/.test(footHtml));
-    check('原有侧栏底部元素仍在（调整标签顺序 / 完成 / 服务连接状态）',
-      footHtml.includes('id="btnNavOrder"') && footHtml.includes('id="btnNavOrderDone"') && footHtml.includes('id="svcStatus"'));
-    check('更新箭头使用主题绿色 --ok，且在 macOS 拖拽区允许点击',
-      /\.update-arrow\s*\{[^}]*color:\s*var\(--ok\)/.test(CSS_SRC)
-      && /\.pm-mac\s+\.sidebar\s+\.sidebar-version\s*\{[^}]*no-drag/.test(CSS_SRC));
-
-    // 无新版本：版本号来自 bootstrap，箭头保持隐藏
-    const envNo = makeEnv({ search: '?view=dashboard' });
-    run(envNo);
-    await waitFor(() => envNo.registry.get('sidebarVersionNum').textContent === '2.0.1', 4000);
-    await waitFor(() => envNo.fetchLog.some(x => x.startsWith('/api/update')), 4000);
-    await sleep(60);
-    check('左下角显示当前客户端版本号（2.0.1）', envNo.registry.get('sidebarVersionNum').textContent === '2.0.1');
-    check('无新版本时不显示更新箭头', envNo.registry.get('updateArrow').classList.contains('hide'));
-    check('无新版本时更新检查接口被调用、无未处理异常',
-      envNo.fetchLog.some(x => x.startsWith('/api/update')) && globalErrors.length === 0, globalErrors[0]);
-
-    // 有新版本：箭头显示且指向下载页
-    const routeUpd = (u, init) => {
-      if (u.startsWith('/api/update')) return { data: { ok: true, data: { current: '2.0.1', latest: '2.0.2', available: true, checkedAt: '2026-12-29T03:00:00.000Z', error: '', downloadUrl: 'https://dl.davenger.cloud/projennial/' } } };
+    const posts = { tasks: [], projects: [], teams: [] };
+    const route = (u, init) => {
+      const method = (init && init.method) || 'GET';
+      if (method !== 'GET' && init && init.body) {
+        let body = {};
+        try { body = JSON.parse(init.body); } catch (e) { }
+        if (method === 'PUT' && u.indexOf('/api/tasks/') === 0) { posts.tasks.push({ url: u, body }); return { data: { ok: true, data: T1 } }; }
+        if (method === 'PUT' && u.indexOf('/api/projects/') === 0) { posts.projects.push({ url: u, body }); return { data: { ok: true, data: P1 } }; }
+        if (method === 'POST' && u === '/api/teams') {
+          posts.teams.push(body);
+          return { data: { ok: true, data: { id: 'team2', name: body.name, role: body.role, role_label: '成员', project_count: 0, pending_count: 0 } } };
+        }
+      }
       return defaultRoute(u, init);
     };
-    const envUpd = makeEnv({ search: '?view=dashboard', route: routeUpd });
-    run(envUpd);
-    await waitFor(() => {
-      const a = envUpd.registry.get('updateArrow');
-      return a && a.getAttribute('title') && String(a.getAttribute('title')).includes('2.0.2');
-    }, 4000);
+    const env = makeEnv({ search: '?view=work', route });
+    run(env);
+    await waitFor(() => env.registry.get('view-work') && env.registry.get('view-work').innerHTML.includes('接下来做什么'), 4000);
+    await sleep(60);
+    const vh = () => (env.registry.get('view-work') || {}).innerHTML || '';
+    let html = vh();
+    check('我的工作入口与视图容器存在', HTML_SRC.includes('data-view="work"') && HTML_SRC.includes('id="view-work"') && APP_SRC.includes("'work', 'projects'"));
+    check('渲染所属团队、项目、待办任务与下一步行动', html.includes('我的工作') && html.includes('核心研发') && html.includes('示例项目') && html.includes('个人工作台任务') && html.includes('继续推进个人工作台') && html.includes('未分组项目'), html.slice(0, 200));
+    check('推荐卡片展示排序原因与「怎么做」', html.includes('接下来做什么') && html.includes('已逾期 2 天 · P0 高优先级') && html.includes('怎么做') && html.includes('完成任务目标'));
+    check('团队分组展示角色与统计', html.includes('我是负责人') && html.includes('1 个项目') && html.includes('1 项待办'));
+    check('任务行提供开始/完成/排到今天/打开操作', html.includes('data-work-status="doing"') && html.includes('data-work-status="done"') && html.includes('data-work-due="today"') && html.includes('data-open-task="t1"'));
+    check('项目下一步可编辑并支持从下一步新建任务', html.includes('data-work-next="p1"') && html.includes('data-work-newtask="p1"'));
+
+    const filterTeam = { closest: (sel) => (sel === '[data-work-team-filter]' ? { getAttribute: () => 'team1' } : null) };
+    fire(env, 'click', { target: filterTeam, preventDefault() {} });
+    await sleep(30);
+    check('按团队筛选只显示对应团队', vh().includes('核心研发') && !vh().includes('未分组待办'), vh().slice(0, 120));
+    const filterAll = { closest: (sel) => (sel === '[data-work-team-filter]' ? { getAttribute: () => 'all' } : null) };
+    fire(env, 'click', { target: filterAll, preventDefault() {} });
+    await sleep(30);
+    check('切回全部团队恢复未分组项目', vh().includes('未分组待办'));
+
+    const startBtn = { closest: (sel) => (sel === '[data-work-status]' ? { disabled: false, getAttribute: (k) => (k === 'data-work-status' ? 'doing' : (k === 'data-work-task' ? 't1' : null)) } : null) };
+    fire(env, 'click', { target: startBtn, preventDefault() {} });
+    await waitFor(() => posts.tasks.length === 1, 3000);
+    check('点击「开始」更新任务状态为 doing', posts.tasks[0] && posts.tasks[0].url === '/api/tasks/t1' && posts.tasks[0].body.status === 'doing', JSON.stringify(posts.tasks));
+
+    const dueBtn = { closest: (sel) => (sel === '[data-work-due]' ? { disabled: false, getAttribute: (k) => (k === 'data-work-task' ? 't1' : 'today') } : null) };
+    fire(env, 'click', { target: dueBtn, preventDefault() {} });
+    await waitFor(() => posts.tasks.length === 2, 3000);
+    const nowD = new Date();
+    const today = nowD.getFullYear() + '-' + String(nowD.getMonth() + 1).padStart(2, '0') + '-' + String(nowD.getDate()).padStart(2, '0');
+    check('点击「排到今天」把到期日设为今天', posts.tasks[1] && posts.tasks[1].url === '/api/tasks/t1' && posts.tasks[1].body.due === today, JSON.stringify(posts.tasks[1]) + ' today=' + today);
+
+    env.window.prompt = () => '整理验收清单';
+    const nextEl = { closest: (sel) => (sel === '[data-work-next]' ? { getAttribute: () => 'p1' } : null) };
+    fire(env, 'click', { target: nextEl, preventDefault() {} });
+    await waitFor(() => posts.projects.length === 1, 3000);
+    check('点击下一步行动可直接修改并保存', posts.projects[0] && posts.projects[0].url === '/api/projects/p1' && posts.projects[0].body.next_action === '整理验收清单', JSON.stringify(posts.projects));
+
+    const teamsBtn = { closest: (sel) => (sel === '#btnWorkTeams' ? {} : null) };
+    fire(env, 'click', { target: teamsBtn, preventDefault() {} });
+    await waitFor(() => !!env.registry.get('tm_name'), 3000);
     await sleep(40);
-    const arrowUpd = envUpd.registry.get('updateArrow');
-    check('有新版本时显示绿色向上箭头（移除 hide）', !arrowUpd.classList.contains('hide'));
-    check('更新箭头可打开下载页并带版本说明',
-      arrowUpd.getAttribute('href') === 'https://dl.davenger.cloud/projennial/'
-      && String(arrowUpd.getAttribute('title') || '').includes('2.0.2')
-      && String(arrowUpd.getAttribute('aria-label') || '').includes('2.0.2'));
-    check('有新版本时版本号仍为当前版本 2.0.1', envUpd.registry.get('sidebarVersionNum').textContent === '2.0.1');
+    const modal = env.registry.get('modalHost');
+    const modalHtml = (modal && modal.innerHTML) || '';
+    check('管理团队弹窗列出团队与项目归属', modalHtml.includes('团队') && modalHtml.includes('核心研发') && modalHtml.includes('项目归属') && !!env.registry.get('tm_name'));
+    env.registry.get('tm_name').value = '测试新团队';
+    env.registry.get('tm_role').value = 'member';
+    env.registry.get('tm_desc').value = '弹窗新增';
+    await env.registry.get('tmSave').onclick();
+    await waitFor(() => posts.teams.length === 1, 3000);
+    check('弹窗保存调用 POST /api/teams 并携带字段', posts.teams.length === 1 && posts.teams[0].name === '测试新团队' && posts.teams[0].role === 'member' && posts.teams[0].description === '弹窗新增', JSON.stringify(posts.teams));
 
-    // 更新检查失败：不误报箭头，版本号仍可见
-    const routeFail = (u, init) => {
-      if (u.startsWith('/api/update')) return { data: { ok: false, error: '网络不可用' } };
+    const openTaskBtn = { closest: (sel) => (sel === '[data-open-task]' ? { dataset: { openTask: 't1' }, getAttribute: () => 't1' } : null) };
+    fire(env, 'click', { target: openTaskBtn, preventDefault() {} });
+    await waitFor(() => env.registry.get('drawerHost') && env.registry.get('drawerHost').innerHTML.includes('个人工作台任务'), 4000);
+    check('从个人工作打开任务执行面板（看怎么做并执行）', env.registry.get('drawerHost') && env.registry.get('drawerHost').innerHTML.includes('提示词'));
+    fire(env, 'keydown', { key: 'Escape', target: { id: '' } });
+    check('个人工作交互无未处理异常', globalErrors.length === 0, globalErrors[0]);
+  }
+
+  console.log('\n── 13c. 灵感页项目归档区多选与批量标记 ──');
+  {
+    globalErrors.length = 0;
+    const mkTask = (id, title, type, status, projectId) => Object.assign({}, T1, {
+      id, title, type, status, project_id: projectId || 'p1',
+      created_at: '2026-10-1' + (id.slice(-1) || '0') + ' 00:00:00', updated_at: '2026-10-12 00:00:00'
+    });
+    let tasks = [
+      mkTask('b1', '缺陷甲', 'bug', 'todo'),
+      mkTask('b2', '缺陷乙', 'bug', 'todo'),
+      mkTask('r1', '需求甲', 'requirement', 'todo'),
+      mkTask('a1', '归档缺陷', 'bug', 'archived'),
+      mkTask('p9', '他项缺陷', 'bug', 'todo', 'p2'),
+      mkTask('r9', '他项需求', 'requirement', 'todo', 'p2')
+    ];
+    const notes = [
+      { id: 'n1', project_id: 'p1', title: '备忘甲', content: '备注内容', created_at: '2026-10-12 00:00:00' },
+      { id: 'n2', project_id: 'p2', title: '备忘乙', content: '另一条备注', created_at: '2026-10-12 00:00:00' }
+    ];
+    const putLog = [];
+    const cleanSettings = Object.assign({}, SETTINGS, { hot_project_id: '' });
+    const route = (u, init) => {
+      if (u.startsWith('/api/bootstrap')) return { data: { ok: true, data: { version: '2.0.1', settings: cleanSettings, counts: {}, hasProjects: true, themes: [{ id: 'oled', name: '纯黑', dark: true }], cap: { pickFolder: { supported: false } } } } };
+      if (u === '/api/tasks') return { data: { ok: true, data: tasks.map(x => Object.assign({}, x)) } };
+      if (u.startsWith('/api/tasks/') && init && init.method === 'PUT') {
+        const id = decodeURIComponent(u.slice('/api/tasks/'.length));
+        const body = JSON.parse(init.body || '{}');
+        putLog.push({ id, body });
+        const row = tasks.find(x => x.id === id);
+        if (row) Object.assign(row, body, { updated_at: '2026-12-29 11:40:00' });
+        return { data: { ok: true, data: row ? Object.assign({}, row) : null } };
+      }
+      if (u.startsWith('/api/inspirations')) return { data: { ok: true, data: { records: [], ai: { available: true, channel: 'dsh', provider: 'mock', model: 'm', label: 'DSH · mock', reason: '' } } } };
+      if (u.startsWith('/api/notes')) return { data: { ok: true, data: notes } };
       return defaultRoute(u, init);
     };
-    const envFail = makeEnv({ search: '?view=dashboard', route: routeFail });
-    run(envFail);
-    await waitFor(() => envFail.registry.get('sidebarVersionNum').textContent === '2.0.1', 4000);
-    await waitFor(() => envFail.fetchLog.some(x => x.startsWith('/api/update')), 4000);
+    const env = makeEnv({ search: '?view=inspiration', route, ls: { pm_hot_project: 'p1' } });
+    run(env);
+    await waitFor(() => env.registry.get('insProject') && env.registry.get('view-inspiration').innerHTML.includes('缺陷甲'), 4000);
     await sleep(60);
-    check('更新检查失败时不显示箭头，版本号仍正常显示',
-      envFail.registry.get('updateArrow').classList.contains('hide') && envFail.registry.get('sidebarVersionNum').textContent === '2.0.1');
-    check('版本号与更新箭头流程无未处理异常', globalErrors.length === 0, globalErrors[0]);
+    const insHtml = () => (env.registry.get('view-inspiration') || {}).innerHTML || '';
+    check('任务卡片带独立复选框且不嵌套在打开任务的按钮里',
+      /<label class="insp-task-check" title="选择此任务"><input type="checkbox" data-ins-check="b1"[^>]*><\/label><button type="button" class="insp-card-main" data-open-task="b1"/.test(insHtml()),
+      insHtml().slice(0, 400));
+    check('复选框只出现在当前分类的未归档任务上',
+      insHtml().includes('data-ins-check="b1"') && insHtml().includes('data-ins-check="b2"')
+      && !insHtml().includes('data-ins-check="r1"') && !insHtml().includes('data-ins-check="a1"') && !insHtml().includes('data-ins-check="p9"'));
+    check('默认未选中：显示全选与计数，不显示批量操作按钮',
+      insHtml().includes('id="insSelectAll"') && insHtml().includes('全选') && insHtml().includes('已选 0 / 2')
+      && !insHtml().includes('btnInsBatchDoing') && !insHtml().includes('btnInsBatchDone') && !insHtml().includes('btnInsBatchClear'));
+
+    fire(env, 'change', { target: { getAttribute: (k) => (k === 'data-ins-check' ? 'b1' : null), checked: true } });
+    check('单选后计数与批量入口出现，选中卡片高亮',
+      insHtml().includes('已选 1 / 2') && insHtml().includes('btnInsBatchDoing') && insHtml().includes('btnInsBatchDone')
+      && insHtml().includes('id="btnInsBatchClear"') && insHtml().includes('data-ins-check="b1" checked')
+      && !insHtml().includes('data-ins-check="b2" checked') && insHtml().includes('is-selected'), insHtml().slice(-500));
+    check('部分选中时全选复选框为半选态', env.registry.get('insSelectAll').indeterminate === true);
+
+    fire(env, 'change', { target: { id: 'insSelectAll', checked: true } });
+    check('一键全选选中当前列表全部任务',
+      insHtml().includes('已选 2 / 2') && insHtml().includes('data-ins-check="b1" checked') && insHtml().includes('data-ins-check="b2" checked')
+      && insHtml().includes('id="insSelectAll" checked') && !insHtml().includes('data-ins-check="p9"')
+      && env.registry.get('insSelectAll').indeterminate === false);
+
+    fire(env, 'change', { target: { id: 'insSelectAll', checked: false } });
+    check('再次点击全选复选框一键取消全选',
+      insHtml().includes('已选 0 / 2') && !insHtml().includes('btnInsBatchDoing') && !insHtml().includes('is-selected'));
+
+    fire(env, 'change', { target: { getAttribute: (k) => (k === 'data-ins-check' ? 'b1' : null), checked: true } });
+    fire(env, 'click', { target: { closest: (sel) => (sel === '#btnInsBatchClear' ? { disabled: false, dataset: {}, getAttribute: () => null } : null) }, preventDefault() {} });
+    check('「取消选择」清空选择并收起批量操作入口', insHtml().includes('已选 0 / 2') && !insHtml().includes('btnInsBatchDoing'));
+
+    fire(env, 'change', { target: { id: 'insSelectAll', checked: true } });
+    const doneTarget = { closest: (sel) => (sel === '#btnInsBatchDone' ? { disabled: false, dataset: {}, getAttribute: () => null } : null) };
+    fire(env, 'click', { target: doneTarget, preventDefault() {} });
+    await waitFor(() => putLog.length === 2 && tasks.find(t => t.id === 'b1').status === 'done' && tasks.find(t => t.id === 'b2').status === 'done', 4000);
+    await sleep(120);
+    check('批量标记完成只更新所选任务，未选中项不受影响',
+      tasks.find(t => t.id === 'b1').status === 'done' && tasks.find(t => t.id === 'b2').status === 'done'
+      && tasks.find(t => t.id === 'r1').status === 'todo' && tasks.find(t => t.id === 'a1').status === 'archived'
+      && tasks.find(t => t.id === 'p9').status === 'todo' && tasks.find(t => t.id === 'r9').status === 'todo', JSON.stringify(tasks));
+    check('批量请求仅提交 status=done', putLog.length === 2 && putLog.every(x => JSON.stringify(x.body) === '{"status":"done"}'), JSON.stringify(putLog));
+    check('批量完成后列表刷新为已完成并清空选择',
+      insHtml().includes('已选 0 / 2') && !insHtml().includes('btnInsBatchDone') && (insHtml().match(/已完成/g) || []).length >= 2, insHtml().slice(-400));
+
+    fire(env, 'click', { target: { closest: (sel) => (sel === '[data-ins-tab]' ? { getAttribute: () => 'todo' } : null) }, preventDefault() {} });
+    check('切到 ToDo 分类只出现该分类未归档任务的复选框',
+      insHtml().includes('data-ins-check="r1"') && !insHtml().includes('data-ins-check="b1"') && !insHtml().includes('data-ins-check="r9"'));
+    fire(env, 'change', { target: { getAttribute: (k) => (k === 'data-ins-check' ? 'r1' : null), checked: true } });
+    putLog.length = 0;
+    const doingTarget = { closest: (sel) => (sel === '#btnInsBatchDoing' ? { disabled: false, dataset: {}, getAttribute: () => null } : null) };
+    fire(env, 'click', { target: doingTarget, preventDefault() {} });
+    await waitFor(() => putLog.length === 1 && tasks.find(t => t.id === 'r1').status === 'doing', 4000);
+    await sleep(100);
+    check('批量标记进行中只更新所选 ToDo', tasks.find(t => t.id === 'r1').status === 'doing' && tasks.find(t => t.id === 'b1').status === 'done' && tasks.find(t => t.id === 'p9').status === 'todo');
+    check('批量标记进行中请求仅提交 status=doing', putLog.length === 1 && putLog[0].id === 'r1' && JSON.stringify(putLog[0].body) === '{"status":"doing"}', JSON.stringify(putLog));
+    check('批量标记进行中后列表显示进行中并清空选择', insHtml().includes('已选 0 / 1') && insHtml().includes('进行中') && !insHtml().includes('btnInsBatchDoing'));
+
+    fire(env, 'change', { target: { id: 'insProject', value: 'p2' } });
+    check('切换项目清空原项目选择并只显示新项目任务', insHtml().includes('他项需求') && !insHtml().includes('他项缺陷') && insHtml().includes('已选 0 / 1') && !insHtml().includes('缺陷乙'));
+
+    fire(env, 'click', { target: { closest: (sel) => (sel === '[data-ins-tab]' ? { getAttribute: () => 'note' } : null) }, preventDefault() {} });
+    check('备注分类不渲染任务复选框与批量栏', insHtml().includes('备忘乙') && !insHtml().includes('data-ins-check=') && !insHtml().includes('insp-bulkbar'));
+    check('归档区多选与批量标记无未处理异常', globalErrors.length === 0, globalErrors[0]);
   }
 
   // ---------- 17. 甘特图与会议纪要（v2.2）----------
@@ -1757,145 +2004,6 @@ async function waitFor(fn, ms) {
     check('从变更记录可跳回对应会议纪要', gh().includes('录入或导入会议纪要') && gh().includes('第 12 次项目周会') && gh().includes('周会纪要'));
     check('甘特图与会议纪要交互无未处理异常', globalErrors.length === 0, globalErrors[0]);
   }
-  // ---------- 14. 任务手动归档 + 灵感页查看归档图标入口 ----------
-  console.log('\n── 14. 任务手动归档 + 灵感页查看归档 ──');
-  {
-    globalErrors.length = 0;
-    let tasks13 = [
-      Object.assign({}, T1, { id: 'a1', title: '活动任务甲', status: 'todo', type: 'requirement', created_at: '2026-12-20 10:00:00', updated_at: '2026-12-20 10:00:00' }),
-      Object.assign({}, T1, { id: 'a2', title: '归档任务乙', status: 'archived', type: 'bug', priority: 'P0', created_at: '2026-12-19 10:00:00', updated_at: '2026-12-25 10:00:00', archived_at: '2026-12-25 10:00:00' }),
-      Object.assign({}, T1, { id: 'a3', title: '缺陷任务丙', status: 'todo', type: 'bug', priority: 'P2', created_at: '2026-12-21 10:00:00', updated_at: '2026-12-21 10:00:00' })
-    ];
-    const putLog13 = [];
-    const route13 = (u, init) => {
-      if (u.startsWith('/api/tasks/') && init && init.method === 'PUT') {
-        const id = u.slice('/api/tasks/'.length);
-        const body = JSON.parse(init.body || '{}');
-        putLog13.push({ id, body });
-        const row = tasks13.find(x => x.id === id);
-        if (row) Object.assign(row, body, { updated_at: '2026-12-29 11:30:00' });
-        return { data: { ok: true, data: row ? Object.assign({}, row) : null } };
-      }
-      if (u === '/api/tasks') return { data: { ok: true, data: tasks13.map(x => Object.assign({}, x)) } };
-      return defaultRoute(u, init);
-    };
-    const env = makeEnv({ search: '?view=inspiration', route: route13, ls: { pm_hot_project: 'p1' } });
-    run(env);
-    await waitFor(() => {
-      const h = env.registry.get('view-inspiration');
-      return h && h.innerHTML.includes('项目归档') && h.innerHTML.includes('活动任务甲');
-    }, 4000);
-    await sleep(60);
-    const insHtml = env.registry.get('view-inspiration').innerHTML;
-    check('灵感页项目归档标题栏有可见的查看归档图标入口',
-      /id="btnInsArchive"/.test(insHtml) && insHtml.includes('aria-label="查看归档"') && /id="btnInsArchive"[^>]*>[\s\S]*?<svg/.test(insHtml), insHtml.slice(0, 200));
-    check('归档入口默认只显示图标与数量，悬停/聚焦在图标旁展开「查看归档」',
-      /\.ins-archive-btn\s+\.ins-archive-label\s*\{[^}]*display:\s*none;/.test(CSS_SRC)
-      && /\.ins-archive-btn:hover\s+\.ins-archive-label[^{]*\{[^}]*display:\s*inline;/.test(CSS_SRC));
-    check('归档入口显示已归档数量 1', insHtml.includes('class="ins-archive-count">1</span>'));
-    check('项目归档列表排除已归档任务（归档任务乙不出现，未归档缺陷仍在）',
-      !insHtml.includes('归档任务乙') && insHtml.includes('缺陷任务丙'));
-
-    const iconTarget = { closest: (sel) => (sel === '#btnInsArchive' ? env.registry.get('btnInsArchive') : null) };
-    fire(env, 'click', { target: iconTarget, preventDefault() {} });
-    await sleep(30);
-    const modalHtml = env.registry.get('modalHost').innerHTML;
-    check('点击归档图标后弹出已归档任务列表',
-      modalHtml.includes('已归档任务') && modalHtml.includes('归档任务乙') && modalHtml.includes('示例项目') && modalHtml.includes('恢复到待办'), modalHtml.slice(0, 240));
-    check('已归档列表只含归档任务（不含未归档任务）', !modalHtml.includes('活动任务甲') && !modalHtml.includes('缺陷任务丙'));
-
-    const restoreObj = { disabled: false, dataset: { archRestore: 'a2' }, getAttribute: (k) => (k === 'data-arch-restore' ? 'a2' : null) };
-    fire(env, 'click', { target: { closest: (sel) => (sel === '[data-arch-restore]' ? restoreObj : null) }, preventDefault() {} });
-    await waitFor(() => putLog13.some(x => x.id === 'a2' && x.body.status === 'todo'), 2000);
-    await sleep(120);
-    check('在归档列表点「恢复」把任务状态改回 todo', putLog13.some(x => x.id === 'a2' && x.body.status === 'todo'), JSON.stringify(putLog13));
-    check('恢复后弹出「已恢复到待办」提示', env.htmlLog.some(x => x.html.includes('已恢复到待办')));
-    check('恢复后归档列表刷新为空态', env.registry.get('modalHost').innerHTML.includes('还没有已归档的任务'), env.registry.get('modalHost').innerHTML.slice(0, 200));
-
-    let tasks13b = [
-      Object.assign({}, T1, { id: 'b1', title: '活动任务甲', status: 'todo', type: 'requirement' }),
-      Object.assign({}, T1, { id: 'b2', title: '归档任务乙', status: 'archived', type: 'bug', priority: 'P0', archived_at: '2026-12-25 10:00:00', updated_at: '2026-12-25 10:00:00' }),
-      Object.assign({}, T1, { id: 'b3', title: '缺陷任务丙', status: 'todo', type: 'bug', priority: 'P2' })
-    ];
-    const putLog13b = [];
-    const route13b = (u, init) => {
-      if (u.startsWith('/api/tasks/') && init && init.method === 'PUT') {
-        const id = u.slice('/api/tasks/'.length);
-        const body = JSON.parse(init.body || '{}');
-        putLog13b.push({ id, body });
-        const row = tasks13b.find(x => x.id === id);
-        if (row) Object.assign(row, body, { updated_at: '2026-12-29 11:35:00' });
-        return { data: { ok: true, data: row ? Object.assign({}, row) : null } };
-      }
-      if (u === '/api/tasks') return { data: { ok: true, data: tasks13b.map(x => Object.assign({}, x)) } };
-      return defaultRoute(u, init);
-    };
-    const env2 = makeEnv({ search: '?view=tasks', route: route13b, ls: { pm_hot_project: 'p1' } });
-    run(env2);
-    await waitFor(() => {
-      const h = env2.registry.get('view-tasks');
-      return h && h.innerHTML.includes('活动任务甲');
-    }, 4000);
-    await sleep(60);
-    const taskHtml = env2.registry.get('view-tasks').innerHTML;
-    check('任务看板隐藏已归档任务并提示归档数量', !taskHtml.includes('归档任务乙') && taskHtml.includes('已归档 1 个'), taskHtml.slice(0, 240));
-    check('任务卡片上有可见的手动归档操作',
-      /data-archive-task="b1"/.test(taskHtml) && taskHtml.includes('title="归档任务"') && taskHtml.includes('aria-label="归档任务"'));
-
-    const archiveBtnObj = { disabled: false, dataset: { archiveTask: 'b1' }, getAttribute: (k) => (k === 'data-archive-task' ? 'b1' : null) };
-    const archiveTarget = {
-      closest: (sel) => (sel === '[data-archive-task]' ? archiveBtnObj : (sel === '[data-open-task]' ? { dataset: { openTask: 'b1' } } : null))
-    };
-    fire(env2, 'click', { target: archiveTarget, preventDefault() {} });
-    await waitFor(() => putLog13b.some(x => x.id === 'b1' && x.body.status === 'archived'), 2000);
-    await sleep(120);
-    check('点击任务卡片「归档」→ PUT status=archived', putLog13b.some(x => x.id === 'b1' && x.body.status === 'archived'), JSON.stringify(putLog13b));
-    check('归档成功提示可在灵感页查看归档', env2.htmlLog.some(x => x.html.includes('已归档，可在「灵感」页查看归档')));
-    check('点击归档按钮不会误打开任务抽屉', !(env2.registry.get('drawerHost').innerHTML || '').includes('id="drawer"'));
-    await waitFor(() => !env2.registry.get('view-tasks').innerHTML.includes('活动任务甲'), 2000);
-    check('归档后看板刷新：活动任务甲移出，归档数变 2',
-      !env2.registry.get('view-tasks').innerHTML.includes('活动任务甲') && env2.registry.get('view-tasks').innerHTML.includes('已归档 2 个'),
-      env2.registry.get('view-tasks').innerHTML.slice(0, 200));
-
-    const openTarget = { closest: (sel) => (sel === '[data-open-task]' ? { dataset: { openTask: 'b3' }, getAttribute: (k) => (k === 'data-open-task' ? 'b3' : null) } : null) };
-    fire(env2, 'click', { target: openTarget, preventDefault() {} });
-    await waitFor(() => !!env2.registry.get('btnArchiveTask'), 2000);
-    check('任务详情抽屉提供「归档」按钮', !!env2.registry.get('btnArchiveTask') && env2.registry.get('drawerHost').innerHTML.includes('归档'));
-    try { await env2.registry.get('btnArchiveTask').onclick(); } catch (e) { globalErrors.push('archiveDrawer: ' + e.stack); }
-    await waitFor(() => putLog13b.some(x => x.id === 'b3' && x.body.status === 'archived'), 2000);
-    await sleep(80);
-    check('任务抽屉点「归档」→ PUT status=archived 并关闭抽屉',
-      putLog13b.some(x => x.id === 'b3' && x.body.status === 'archived') && env2.registry.get('drawerHost').innerHTML === '', JSON.stringify(putLog13b));
-
-    const openArchivedTarget = { closest: (sel) => (sel === '[data-open-task]' ? { dataset: { openTask: 'b2' }, getAttribute: (k) => (k === 'data-open-task' ? 'b2' : null) } : null) };
-    fire(env2, 'click', { target: openArchivedTarget, preventDefault() {} });
-    await waitFor(() => !!env2.registry.get('btnRestoreTask'), 2000);
-    const drawerArchHtml = env2.registry.get('drawerHost').innerHTML;
-    check('归档任务详情显示「已归档」并提供「恢复到待办」',
-      drawerArchHtml.includes('已归档') && !!env2.registry.get('btnRestoreTask') && !env2.registry.get('btnArchiveTask'), drawerArchHtml.slice(0, 200));
-    try { await env2.registry.get('btnRestoreTask').onclick(); } catch (e) { globalErrors.push('restoreDrawer: ' + e.stack); }
-    await waitFor(() => putLog13b.some(x => x.id === 'b2' && x.body.status === 'todo'), 2000);
-    check('抽屉点「恢复到待办」→ PUT status=todo', putLog13b.some(x => x.id === 'b2' && x.body.status === 'todo'), JSON.stringify(putLog13b));
-
-    tasks13 = [Object.assign({}, T1, { id: 'c1', title: '归档可点任务', status: 'archived', type: 'bug', priority: 'P1', archived_at: '2026-12-28 09:00:00', updated_at: '2026-12-28 09:00:00' })];
-    const env3 = makeEnv({ search: '?view=inspiration', route: route13, ls: { pm_hot_project: 'p1' } });
-    run(env3);
-    await waitFor(() => {
-      const h = env3.registry.get('view-inspiration');
-      return h && h.innerHTML.includes('项目归档');
-    }, 4000);
-    await sleep(60);
-    fire(env3, 'click', { target: { closest: (sel) => (sel === '#btnInsArchive' ? env3.registry.get('btnInsArchive') : null) }, preventDefault() {} });
-    await sleep(30);
-    check('归档列表项带打开详情入口 data-arch-open', env3.registry.get('modalHost').innerHTML.includes('data-arch-open="c1"'));
-    const archOpenObj = { disabled: false, dataset: { archOpen: 'c1' }, getAttribute: (k) => (k === 'data-arch-open' ? 'c1' : null) };
-    fire(env3, 'click', { target: { closest: (sel) => (sel === '[data-arch-open]' ? archOpenObj : null) }, preventDefault() {} });
-    await waitFor(() => !!env3.registry.get('btnRestoreTask'), 2000);
-    check('点击已归档任务关闭列表弹窗并打开任务抽屉',
-      env3.registry.get('modalHost').innerHTML === '' && env3.registry.get('drawerHost').innerHTML.includes('归档可点任务'));
-    check('手动归档与查看归档流程无未处理异常', globalErrors.length === 0, globalErrors[0]);
-  }
-
   // ---------- 17. 项目选择框排序：最近编辑 / 最热门 / 名称升降序 + 持久化 ----------
   console.log('\n── 17. 项目选择框排序（四种方式 + 持久化）──');
   {
@@ -2008,6 +2116,7 @@ async function waitFor(fn, ms) {
       optionIds17(envRecent17, 'queue', 'qProject').join(',') === 'r1,r2,r3', optionIds17(envRecent17, 'queue', 'qProject').join(','));
     check('项目排序测试无未处理异常', globalErrors.length === 0, globalErrors[0]);
   }
+
   // ---------- 17b. 甘特图 · 项目规划进展与问题（v2.2）----------
   console.log('\n── 17b. 甘特图 · 项目规划进展与问题 ──');
   {
@@ -2120,6 +2229,115 @@ async function waitFor(fn, ms) {
   }
 
   console.log('\n==============================================');
+  // ---------- 18. 项目状态咨询（v2.2）：入口 / 提问 / 四类回答 / 历史 ----------
+  console.log('\n── 18. 项目状态咨询 ──');
+  {
+    globalErrors.length = 0;
+    const asks = [];
+    let askFail = false;
+    const CONSULT_RESULT = {
+      question: '这个项目目前的进展如何？',
+      lang: 'zh',
+      overview: false,
+      focus: ['progress'],
+      focus_labels: ['进展'],
+      project: { id: 'p1', name: '示例项目', priority: 'P0', status: 'active', status_label: '进行中', health: 88, health_label: '健康', goal: '目标', next_action: '继续', matched_by: 'requested' },
+      answer: '关于「示例项目」的进展：健康度 88（健康） · 任务完成 1/2 · 最近提交于 今天。',
+      sections: [
+        { key: 'progress', title: '进展', headline: '健康度 88（健康） · 任务完成 1/2', focus: true, empty: false, points: [{ level: 'info', text: '任务：共 2 项，已完成 1 项' }] },
+        { key: 'blockers', title: '阻力点', headline: '当前未发现明确阻力点', focus: false, empty: true, points: [{ level: 'info', text: '没有处于阻塞或逾期状态的任务' }] },
+        { key: 'milestones', title: '里程碑', headline: '下一个里程碑：发布 v2.2（2026-12-31，还剩 2 天）', focus: false, empty: false, points: [{ level: 'info', text: '2026-12-31 · 发布 v2.2（P0，还剩 2 天）' }] },
+        { key: 'risks', title: '潜在风险', headline: '发现 1 个潜在风险，优先关注：示例风险点', focus: false, empty: false, points: [{ level: 'mid', text: '示例风险点' }] }
+      ],
+      sources: [
+        { key: 'project', label: '项目档案', detail: '更新于 2026-12-29 09:00:00' },
+        { key: 'scan', label: '最近扫描', detail: '扫描于 2026-12-29 09:00:00' }
+      ],
+      counts: { tasks: 2, done: 1, open: 1, blocked: 0, overdue: 0, commits: 1, scans: 1, queue: 0, analysis_risks: 0, blockers: 0, risks: 1, upcoming_milestones: 1 },
+      generated_at: '2026-12-29 11:00:00'
+    };
+    const consultRoute = (u, init) => {
+      if (u.startsWith('/api/bootstrap')) {
+        return { data: { ok: true, data: { version: '2.0.1', settings: Object.assign({}, SETTINGS, { hot_project_id: '' }), counts: {}, hasProjects: true, themes: [{ id: 'oled', name: '纯黑', dark: true }], cap: { pickFolder: { supported: false } } } } };
+      }
+      if (u === '/api/consult' && init && init.method === 'POST') {
+        let b = {};
+        try { b = JSON.parse(init.body); } catch (e) { }
+        asks.push(b);
+        if (askFail) return { status: 500, data: { ok: false, error: '服务暂时不可用' } };
+        return { data: { ok: true, data: Object.assign({}, CONSULT_RESULT, { question: b.question, lang: b.lang, answer: '回答：' + b.question }) } };
+      }
+      return defaultRoute(u, init);
+    };
+    const env = makeEnv({ search: '?view=consult', route: consultRoute });
+    run(env);
+    await waitFor(() => env.registry.get('view-consult') && env.registry.get('view-consult').innerHTML.includes('项目状态咨询'), 4000);
+    let html = env.registry.get('view-consult').innerHTML;
+    check('咨询入口：侧栏与底部 Tab 均含 consult，视图容器存在', HTML_SRC.includes('data-view="consult"') && (HTML_SRC.match(/data-view="consult"/g) || []).length >= 2 && HTML_SRC.includes('id="view-consult"'));
+    check('咨询页渲染标题、问题输入框与项目选择', html.includes('项目状态咨询') && html.includes('id="consultInput"') && html.includes('id="consultProject"'));
+    check('咨询页渲染提交按钮与 5 个快捷提问', html.includes('id="btnConsultAsk"') && (html.match(/data-consult-ask=/g) || []).length === 5);
+    check('尚未提问时显示四类问题引导（进展 / 阻力点 / 里程碑 / 潜在风险）', html.includes('四类问题，一次看清') && html.includes('健康度、任务完成情况') && html.includes('项目分析结论与派生风险提示'));
+    check('输入框 maxlength=500 且初始项目为第一个项目', /<textarea[^>]*id="consultInput"[^>]*maxlength="500"/.test(html) && /<option value="p1" selected>/.test(html));
+    const ta = env.registry.get('consultInput');
+    ta.value = '这个项目目前的进展如何？';
+    fire(env, 'input', { target: ta });
+    await sleep(20);
+    check('输入问题同步字数计数', env.registry.get('consultCount').textContent === '12 / 500', env.registry.get('consultCount').textContent);
+    const askBtn = () => ({ closest: (sel) => (sel === '#btnConsultAsk' ? {} : null) });
+    fire(env, 'click', { target: askBtn(), preventDefault() {} });
+    await waitFor(() => asks.length === 1, 3000);
+    await sleep(40);
+    check('点击开始咨询 POST /api/consult 携带问题 / 项目 / 语言',
+      asks[0].question === '这个项目目前的进展如何？' && asks[0].project_id === 'p1' && asks[0].lang === 'zh', JSON.stringify(asks[0]));
+    html = env.registry.get('view-consult').innerHTML;
+    check('回答卡展示直接回答与项目名', html.includes('consult-answer') && html.includes('回答：这个项目目前的进展如何？') && html.includes('示例项目'));
+    check('回答卡展示四个主题章节与焦点标记', ['进展', '阻力点', '里程碑', '潜在风险'].every(t => html.includes(t)) && html.includes('is-focus') && html.includes('本次关注'));
+    check('回答卡展示风险等级与数据依据', html.includes('示例风险点') && html.includes('数据依据') && html.includes('项目档案') && html.includes('最近扫描'));
+    check('回答内容标记 data-i18n-skip（英文界面不误翻服务端已本地化的回答）', html.includes('class="glass consult-answer" data-i18n-skip="1"'));
+    check('成功后写入最近咨询历史（localStorage）', (() => { try { const arr = JSON.parse(env.sandbox.localStorage.getItem('pm_consult_history')); return Array.isArray(arr) && arr.length === 1 && arr[0].question === '这个项目目前的进展如何？' && arr[0].result.answer.includes('回答：'); } catch (e) { return false; } })());
+    check('页面渲染最近咨询列表与清空按钮', html.includes('最近咨询') && html.includes('btnConsultClearHistory') && html.includes('data-consult-open="0"'));
+    check('提交成功后 toast 提示', env.htmlLog.some(x => x.html.includes('已生成项目状态回答')));
+    const quick = { closest: (sel) => (sel === '[data-consult-ask]' ? { getAttribute: () => '有哪些潜在风险？' } : null) };
+    fire(env, 'click', { target: quick, preventDefault() {} });
+    await waitFor(() => asks.length === 2, 3000);
+    await sleep(30);
+    check('点击快捷提问直接提交对应问题', asks[1] && asks[1].question === '有哪些潜在风险？', JSON.stringify(asks[1] || {}));
+    fire(env, 'change', { target: { id: 'consultProject', value: 'p2' } });
+    await sleep(30);
+    html = env.registry.get('view-consult').innerHTML;
+    check('切换项目后清空当前回答并记住热点项目', !html.includes('consult-answer') && env.sandbox.localStorage.getItem('pm_hot_project') === 'p2', env.sandbox.localStorage.getItem('pm_hot_project'));
+    const historyRaw = env.sandbox.localStorage.getItem('pm_consult_history');
+    const envReload = makeEnv({ search: '?view=consult', route: consultRoute, ls: { pm_consult_history: historyRaw } });
+    run(envReload);
+    await waitFor(() => envReload.registry.get('view-consult') && envReload.registry.get('view-consult').innerHTML.includes('最近咨询'), 4000);
+    html = envReload.registry.get('view-consult').innerHTML;
+    check('重新加载后从 localStorage 恢复咨询历史', html.includes('data-consult-open="0"') && html.includes('这个项目目前的进展如何？'));
+    const openBtn = { closest: (sel) => (sel === '[data-consult-open]' ? { getAttribute: () => '0' } : null) };
+    fire(envReload, 'click', { target: openBtn, preventDefault() {} });
+    await sleep(30);
+    check('点击历史记录回看旧回答', envReload.registry.get('view-consult').innerHTML.includes('consult-answer') && envReload.registry.get('view-consult').innerHTML.includes('回答：'));
+    const clearTarget = { closest: (sel) => (sel === '#btnConsultClearHistory' ? {} : null) };
+    fire(envReload, 'click', { target: clearTarget, preventDefault() {} });
+    await sleep(30);
+    check('点击清空记录清除历史与 localStorage', envReload.sandbox.localStorage.getItem('pm_consult_history') === null && !envReload.registry.get('view-consult').innerHTML.includes('btnConsultClearHistory'));
+    const before = asks.length;
+    fire(env, 'input', { target: { id: 'consultInput', value: '' } });
+    await sleep(10);
+    fire(env, 'click', { target: askBtn(), preventDefault() {} });
+    await sleep(40);
+    check('空问题不发请求且给出提示', asks.length === before && env.htmlLog.some(x => x.html.includes('请先输入你想咨询的问题')));
+    askFail = true;
+    const ta2 = env.registry.get('consultInput');
+    ta2.value = '这次会失败的问题';
+    fire(env, 'input', { target: ta2 });
+    fire(env, 'click', { target: askBtn(), preventDefault() {} });
+    await waitFor(() => asks.length === before + 1, 3000);
+    await sleep(40);
+    html = env.registry.get('view-consult').innerHTML;
+    check('接口失败显示行内错误并保留输入', html.includes('id="consultError"') && html.includes('咨询失败：服务暂时不可用') && html.includes('这次会失败的问题'));
+    check('咨询视图测试无未处理异常', globalErrors.length === 0, globalErrors[0]);
+  }
+
   console.log('通过 ' + pass + ' 项，失败 ' + fail + ' 项');
   if (failures.length) console.log('失败：\n  - ' + failures.join('\n  - '));
   console.log('==============================================');

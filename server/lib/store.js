@@ -18,6 +18,7 @@ const { newId, nowStr } = require('./util');
 const SCHEMA = {
   projects: [
     'id', 'name', 'folder_path', 'repo_url', 'repo_type', 'category', 'tags',
+    'team_id', 'group_id', 'schedule_enabled', 'schedule_order',
     'priority', 'status', 'goal', 'next_action',
     'scan_enabled', 'is_demo',
     'health', 'health_label', 'auto_summary',
@@ -136,13 +137,17 @@ const SCHEMA = {
   ],
   // 用户反馈（v2.1）：插件 / 网页端提交的使用建议，匿名、只存正文与来源
   feedback: ['id', 'content', 'source', 'created_at'],
-  // 团队权限：角色权限矩阵 + 成员账号（仅存 scrypt 哈希，不存明文密码）
-  roles: ['id', 'name', 'description', 'builtin', 'permissions', 'created_at', 'updated_at'],
-  users: ['id', 'username', 'name', 'password_hash', 'password_salt', 'role_id', 'permissions_override', 'active', 'created_at', 'updated_at'],
   // 甘特图里程碑与问题（v2.2）：时间轴任务复用 tasks.csv，本表存里程碑与当前遇到的问题
   gantt_items: [
     'id', 'project_id', 'kind', 'title', 'detail', 'start_date', 'end_date',
     'status', 'severity', 'owner', 'created_at', 'updated_at'
+  ],
+  // 团队（个人工作视图）：单操作者本地记录自己所属的团队，项目通过 team_id 归属团队
+  teams: ['id', 'name', 'description', 'role', 'is_demo', 'created_at', 'updated_at'],
+  // 项目组（v2.2）：每个团队下可配置多个项目组；组内项目按串行 / 并行模式排期
+  project_groups: [
+    'id', 'team_id', 'name', 'description', 'schedule_mode', 'parallel_limit',
+    'sort_order', 'created_at', 'updated_at'
   ],
   settings: ['key', 'value', 'updated_at']
 };
@@ -172,9 +177,9 @@ const TABLE_FILE = {
   meeting_items: 'meeting_items.csv',
   meeting_changes: 'meeting_changes.csv',
   feedback: 'feedback.csv',
-  roles: 'roles.csv',
-  users: 'users.csv',
   gantt_items: 'gantt_items.csv',
+  teams: 'teams.csv',
+  project_groups: 'project_groups.csv',
   settings: 'settings.csv'
 };
 

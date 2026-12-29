@@ -2279,72 +2279,6 @@ function section(t) { console.log(`\n── ${t} ──`); }
     }
   }
 
-  // 43 项目收藏：PUT favorite 持久化到 CSV，重启后仍在，导出保留
-  section('43 项目收藏');
-  {
-    const favFs = require('fs');
-    const favOs = require('os');
-    const favPath = require('path');
-    const csvMod = require('../server/lib/csv');
-    const { createServer: createFavServer } = require('../server/server');
-    const favTmp = favFs.mkdtempSync(favPath.join(favOs.tmpdir(), 'pm-fav-'));
-    let favSrv = null;
-    const favReq = (method, pth, body) => new Promise((resolve, reject) => {
-      const data = body ? Buffer.from(JSON.stringify(body)) : null;
-      const q = http.request({
-        host: '127.0.0.1', port: favSrv.port, path: pth, method,
-        headers: data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}
-      }, (res) => {
-        let d = '';
-        res.on('data', c => d += c);
-        res.on('end', () => {
-          let j = null;
-          try { j = JSON.parse(d); } catch (e) { j = { _raw: d.slice(0, 300) }; }
-          resolve({ status: res.statusCode, body: j });
-        });
-      });
-      q.on('error', reject);
-      if (data) q.write(data);
-      q.end();
-    });
-    try {
-      favSrv = await createFavServer({ baseDir: favTmp, port: 0, host: '127.0.0.1', noBrowser: true, quiet: true });
-      let fr = await favReq('POST', '/api/projects', { name: '收藏测试项目', folder_path: PROJ_WEB, priority: 'P1' });
-      const favId = fr.body && fr.body.data && fr.body.data.id;
-      check('隔离实例创建项目用于收藏测试', !!favId);
-      fr = await favReq('GET', '/api/projects');
-      let favRow = fr.body.data.find(p => p.id === favId);
-      check('新项目 favorite 默认 0', !!favRow && favRow.favorite === 0, JSON.stringify(favRow).slice(0, 200));
-      fr = await favReq('PUT', '/api/projects/' + favId, { favorite: 1 });
-      check('PUT /api/projects/:id 收藏成功（favorite=1）', fr.status === 200 && fr.body.ok && String(fr.body.data.favorite) === '1', JSON.stringify(fr.body).slice(0, 200));
-      fr = await favReq('GET', '/api/projects');
-      favRow = fr.body.data.find(p => p.id === favId);
-      check('GET /api/projects 回读 favorite=1', !!favRow && favRow.favorite === 1, JSON.stringify(favRow).slice(0, 200));
-      const favCsvPath = favPath.join(favTmp, 'data', 'projects.csv');
-      const favCsvText = favFs.existsSync(favCsvPath) ? favFs.readFileSync(favCsvPath, 'utf8') : '';
-      const favTable = csvMod.parse(favCsvText);
-      const favHi = favTable[0] ? favTable[0].indexOf('favorite') : -1;
-      const favCsvRow = favTable.find((row, i) => i > 0 && row[1] === '收藏测试项目');
-      check('projects.csv 落盘 favorite 列且该行为 1', favHi >= 0 && !!favCsvRow && favCsvRow[favHi] === '1', JSON.stringify(favCsvRow || []).slice(0, 200));
-      fr = await favReq('PUT', '/api/projects/' + favId, { favorite: 'bad-value' });
-      check('非 0/1 收藏值归一化为 0', fr.body.ok && String(fr.body.data.favorite) === '0', JSON.stringify(fr.body).slice(0, 160));
-      fr = await favReq('PUT', '/api/projects/' + favId, { favorite: 1 });
-      await favSrv.close();
-      favSrv = await createFavServer({ baseDir: favTmp, port: 0, host: '127.0.0.1', noBrowser: true, quiet: true });
-      fr = await favReq('GET', '/api/projects');
-      favRow = fr.body.data.find(p => p.id === favId);
-      check('重启服务后收藏状态仍保留（favorite=1）', !!favRow && favRow.favorite === 1, JSON.stringify(favRow).slice(0, 200));
-      fr = await favReq('GET', '/api/export');
-      const expFav = (fr.body.data.projects || []).find(p => p.id === favId);
-      check('导出备份包含 favorite 字段', fr.body.ok && !!expFav && String(expFav.favorite) === '1', JSON.stringify(expFav).slice(0, 200));
-      fr = await favReq('PUT', '/api/projects/' + favId, { favorite: 0 });
-      check('取消收藏后 favorite=0', fr.body.ok && String(fr.body.data.favorite) === '0', JSON.stringify(fr.body).slice(0, 160));
-    } finally {
-      if (favSrv) { try { await favSrv.close(); } catch (e) { } }
-      try { favFs.rmSync(favTmp, { recursive: true, force: true }); } catch (e) { }
-    }
-  }
-
   // 42 客户端版本号与更新检查
   section('42 客户端版本号与更新检查');
   {
@@ -2442,6 +2376,190 @@ function section(t) { console.log(`\n── ${t} ──`); }
       global.fetch = prevFetch;
       if (ucSrv) { try { await ucSrv.close(); } catch (e) { } }
       try { ucFs.rmSync(ucTmp, { recursive: true, force: true }); } catch (e) { }
+    }
+  }
+
+  // 43 项目收藏：PUT favorite 持久化到 CSV，重启后仍在，导出保留
+  section('43 项目收藏');
+  {
+    const favFs = require('fs');
+    const favOs = require('os');
+    const favPath = require('path');
+    const csvMod = require('../server/lib/csv');
+    const { createServer: createFavServer } = require('../server/server');
+    const favTmp = favFs.mkdtempSync(favPath.join(favOs.tmpdir(), 'pm-fav-'));
+    let favSrv = null;
+    const favReq = (method, pth, body) => new Promise((resolve, reject) => {
+      const data = body ? Buffer.from(JSON.stringify(body)) : null;
+      const q = http.request({
+        host: '127.0.0.1', port: favSrv.port, path: pth, method,
+        headers: data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}
+      }, (res) => {
+        let d = '';
+        res.on('data', c => d += c);
+        res.on('end', () => {
+          let j = null;
+          try { j = JSON.parse(d); } catch (e) { j = { _raw: d.slice(0, 300) }; }
+          resolve({ status: res.statusCode, body: j });
+        });
+      });
+      q.on('error', reject);
+      if (data) q.write(data);
+      q.end();
+    });
+    try {
+      favSrv = await createFavServer({ baseDir: favTmp, port: 0, host: '127.0.0.1', noBrowser: true, quiet: true });
+      let fr = await favReq('POST', '/api/projects', { name: '收藏测试项目', folder_path: PROJ_WEB, priority: 'P1' });
+      const favId = fr.body && fr.body.data && fr.body.data.id;
+      check('隔离实例创建项目用于收藏测试', !!favId);
+      fr = await favReq('GET', '/api/projects');
+      let favRow = fr.body.data.find(p => p.id === favId);
+      check('新项目 favorite 默认 0', !!favRow && favRow.favorite === 0, JSON.stringify(favRow).slice(0, 200));
+      fr = await favReq('PUT', '/api/projects/' + favId, { favorite: 1 });
+      check('PUT /api/projects/:id 收藏成功（favorite=1）', fr.status === 200 && fr.body.ok && String(fr.body.data.favorite) === '1', JSON.stringify(fr.body).slice(0, 200));
+      fr = await favReq('GET', '/api/projects');
+      favRow = fr.body.data.find(p => p.id === favId);
+      check('GET /api/projects 回读 favorite=1', !!favRow && favRow.favorite === 1, JSON.stringify(favRow).slice(0, 200));
+      const favCsvPath = favPath.join(favTmp, 'data', 'projects.csv');
+      const favCsvText = favFs.existsSync(favCsvPath) ? favFs.readFileSync(favCsvPath, 'utf8') : '';
+      const favTable = csvMod.parse(favCsvText);
+      const favHi = favTable[0] ? favTable[0].indexOf('favorite') : -1;
+      const favCsvRow = favTable.find((row, i) => i > 0 && row[1] === '收藏测试项目');
+      check('projects.csv 落盘 favorite 列且该行为 1', favHi >= 0 && !!favCsvRow && favCsvRow[favHi] === '1', JSON.stringify(favCsvRow || []).slice(0, 200));
+      fr = await favReq('PUT', '/api/projects/' + favId, { favorite: 'bad-value' });
+      check('非 0/1 收藏值归一化为 0', fr.body.ok && String(fr.body.data.favorite) === '0', JSON.stringify(fr.body).slice(0, 160));
+      fr = await favReq('PUT', '/api/projects/' + favId, { favorite: 1 });
+      await favSrv.close();
+      favSrv = await createFavServer({ baseDir: favTmp, port: 0, host: '127.0.0.1', noBrowser: true, quiet: true });
+      fr = await favReq('GET', '/api/projects');
+      favRow = fr.body.data.find(p => p.id === favId);
+      check('重启服务后收藏状态仍保留（favorite=1）', !!favRow && favRow.favorite === 1, JSON.stringify(favRow).slice(0, 200));
+      fr = await favReq('GET', '/api/export');
+      const expFav = (fr.body.data.projects || []).find(p => p.id === favId);
+      check('导出备份包含 favorite 字段', fr.body.ok && !!expFav && String(expFav.favorite) === '1', JSON.stringify(expFav).slice(0, 200));
+      fr = await favReq('PUT', '/api/projects/' + favId, { favorite: 0 });
+      check('取消收藏后 favorite=0', fr.body.ok && String(fr.body.data.favorite) === '0', JSON.stringify(fr.body).slice(0, 160));
+    } finally {
+      if (favSrv) { try { await favSrv.close(); } catch (e) { } }
+      try { favFs.rmSync(favTmp, { recursive: true, force: true }); } catch (e) { }
+    }
+  }
+  // 42 我的工作（团队 / 项目归属 / 聚合推荐）—— 隔离实例，不污染主测试实例数据
+  section('42 我的工作（团队与项目归属）');
+  {
+    const wFs = require('fs');
+    const wOs = require('os');
+    const wTmp = wFs.mkdtempSync(PATH_MOD.join(wOs.tmpdir(), 'pm-work-api-'));
+    const wReq = (port) => (method, pth, body) => new Promise((resolve, reject) => {
+      const data = body !== undefined ? Buffer.from(JSON.stringify(body)) : null;
+      const q = http.request({
+        host: '127.0.0.1', port, path: pth, method,
+        headers: data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}
+      }, (res) => {
+        let d = '';
+        res.on('data', c => d += c);
+        res.on('end', () => {
+          let j = null;
+          try { j = JSON.parse(d); } catch (e) { j = { _raw: d.slice(0, 300) }; }
+          resolve({ status: res.statusCode, body: j });
+        });
+      });
+      q.on('error', reject);
+      if (data) q.write(data);
+      q.end();
+    });
+    let wSrv = null;
+    try {
+      wSrv = await createInsServer({ baseDir: wTmp, port: 0, host: '127.0.0.1', noBrowser: true, quiet: true });
+      const wreq = wReq(wSrv.port);
+      let r = await wreq('GET', '/api/teams');
+      check('首次启动写入 2 个示例团队', r.status === 200 && r.body.ok && r.body.data.length === 2, JSON.stringify(r.body).slice(0, 200));
+      const demoTeams = r.body.ok ? r.body.data : [];
+      const teamDev = demoTeams.find(t => t.name === '核心研发') || {};
+      check('团队含角色标签与项目/待办计数', teamDev.role === 'owner' && teamDev.role_label === '负责人' && teamDev.project_count === 3 && teamDev.pending_count === 4,
+        JSON.stringify(teamDev).slice(0, 220));
+      r = await wreq('GET', '/api/bootstrap');
+      check('bootstrap 下发团队列表（项目/团队弹窗使用）', r.body.ok && Array.isArray(r.body.data.teams) && r.body.data.teams.length === 2);
+
+      r = await wreq('GET', '/api/my-work');
+      check('GET /api/my-work 成功并返回统计/分组/推荐', r.body.ok && !!r.body.data.stats && Array.isArray(r.body.data.groups) && Array.isArray(r.body.data.recommendations));
+      const w0 = r.body.data || {};
+      check('聚合统计正确', w0.stats.teamCount === 2 && w0.stats.projectCount === 4 && w0.stats.pendingTasks === 4 && w0.stats.overdueTasks === 2 && w0.stats.dueTodayTasks === 1 && w0.stats.nextActionCount === 4,
+        JSON.stringify(w0.stats));
+      check('团队分组含项目、待办任务与下一步行动', w0.groups.length === 2 && w0.groups[0].name === '核心研发' && w0.groups[0].projects.length === 3
+        && w0.groups[0].projects.every(p => Array.isArray(p.pending_tasks) && typeof p.next_action === 'string')
+        && w0.groups[0].projects.some(p => p.pending_tasks.length > 0), JSON.stringify((w0.groups[0] || {}).projects || []).slice(0, 240));
+      check('推荐列表包含逾期任务且给出原因/怎么做', w0.recommendations.length >= 4 && w0.recommendations[0].kind === 'task' && w0.recommendations[0].overdue === 1
+        && /已逾期/.test(w0.recommendations[0].reason) && !!w0.recommendations[0].how, JSON.stringify(w0.recommendations[0] || {}).slice(0, 240));
+      check('推荐列表也覆盖项目下一步行动', w0.recommendations.some(x => x.kind === 'project' && x.title === '补充测试报告章节'));
+
+      // 团队 CRUD 校验
+      r = await wreq('POST', '/api/teams', { name: '   ' });
+      check('空团队名称被拒绝', r.status === 400 && r.body.ok === false, JSON.stringify(r.body));
+      r = await wreq('POST', '/api/teams', { name: '测试团队', role: 'boss' });
+      check('非法团队角色被拒绝', r.status === 400 && r.body.ok === false, JSON.stringify(r.body));
+      r = await wreq('POST', '/api/teams', { name: '测试团队', role: 'member', description: '用于测试' });
+      check('创建团队成功并返回角色标签', r.body.ok && r.body.data.id && r.body.data.role === 'member' && r.body.data.role_label === '成员', JSON.stringify(r.body).slice(0, 220));
+      const newTeam = r.body.data || {};
+      r = await wreq('POST', '/api/teams', { name: '测试团队' });
+      check('同名团队被拒绝', r.status === 409 && r.body.ok === false, JSON.stringify(r.body));
+      r = await wreq('PUT', '/api/teams/' + newTeam.id, { name: '测试团队改名', role: 'observer', description: '已改名' });
+      check('更新团队名称/角色成功', r.body.ok && r.body.data.name === '测试团队改名' && r.body.data.role === 'observer' && r.body.data.role_label === '关注者', JSON.stringify(r.body).slice(0, 220));
+      r = await wreq('PUT', '/api/teams/' + newTeam.id, { name: '核心研发' });
+      check('改名撞上已有团队被拒绝', r.status === 409 && r.body.ok === false, JSON.stringify(r.body));
+      r = await wreq('PUT', '/api/teams/no-such-team', { name: 'x' });
+      check('更新不存在的团队返回 404', r.status === 404 && r.body.ok === false);
+
+      // 项目归属团队
+      r = await wreq('GET', '/api/projects');
+      const pList = r.body.data || [];
+      const proj1 = pList.find(p => p.name.indexOf('控制台本体') >= 0) || pList[0];
+      check('项目列表带 team_name', !!proj1 && proj1.team_name === '核心研发', JSON.stringify(proj1).slice(0, 160));
+      r = await wreq('PUT', '/api/projects/' + proj1.id, { team_id: 'no-such-team' });
+      check('把项目改到不存在的团队被拒绝', r.status === 400 && r.body.ok === false, JSON.stringify(r.body));
+      r = await wreq('POST', '/api/projects', { name: '坏归属', folder_path: PROJ_WEB, team_id: 'no-such-team' });
+      check('新建项目带不存在的团队被拒绝', r.status === 400 && r.body.ok === false, JSON.stringify(r.body));
+      r = await wreq('PUT', '/api/projects/' + proj1.id, { team_id: newTeam.id });
+      check('将项目归属到团队成功', r.body.ok && r.body.data.team_id === newTeam.id, JSON.stringify(r.body).slice(0, 200));
+      r = await wreq('GET', '/api/my-work');
+      const gNew = (r.body.data.groups || []).find(g => g.id === newTeam.id);
+      check('个人工作视图按新团队重新分组', gNew && gNew.project_count === 1 && gNew.projects[0].id === proj1.id && gNew.pending_count >= 1, JSON.stringify(gNew || {}).slice(0, 200));
+      check('原团队项目数相应减少', ((r.body.data.groups || []).find(g => g.id === teamDev.id) || {}).project_count === 2);
+
+      // 逾期任务进入推荐并排在前面
+      r = await wreq('POST', '/api/tasks', { title: '超期验收任务', project_id: proj1.id, status: 'todo', priority: 'P0', due: '2020-01-01', goal: '验证排序' });
+      const overdueTask = r.body.data || {};
+      r = await wreq('GET', '/api/my-work');
+      const recs1 = r.body.data.recommendations || [];
+      check('新建逾期任务后推荐首位为该任务', recs1[0] && recs1[0].kind === 'task' && recs1[0].id === overdueTask.id && recs1[0].overdue === 1 && recs1[0].how === '验证排序',
+        JSON.stringify(recs1[0] || {}).slice(0, 240));
+
+      // 删除团队：只清空项目归属，不删项目与任务
+      r = await wreq('DELETE', '/api/teams/' + newTeam.id);
+      check('删除团队返回清除的项目数', r.body.ok && r.body.data.deleted === 1 && r.body.data.clearedProjects === 1, JSON.stringify(r.body).slice(0, 200));
+      r = await wreq('GET', '/api/projects');
+      const projAfter = (r.body.data || []).find(p => p.id === proj1.id);
+      check('删除团队后项目保留且回落未分组', !!projAfter && (projAfter.team_id || '') === '');
+      r = await wreq('GET', '/api/my-work');
+      const ungrouped = (r.body.data.groups || []).find(g => g.is_ungrouped);
+      check('未分组项目出现在个人工作的未分组组', !!ungrouped && ungrouped.projects.some(p => p.id === proj1.id));
+      r = await wreq('GET', '/api/tasks');
+      check('删除团队不影响项目任务', r.body.ok && (r.body.data || []).some(t => t.id === overdueTask.id));
+
+      // 导出 / 导入 / 清空示例
+      r = await wreq('GET', '/api/export');
+      check('导出包含 teams 表', r.body.ok && Array.isArray(r.body.data.teams) && r.body.data.teams.length >= 2, Object.keys(r.body.data || {}).join(','));
+      r = await wreq('POST', '/api/import', { teams: [{ id: 'imp-team-0001', name: '导入团队', description: '', role: 'member' }] });
+      check('导入支持 teams 表', r.body.ok && r.body.data.imported === 1, JSON.stringify(r.body).slice(0, 160));
+      r = await wreq('GET', '/api/teams');
+      check('导入后可读到导入团队', (r.body.data || []).some(t => t.id === 'imp-team-0001' && t.name === '导入团队'));
+      r = await wreq('POST', '/api/demo/clear', {});
+      check('清空示例数据同时清理示例团队', r.body.ok && r.body.data.deletedTeams === 2, JSON.stringify(r.body.data));
+      r = await wreq('GET', '/api/teams');
+      check('清空示例后仅保留非示例团队', r.body.ok && r.body.data.length === 1 && r.body.data[0].id === 'imp-team-0001', JSON.stringify(r.body.data).slice(0, 200));
+    } finally {
+      if (wSrv) { try { await wSrv.close(); } catch (e) { } }
+      try { wFs.rmSync(wTmp, { recursive: true, force: true }); } catch (e) { }
     }
   }
 
@@ -2804,6 +2922,42 @@ function section(t) { console.log(`\n── ${t} ──`); }
   }
 
   // 汇总
+  // 45 项目状态咨询（v2.2）：真实服务上做接口级验收（只读问答）
+  section('45 项目状态咨询');
+  {
+    const cBeforeProjects = (await req('GET', '/api/projects')).body.data || [];
+    const cBeforeTasks = (await req('GET', '/api/tasks')).body.data || [];
+    const cName = '__咨询测试项目_' + Date.now().toString(36) + '__';
+    let r = await req('POST', '/api/projects', { name: cName, folder_path: PROJ_WEB, priority: 'P0' });
+    check('咨询测试项目创建成功', r.status === 200 && r.body.ok && !!r.body.data.id, JSON.stringify(r.body).slice(0, 160));
+    const cpid = r.body.data.id;
+    try {
+      r = await req('POST', '/api/consult', { question: '整体评估一下这个项目', project_id: cpid });
+      const cd = r.body && r.body.data;
+      check('POST /api/consult 返回成功与四章节', r.status === 200 && r.body.ok && cd && cd.sections.length === 4 && cd.sections.map(s => s.key).join(',') === 'progress,blockers,milestones,risks', JSON.stringify(r.body).slice(0, 200));
+      check('回答包含项目名与整体评估四类要点', !!cd && cd.answer.includes(cName) && cd.overview === true && cd.focus.length === 4);
+      check('无数据的项目如实说明尚未扫描、不虚构进展', !!cd && cd.sections[0].headline.includes('尚未扫描') && cd.project.health === null);
+      check('返回数据依据与计数', !!cd && Array.isArray(cd.sources) && cd.sources.length >= 4 && cd.counts && cd.counts.tasks === 0);
+      r = await req('POST', '/api/consult', { question: '这个项目进展如何？', project_id: cpid });
+      check('定向问题只聚焦对应主题（进展）', r.status === 200 && r.body.data.focus.join(',') === 'progress' && r.body.data.overview === false);
+      r = await req('POST', '/api/consult', { question: 'What are the potential risks?', project_id: cpid, lang: 'en' });
+      check('lang=en 返回英文四章节与英文回答', r.status === 200 && r.body.data.lang === 'en' && r.body.data.sections.map(s => s.title).join('|') === 'Progress|Blockers|Milestones|Potential risks' && /^Regarding/.test(r.body.data.answer), JSON.stringify(r.body.data && r.body.data.answer).slice(0, 140));
+      r = await req('POST', '/api/consult', { question: cName + '最近有什么里程碑？' });
+      check('未传 project_id 时按问题里点名的项目解析', r.status === 200 && r.body.data.project.id === cpid && r.body.data.project.matched_by === 'mention', JSON.stringify(r.body.data && r.body.data.project));
+      r = await req('POST', '/api/consult', { question: '   ', project_id: cpid });
+      check('空问题返回 400', r.status === 400 && r.body.ok === false && /请输入咨询问题/.test(String(r.body.error)), JSON.stringify(r.body));
+      r = await req('POST', '/api/consult', { question: 'x'.repeat(501), project_id: cpid });
+      check('超过 500 字符返回 400', r.status === 400 && /500/.test(String(r.body.error)));
+      r = await req('POST', '/api/consult', { question: '进展如何', project_id: 'missing-consult-project' });
+      check('无效 project_id 返回 404', r.status === 404 && /项目不存在/.test(String(r.body.error)));
+      const cAfterProjects = (await req('GET', '/api/projects')).body.data || [];
+      const cAfterTasks = (await req('GET', '/api/tasks')).body.data || [];
+      check('咨询只读：项目与任务数量不变', cAfterProjects.length === cBeforeProjects.length + 1 && cAfterTasks.length === cBeforeTasks.length);
+    } finally {
+      await req('DELETE', '/api/projects/' + cpid);
+    }
+  }
+
   console.log(`通过 ${pass} 项，失败 ${fail} 项`);
   if (failures.length) {
     console.log('\n失败明细：');
