@@ -1035,6 +1035,78 @@ async function forwardFeedbackToCloud(app, content, source) {
   return { configured: true, ok: false, error: lastError };
 }
 
+// ---------------- 甘特图条目（v2.2：里程碑 / 当前遇到的问题）----------------
+const GANTT_ITEM_KINDS = ['milestone', 'issue'];
+const GANTT_ITEM_STATUS = { milestone: ['todo', 'doing', 'done', 'blocked'], issue: ['open', 'watching', 'resolved'] };
+const GANTT_ISSUE_SEVERITY = ['high', 'medium', 'low'];
+
+/** 严格校验 YYYY-MM-DD（含真实日历日期） */
+function isGanttDate(v) {
+  const s = String(v || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const y = Number(s.slice(0, 4)), m = Number(s.slice(5, 7)), d = Number(s.slice(8, 10));
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+/** 校验并规整甘特图条目输入；返回 { value } 或 { error } */
+function prepareGanttItem(input, kind, existing) {
+  const b = input && typeof input === 'object' ? input : {};
+  const isNew = !existing;
+  const has = (k) => Object.prototype.hasOwnProperty.call(b, k);
+  const out = {};
+  if (isNew || has('title')) {
+    const title = String(b.title === undefined || b.title === null ? '' : b.title).trim();
+    if (!title) return { error: '标题不能为空' };
+    if (title.length > 120) return { error: '标题不能超过 120 个字符' };
+    out.title = title;
+  }
+  if (isNew || has('detail')) {
+    out.detail = String(b.detail === undefined || b.detail === null ? '' : b.detail).trim().slice(0, 4000);
+  }
+  if (isNew || has('start_date')) {
+    const s = String(b.start_date === undefined || b.start_date === null ? '' : b.start_date).trim();
+    if (!s) return { error: kind === 'milestone' ? '请填写里程碑日期' : '请填写发现日期' };
+    if (!isGanttDate(s)) return { error: '日期格式须为 YYYY-MM-DD' };
+    out.start_date = s;
+  }
+  if (isNew || has('end_date')) {
+    const e = String(b.end_date === undefined || b.end_date === null ? '' : b.end_date).trim();
+    if (e && !isGanttDate(e)) return { error: '结束日期格式须为 YYYY-MM-DD' };
+    out.end_date = e;
+  }
+  const start = isNew ? out.start_date : (has('start_date') ? out.start_date : String(existing.start_date || ''));
+  const end = isNew ? out.end_date : (has('end_date') ? out.end_date : String(existing.end_date || ''));
+  if (end && start && end < start) return { error: '结束日期不能早于开始日期' };
+  if (isNew) {
+    out.status = has('status') && String(b.status || '').trim() ? String(b.status).trim() : (kind === 'issue' ? 'open' : 'todo');
+  } else if (has('status')) {
+    if (!String(b.status || '').trim()) return { error: '状态不能为空' };
+    out.status = String(b.status).trim();
+  }
+  const status = isNew ? out.status : (has('status') ? out.status : (String(existing.status || '') || (kind === 'issue' ? 'open' : 'todo')));
+  if (!GANTT_ITEM_STATUS[kind].includes(status)) {
+    return { error: kind === 'issue' ? '问题状态只能是 open / watching / resolved' : '里程碑状态只能是 todo / doing / done / blocked' };
+  }
+  if (isNew) out.status = status;
+  if (kind === 'issue') {
+    if (isNew) out.severity = has('severity') && String(b.severity || '').trim() ? String(b.severity).trim() : 'medium';
+    else if (has('severity')) {
+      if (!String(b.severity || '').trim()) return { error: '严重程度不能为空' };
+      out.severity = String(b.severity).trim();
+    }
+    const sev = isNew ? out.severity : (has('severity') ? out.severity : (String(existing.severity || '') || 'medium'));
+    if (!GANTT_ISSUE_SEVERITY.includes(sev)) return { error: '严重程度只能是 high / medium / low' };
+    if (isNew) out.severity = sev;
+  } else {
+    out.severity = '';
+  }
+  if (isNew || has('owner')) {
+    out.owner = String(b.owner === undefined || b.owner === null ? '' : b.owner).trim().slice(0, 80);
+  }
+  return { value: out };
+}
+
 // ---------------- 路由 ----------------
 async function handle(req, res, app, urlObj) {
   const method = (req.method || 'GET').toUpperCase();
@@ -1467,6 +1539,7 @@ async function handle(req, res, app, urlObj) {
         await app.store.remove('memory_suggestions', r => r.id === 's_promote_' + id);
         await app.store.remove('inspiration_items', r => r.project_id === id);
         await app.store.remove('project_notes', r => r.project_id === id);
+        await app.store.remove('gantt_items', r => r.project_id === id);
         await app.store.remove('gantt_tasks', r => r.project_id === id);
         await app.store.remove('gantt_changes', r => r.project_id === id);
         await app.store.remove('meeting_changes', r => r.project_id === id);
@@ -1641,7 +1714,7 @@ async function handle(req, res, app, urlObj) {
         const now = nowStr();
         const row = Object.assign({
           id: '', type: 'requirement', priority: 'P1', status: 'todo',
-          goal: '', acceptance: '', due: '', model_hint: '', complexity: 0,
+          goal: '', acceptance: '', due: '', start_date: '', model_hint: '', complexity: 0,
           dispatch_channel: '', run_count: 0, is_demo: 0, completed_at: '', archived_at: '',
           created_at: now, updated_at: now
         }, taskArchive.normalizeNewTask(b, now), { id: '' });
@@ -1822,6 +1895,67 @@ async function handle(req, res, app, urlObj) {
       const n = await app.store.remove('project_notes', r => r.id === id);
       if (!n) return fail(res, '备注不存在', 404);
       return ok(res, { deleted: n });
+    }
+
+    // ============ 甘特图条目（v2.2：里程碑 / 当前遇到的问题）============
+    if (pathname === '/api/gantt-items' && method === 'GET') {
+      const pid = String(urlObj.searchParams.get('project_id') || '');
+      const [projects, allTasks, allItems] = await Promise.all([
+        app.store.read('projects'), app.store.read('tasks'), app.store.read('gantt_items')
+      ]);
+      const pmap = new Map(projects.map(p => [String(p.id), p.name]));
+      const today = todayStr();
+      let tasks = allTasks.slice();
+      let items = allItems.slice();
+      if (pid) {
+        tasks = tasks.filter(t => String(t.project_id) === pid);
+        items = items.filter(it => String(it.project_id) === pid);
+      }
+      tasks = tasks.map(t => Object.assign({}, t, {
+        project_name: pmap.get(String(t.project_id)) || '(未关联)',
+        overdue: t.status !== 'done' && t.status !== 'archived' && t.due && t.due < today ? 1 : 0
+      }));
+      items.sort((a, b) => String(a.start_date || '').localeCompare(String(b.start_date || '')) || String(a.created_at || '').localeCompare(String(b.created_at || '')));
+      return ok(res, {
+        project_id: pid, tasks, items, today,
+        milestones: items.filter(it => it.kind === 'milestone'),
+        issues: items.filter(it => it.kind === 'issue')
+      });
+    }
+
+    if (pathname === '/api/gantt-items' && method === 'POST') {
+      const b = await readBody(req, 64 * 1024);
+      const kind = String(b.kind || '').trim();
+      if (!GANTT_ITEM_KINDS.includes(kind)) return fail(res, '甘特图条目类型只能是 milestone 或 issue');
+      const projectId = String(b.project_id || '').trim();
+      if (!projectId) return fail(res, '必须选择所属项目');
+      const projects = await app.store.read('projects');
+      if (!projects.some(p => String(p.id) === projectId)) return fail(res, '项目不存在', 404);
+      const v = prepareGanttItem(b, kind, null);
+      if (v.error) return fail(res, v.error);
+      const now = nowStr();
+      const row = Object.assign({ id: newId(), project_id: projectId, kind, created_at: now, updated_at: now }, v.value);
+      await app.store.append('gantt_items', [row]);
+      return ok(res, row);
+    }
+
+    if (seg[0] === 'api' && seg[1] === 'gantt-items' && seg[2] && !seg[3]) {
+      const id = seg[2];
+      const rows = await app.store.read('gantt_items');
+      const cur = rows.find(x => String(x.id) === id);
+      if (!cur) return fail(res, '甘特图条目不存在', 404);
+      if (method === 'PUT') {
+        const b = await readBody(req, 64 * 1024);
+        const v = prepareGanttItem(b, cur.kind, cur);
+        if (v.error) return fail(res, v.error);
+        await app.store.update('gantt_items', r => r.id === id, Object.assign({}, v.value, { updated_at: nowStr() }));
+        const fresh = (await app.store.read('gantt_items')).find(x => x.id === id);
+        return ok(res, fresh);
+      }
+      if (method === 'DELETE') {
+        const n = await app.store.remove('gantt_items', r => r.id === id);
+        return ok(res, { deleted: n });
+      }
     }
 
     // ============ 甘特图与会议纪要（v2.2）============
@@ -2657,7 +2791,7 @@ async function handle(req, res, app, urlObj) {
     // ============ 数据管理 ============
     if (pathname === '/api/export' && method === 'GET') {
       const out = {};
-      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'architectures', 'analyses', 'feature_queue', 'rules', 'rule_syncs', 'inspirations', 'inspiration_items', 'project_notes', 'feedback', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'memory_health', 'settings']) {
+      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'architectures', 'analyses', 'feature_queue', 'rules', 'rule_syncs', 'inspirations', 'inspiration_items', 'project_notes', 'feedback', 'gantt_items', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'memory_health', 'settings']) {
         out[t] = await app.store.read(t);
       }
       for (const t of ['gantt_tasks', 'gantt_changes', 'meetings', 'meeting_items', 'meeting_changes']) {
@@ -2672,7 +2806,7 @@ async function handle(req, res, app, urlObj) {
     if (pathname === '/api/import' && method === 'POST') {
       const b = await readBody(req, 20 * 1024 * 1024);
       let n = 0;
-      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'feature_queue', 'inspirations', 'inspiration_items', 'project_notes', 'feedback', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'memory_health']) {
+      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'feature_queue', 'inspirations', 'inspiration_items', 'project_notes', 'feedback', 'gantt_items', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'memory_health']) {
         if (Array.isArray(b[t]) && b[t].length) { await app.store.append(t, b[t]); n += b[t].length; }
       }
       for (const t of ['gantt_tasks', 'gantt_changes', 'meetings', 'meeting_items', 'meeting_changes']) {
@@ -2682,8 +2816,10 @@ async function handle(req, res, app, urlObj) {
     }
 
     if (pathname === '/api/demo/clear' && method === 'POST') {
+      const demoIds = new Set((await app.store.read('projects')).filter(r => String(r.is_demo) === '1').map(r => String(r.id)));
       const p = await app.store.remove('projects', r => String(r.is_demo) === '1');
       const t = await app.store.remove('tasks', r => String(r.is_demo) === '1');
+      if (demoIds.size) await app.store.remove('gantt_items', r => demoIds.has(String(r.project_id)));
       return ok(res, { deletedProjects: p, deletedTasks: t });
     }
 

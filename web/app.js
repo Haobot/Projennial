@@ -652,17 +652,20 @@
           gs.openMeetingId = '';
         }
         if (gs.projectId) {
-          const [g, m] = await Promise.all([
+          const [g, m, plan] = await Promise.all([
             api('/api/gantt?project_id=' + encodeURIComponent(gs.projectId)),
-            api('/api/meetings?project_id=' + encodeURIComponent(gs.projectId) + '&limit=100')
+            api('/api/meetings?project_id=' + encodeURIComponent(gs.projectId) + '&limit=100'),
+            api('/api/gantt-items?project_id=' + encodeURIComponent(gs.projectId)).catch(() => null)
           ]);
           if (stale()) return;
           gs.tasks = (g && g.tasks) || [];
           gs.changes = (g && g.changes) || [];
           gs.meetings = (m && m.records) || [];
           gs.ai = (m && m.ai) || null;
+          gs.plan = plan || { tasks: [], items: [], milestones: [], issues: [] };
         } else {
           gs.tasks = []; gs.changes = []; gs.meetings = []; gs.ai = null;
+          gs.plan = { tasks: [], items: [], milestones: [], issues: [] };
         }
         if (!gs.meetingDraft || gs.meetingDraft.projectId !== gs.projectId) {
           gs.meetingDraft = newMeetingDraft(gs.projectId);
@@ -2260,6 +2263,7 @@
       } else {
         html += ganttChartHtml(tasks);
       }
+      html += ganttPlanningHtml(project, gs);
     } else if (tab === 'meetings') {
       const md = (gs.meetingDraft && gs.meetingDraft.projectId === gs.projectId) ? gs.meetingDraft : newMeetingDraft(gs.projectId);
       const canSubmit = !!(ai.available && !gs.submitting);
@@ -2413,6 +2417,458 @@
 
     host.innerHTML = html;
     reportDshHold();
+  }
+
+  // ---------------- 甘特图 · 项目规划进展与问题（v2.2） ----------------
+  const GPLAN_DAY_W = 30;
+  const GPLAN_STATUS_LABEL = {
+    task: { todo: '待办', doing: '进行中', done: '已完成', blocked: '阻塞' },
+    milestone: { todo: '计划中', doing: '进行中', done: '已完成', blocked: '受阻' },
+    issue: { open: '待处理', watching: '跟进中', resolved: '已解决' }
+  };
+  const GPLAN_STATUS_PILL = { todo: '', doing: 'pill-info', done: 'pill-ok', blocked: 'pill-danger', open: 'pill-danger', watching: 'pill-p1', resolved: 'pill-ok' };
+  const GPLAN_SEVERITY_LABEL = { high: '严重度 高', medium: '严重度 中', low: '严重度 低' };
+  const GPLAN_SEVERITY_PILL = { high: 'pill-danger', medium: 'pill-p1', low: 'pill-info' };
+  const GPLAN_MONTH_MS = 86400000;
+
+  function gplanDateMs(s) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || ''));
+    if (!m) return NaN;
+    return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  }
+  function gplanDate(v) {
+    const s = String(v || '').slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(gplanDateMs(s)) ? s : '';
+  }
+  function gplanDateFromMs(ms) { return new Date(ms).toISOString().slice(0, 10); }
+  function gplanStatus(kind, st) {
+    const map = GPLAN_STATUS_LABEL[kind] || {};
+    return map[st] ? st : Object.keys(map)[0];
+  }
+  function gplanStatusText(kind, st) {
+    return (GPLAN_STATUS_LABEL[kind] || {})[st] || st || '';
+  }
+
+  /** 把任务（tasks.csv）与里程碑 / 问题（gantt_items.csv）合并成时间轴行 */
+  function gplanRows(gs) {
+    const plan = (gs && gs.plan) || {};
+    const today = todayStr();
+    const rows = [];
+    (plan.tasks || []).forEach(t => {
+      if (t.status === 'archived') return;
+      const start = gplanDate(t.start_date) || gplanDate(t.created_at) || gplanDate(t.due) || today;
+      let end = gplanDate(t.due) || start;
+      if (end < start) end = start;
+      rows.push({
+        kind: 'task', id: t.id, title: t.title || '(未命名任务)',
+        status: gplanStatus('task', t.status || 'todo'),
+        start: start, end: end, owner: '', detail: t.goal || '',
+        priority: t.priority || '', overdue: t.status !== 'done' && !!gplanDate(t.due) && t.due < today,
+        task: t
+      });
+    });
+    (plan.milestones || []).forEach(m => {
+      const start = gplanDate(m.start_date) || today;
+      let end = gplanDate(m.end_date) || start;
+      if (end < start) end = start;
+      rows.push({ kind: 'milestone', id: m.id, title: m.title || '(未命名里程碑)', status: gplanStatus('milestone', m.status || 'todo'), start: start, end: end, owner: m.owner || '', detail: m.detail || '', raw: m });
+    });
+    (plan.issues || []).forEach(it => {
+      const start = gplanDate(it.start_date) || today;
+      let end = gplanDate(it.end_date) || '';
+      if (end && end < start) end = start;
+      rows.push({ kind: 'issue', id: it.id, title: it.title || '(未命名问题)', status: gplanStatus('issue', it.status || 'open'), start: start, end: end || start, owner: it.owner || '', detail: it.detail || '', severity: ['high', 'medium', 'low'].indexOf(it.severity) >= 0 ? it.severity : 'medium', raw: it });
+    });
+    return rows;
+  }
+
+  /** 纯 HTML/CSS 时间轴：月份分组 + 日期刻度 + 今天线 + 任务条 / 里程碑菱形 / 问题旗标 */
+  function gplanTimelineHtml(rows) {
+    const DAY = GPLAN_MONTH_MS;
+    const today = todayStr();
+    const todayMs = gplanDateMs(today);
+    let min = todayMs, max = todayMs;
+    rows.forEach(r => {
+      const s = gplanDateMs(r.start), e = gplanDateMs(r.end || r.start);
+      if (!isNaN(s)) min = Math.min(min, s);
+      if (!isNaN(e)) max = Math.max(max, e);
+    });
+    min -= 2 * DAY; max += 3 * DAY;
+    if ((max - min) / DAY + 1 < 21) max = min + 20 * DAY;
+    let days = Math.round((max - min) / DAY) + 1;
+    if (days > 731) { min = max - 730 * DAY; days = 731; }
+    const W = days * GPLAN_DAY_W;
+    let months = '', daysHtml = '', i = 0;
+    while (i < days) {
+      const dt = new Date(min + i * DAY);
+      const y = dt.getUTCFullYear(), m = dt.getUTCMonth();
+      let j = i + 1;
+      while (j < days) {
+        const d2 = new Date(min + j * DAY);
+        if (d2.getUTCFullYear() !== y || d2.getUTCMonth() !== m) break;
+        j++;
+      }
+      months += '<span class="gboard-month" style="width:' + ((j - i) * GPLAN_DAY_W) + 'px">' + y + '年' + (m + 1) + '月</span>';
+      i = j;
+    }
+    for (let k = 0; k < days; k++) {
+      const ms = min + k * DAY;
+      const dt = new Date(ms);
+      const dow = dt.getUTCDay();
+      const ds = gplanDateFromMs(ms);
+      daysHtml += '<span class="gboard-day' + (ds === today ? ' is-today' : '') + ((dow === 0 || dow === 6) ? ' is-weekend' : '') + '" title="' + ds + '">' + dt.getUTCDate() + '</span>';
+    }
+    const todayLeft = Math.max(0, Math.min(W, (todayMs - min) / DAY * GPLAN_DAY_W + GPLAN_DAY_W / 2));
+    const rowsHtml = rows.map(r => {
+      const s = gplanDateMs(r.start), e = gplanDateMs(r.end || r.start);
+      let offS = Math.round((s - min) / DAY), offE = Math.round((e - min) / DAY);
+      offS = Math.max(0, Math.min(days - 1, offS));
+      offE = Math.max(offS, Math.min(days - 1, offE));
+      const statusLabel = gplanStatusText(r.kind, r.status);
+      const pillCls = GPLAN_STATUS_PILL[r.status] || '';
+      const titleAttr = esc(r.title + ' · ' + r.start + ' ~ ' + r.end + ' · ' + statusLabel);
+      let track = '<span class="gboard-today-line" style="left:' + todayLeft.toFixed(1) + 'px"></span>';
+      if (r.kind === 'task') {
+        const left = offS * GPLAN_DAY_W + 2;
+        const width = Math.max(10, (offE - offS + 1) * GPLAN_DAY_W - 4);
+        track += '<span class="gboard-bar ' + r.status + (r.overdue ? ' overdue' : '') + '" style="left:' + left + 'px;width:' + width + 'px" title="' + titleAttr + '">' +
+          '<span class="gboard-bar-text">' + esc(statusLabel) + (r.overdue ? ' · 逾期' : '') + '</span></span>';
+      } else if (r.kind === 'milestone') {
+        if (offE > offS) {
+          track += '<span class="gboard-ms-span" style="left:' + (offS * GPLAN_DAY_W + GPLAN_DAY_W / 2) + 'px;width:' + ((offE - offS) * GPLAN_DAY_W) + 'px"></span>';
+        }
+        const dx = offS * GPLAN_DAY_W + GPLAN_DAY_W / 2 - 8;
+        track += '<span class="gboard-ms ' + r.status + '" style="left:' + dx + 'px" title="' + titleAttr + '"></span>';
+        if (dx + 22 + 88 < W) track += '<span class="gboard-track-label" style="left:' + (dx + 22) + 'px">' + esc(statusLabel) + '</span>';
+      } else {
+        if (offE > offS) {
+          track += '<span class="gboard-issue-span' + (r.status === 'resolved' ? ' resolved' : '') + '" style="left:' + (offS * GPLAN_DAY_W + GPLAN_DAY_W / 2) + 'px;width:' + ((offE - offS) * GPLAN_DAY_W) + 'px"></span>';
+        }
+        const dx = offS * GPLAN_DAY_W + GPLAN_DAY_W / 2 - 11;
+        track += '<span class="gboard-issue-mark ' + r.severity + (r.status === 'resolved' ? ' resolved' : '') + '" style="left:' + dx + 'px" title="' + titleAttr + '">' + icon('flag', 13) + '</span>';
+        if (dx + 26 + 80 < W) track += '<span class="gboard-track-label" style="left:' + (dx + 26) + 'px">' + esc(GPLAN_SEVERITY_LABEL[r.severity] || '') + '</span>';
+      }
+      let side = '';
+      if (r.kind === 'task') {
+        side = '<div class="gboard-side-head">' +
+          '<span class="gboard-kind task">任务</span>' +
+          '<button type="button" class="gboard-title-btn" data-open-task="' + esc(r.id) + '" title="打开任务执行面板">' + esc(r.title) + '</button>' +
+          '<span class="pill ' + pillCls + '">' + esc(statusLabel) + '</span>' +
+          '</div>' +
+          '<div class="gboard-side-meta">' +
+          '<span>' + esc(r.start) + ' ~ ' + esc(r.end) + '</span>' +
+          (r.priority ? '<span class="pill pill-' + String(r.priority).toLowerCase() + '">' + esc(r.priority) + '</span>' : '') +
+          (r.overdue ? '<span class="gboard-overdue">已逾期</span>' : '') +
+          '<span class="gboard-row-actions">' +
+          '<button type="button" class="gboard-mini" data-gplan-task-edit="' + esc(r.id) + '" title="调整任务排期" aria-label="调整任务排期">' + icon('edit', 12) + ' 排期</button>' +
+          '</span></div>';
+      } else if (r.kind === 'milestone') {
+        side = '<div class="gboard-side-head">' +
+          '<span class="gboard-kind milestone">里程碑</span>' +
+          '<span class="gboard-row-title" title="' + esc(r.title) + '">' + esc(r.title) + '</span>' +
+          '<span class="pill ' + pillCls + '">' + esc(statusLabel) + '</span>' +
+          '</div>' +
+          '<div class="gboard-side-meta">' +
+          '<span>' + esc(r.start) + (r.end && r.end !== r.start ? ' ~ ' + esc(r.end) : '') + '</span>' +
+          (r.owner ? '<span>负责人：' + esc(r.owner) + '</span>' : '') +
+          '<span class="gboard-row-actions">' +
+          (r.status !== 'done' ? '<button type="button" class="gboard-mini" data-gplan-done="' + esc(r.id) + '" title="标记已完成" aria-label="标记已完成">' + icon('check', 12) + ' 完成</button>' : '') +
+          '<button type="button" class="gboard-mini" data-gplan-edit="' + esc(r.id) + '" title="编辑里程碑" aria-label="编辑里程碑">' + icon('edit', 12) + '</button>' +
+          '<button type="button" class="gboard-mini danger" data-gplan-del="' + esc(r.id) + '" title="删除里程碑" aria-label="删除里程碑">' + icon('trash', 12) + '</button>' +
+          '</span></div>';
+      } else {
+        side = '<div class="gboard-side-head">' +
+          '<span class="gboard-kind issue">问题</span>' +
+          '<span class="gboard-row-title" title="' + esc(r.title) + '">' + esc(r.title) + '</span>' +
+          '<span class="pill ' + pillCls + '">' + esc(statusLabel) + '</span>' +
+          '</div>' +
+          '<div class="gboard-side-meta">' +
+          '<span>' + esc(r.start) + (r.end && r.end !== r.start ? ' → ' + esc(r.end) : '') + '</span>' +
+          '<span class="pill ' + (GPLAN_SEVERITY_PILL[r.severity] || '') + '">' + esc(GPLAN_SEVERITY_LABEL[r.severity] || r.severity) + '</span>' +
+          (r.owner ? '<span>负责人：' + esc(r.owner) + '</span>' : '') +
+          '<span class="gboard-row-actions">' +
+          (r.status === 'resolved'
+            ? '<button type="button" class="gboard-mini" data-gplan-reopen="' + esc(r.id) + '" title="重新打开问题" aria-label="重新打开问题">' + icon('refresh', 12) + ' 重新打开</button>'
+            : '<button type="button" class="gboard-mini" data-gplan-resolve="' + esc(r.id) + '" title="标记已解决" aria-label="标记已解决">' + icon('check', 12) + ' 解决</button>') +
+          '<button type="button" class="gboard-mini" data-gplan-edit="' + esc(r.id) + '" title="编辑问题" aria-label="编辑问题">' + icon('edit', 12) + '</button>' +
+          '<button type="button" class="gboard-mini danger" data-gplan-del="' + esc(r.id) + '" title="删除问题" aria-label="删除问题">' + icon('trash', 12) + '</button>' +
+          '</span></div>';
+      }
+      return '<div class="gboard-row">' +
+        '<div class="gboard-label">' + side + '</div>' +
+        '<div class="gboard-track" style="width:' + W + 'px">' + track + '</div>' +
+        '</div>';
+    }).join('');
+    return '<div class="gboard-scroll"><div class="gboard" style="--gboard-day-w:' + GPLAN_DAY_W + 'px">' +
+      '<div class="gboard-row gboard-head-row">' +
+      '<div class="gboard-label gboard-label-head">任务 / 里程碑 / 问题</div>' +
+      '<div class="gboard-track gboard-track-head" style="width:' + W + 'px">' +
+      '<div class="gboard-months">' + months + '</div>' +
+      '<div class="gboard-days">' + daysHtml + '</div>' +
+      '</div></div>' +
+      rowsHtml +
+      '</div></div>';
+  }
+
+  function gplanIssueCardHtml(r) {
+    const it = r.raw || {};
+    const statusLabel = gplanStatusText('issue', r.status);
+    const pillCls = GPLAN_STATUS_PILL[r.status] || '';
+    const sevLabel = GPLAN_SEVERITY_LABEL[r.severity] || r.severity;
+    const dateBits = '发现 ' + r.start + (r.end && r.end !== r.start ? ' · 预计解决 ' + r.end : '');
+    return '<div class="gboard-item sev-' + esc(r.severity) + (r.status === 'resolved' ? ' is-resolved' : '') + '">' +
+      '<div class="gboard-item-head">' +
+      '<span class="pill ' + (GPLAN_SEVERITY_PILL[r.severity] || '') + '">' + esc(sevLabel) + '</span>' +
+      '<span class="gboard-item-title">' + esc(r.title) + '</span>' +
+      '<span class="pill ' + pillCls + '">' + esc(statusLabel) + '</span>' +
+      '</div>' +
+      (r.detail ? '<div class="gboard-item-detail">' + esc(r.detail) + '</div>' : '') +
+      '<div class="gboard-item-meta">' +
+      '<span>' + esc(dateBits) + '</span>' +
+      (r.owner ? '<span>负责人：' + esc(r.owner) + '</span>' : '') +
+      (it.updated_at || it.created_at ? '<span>更新于 ' + esc(relTime(it.updated_at || it.created_at) || it.updated_at || it.created_at) + '</span>' : '') +
+      '</div>' +
+      '<div class="gboard-item-actions">' +
+      (r.status === 'resolved'
+        ? '<button type="button" class="btn btn-sm" data-gplan-reopen="' + esc(r.id) + '">' + icon('refresh', 13) + ' 重新打开</button>'
+        : '<button type="button" class="btn btn-sm" data-gplan-resolve="' + esc(r.id) + '">' + icon('check', 13) + ' 标记已解决</button>') +
+      '<button type="button" class="btn btn-sm" data-gplan-edit="' + esc(r.id) + '">' + icon('edit', 13) + ' 编辑</button>' +
+      '<button type="button" class="btn btn-sm btn-danger" data-gplan-del="' + esc(r.id) + '">' + icon('trash', 13) + ' 删除</button>' +
+      '</div></div>';
+  }
+
+  function gplanMilestoneCardHtml(r) {
+    const it = r.raw || {};
+    const statusLabel = gplanStatusText('milestone', r.status);
+    const pillCls = GPLAN_STATUS_PILL[r.status] || '';
+    return '<div class="gboard-item milestone' + (r.status === 'done' ? ' is-resolved' : '') + '">' +
+      '<div class="gboard-item-head">' +
+      '<span class="pill pill-accent">' + esc(r.start) + (r.end && r.end !== r.start ? ' ~ ' + esc(r.end) : '') + '</span>' +
+      '<span class="gboard-item-title">' + esc(r.title) + '</span>' +
+      '<span class="pill ' + pillCls + '">' + esc(statusLabel) + '</span>' +
+      '</div>' +
+      (r.detail ? '<div class="gboard-item-detail">' + esc(r.detail) + '</div>' : '') +
+      '<div class="gboard-item-meta">' +
+      (r.owner ? '<span>负责人：' + esc(r.owner) + '</span>' : '') +
+      (it.updated_at || it.created_at ? '<span>更新于 ' + esc(relTime(it.updated_at || it.created_at) || it.updated_at || it.created_at) + '</span>' : '') +
+      '</div>' +
+      '<div class="gboard-item-actions">' +
+      (r.status !== 'done' ? '<button type="button" class="btn btn-sm" data-gplan-done="' + esc(r.id) + '">' + icon('check', 13) + ' 标记完成</button>' : '') +
+      '<button type="button" class="btn btn-sm" data-gplan-edit="' + esc(r.id) + '">' + icon('edit', 13) + ' 编辑</button>' +
+      '<button type="button" class="btn btn-sm btn-danger" data-gplan-del="' + esc(r.id) + '">' + icon('trash', 13) + ' 删除</button>' +
+      '</div></div>';
+  }
+
+  /** 项目规划进展与问题面板：时间轴 + 当前问题 + 里程碑 + 成员可见提示 */
+  function ganttPlanningHtml(project, gs) {
+    const rows = gplanRows(gs);
+    const tasks = rows.filter(r => r.kind === 'task');
+    const milestones = rows.filter(r => r.kind === 'milestone');
+    const issues = rows.filter(r => r.kind === 'issue');
+    const openIssues = issues.filter(r => r.status !== 'resolved').length;
+    const overdue = tasks.filter(r => r.overdue).length;
+    let html = '<div class="gboard-head">' +
+      '<div><div class="gboard-section-title">' + icon('grid', 17) + ' 项目规划进展与问题</div>' +
+      '<div class="hint">按时间轴查看任务与里程碑的状态，并标注当前遇到的问题；任务来自「任务」页，里程碑与问题保存在服务端。</div></div>' +
+      '<div class="gboard-actions">' +
+      '<button type="button" class="btn btn-sm" data-gplan-copy>' + icon('copy', 14) + ' 复制进展摘要</button>' +
+      '<button type="button" class="btn btn-sm" data-gplan-new="milestone">' + icon('flag', 14) + ' 新建里程碑</button>' +
+      '<button type="button" class="btn btn-primary btn-sm" data-gplan-new="issue">' + icon('alert', 14) + ' 标记问题</button>' +
+      '</div></div>' +
+      '<div class="gboard-shared">' + icon('globe', 14) + '<span>成员可见：数据保存在服务端，项目成员打开同一实例（本机或局域网口令访问）即可查看与维护当前项目的规划进展与问题。</span></div>';
+    html += '<div class="gboard-stats">' +
+      '<span class="gboard-stat"><b>' + tasks.length + '</b> 任务</span>' +
+      '<span class="gboard-stat"><b>' + milestones.length + '</b> 里程碑</span>' +
+      '<span class="gboard-stat' + (openIssues ? ' is-danger' : '') + '"><b>' + openIssues + '</b> 未解决问题</span>' +
+      (overdue ? '<span class="gboard-stat is-danger"><b>' + overdue + '</b> 逾期任务</span>' : '') +
+      '<span class="spacer"></span>' +
+      '<span class="gboard-legend">' +
+      '<span><i class="gboard-dot todo"></i>待办/计划中</span>' +
+      '<span><i class="gboard-dot doing"></i>进行中</span>' +
+      '<span><i class="gboard-dot done"></i>已完成</span>' +
+      '<span><i class="gboard-dot blocked"></i>阻塞/受阻</span>' +
+      '<span><i class="gboard-legend-ms"></i>里程碑</span>' +
+      '<span><i class="gboard-legend-flag">' + icon('flag', 12) + '</i>问题</span>' +
+      '</span></div>';
+    if (!rows.length) {
+      html += '<div class="glass card">' + emptyState('这个项目还没有可展示的任务、里程碑或问题。可以新建里程碑 / 标记问题，或到「任务」页添加任务。',
+        '<button type="button" class="btn btn-primary btn-sm" data-gplan-new="milestone">' + icon('flag', 14) + ' 新建里程碑</button>') + '</div>';
+    } else {
+      html += '<div class="glass card gboard-card">' + gplanTimelineHtml(rows) + '</div>';
+    }
+    const issueSorted = issues.slice().sort((a, b) => {
+      const ra = a.status === 'resolved' ? 1 : 0, rb = b.status === 'resolved' ? 1 : 0;
+      if (ra !== rb) return ra - rb;
+      const sa = ['high', 'medium', 'low'].indexOf(a.severity), sb = ['high', 'medium', 'low'].indexOf(b.severity);
+      if (sa !== sb) return (sa < 0 ? 9 : sa) - (sb < 0 ? 9 : sb);
+      return String(b.start).localeCompare(String(a.start));
+    });
+    const issueHtml = issueSorted.length ? issueSorted.map(r => gplanIssueCardHtml(r)).join('') : '<div class="gboard-empty-note">还没有标注问题。点击「标记问题」记录当前遇到的阻塞、风险或需要协调的事项。</div>';
+    const msSorted = milestones.slice().sort((a, b) => String(a.start).localeCompare(String(b.start)));
+    const msHtml = msSorted.length ? msSorted.map(r => gplanMilestoneCardHtml(r)).join('') : '<div class="gboard-empty-note">还没有里程碑。点击「新建里程碑」添加关键节点与目标日期。</div>';
+    html += '<div class="gboard-cols">' +
+      '<div class="glass card gboard-panel">' +
+      '<div class="card-head"><div class="card-title">' + icon('alert', 16) + ' 当前遇到的问题</div>' +
+      '<span class="pill ' + (openIssues ? 'pill-danger' : 'pill-ok') + '">' + openIssues + ' 未解决</span>' +
+      '<span class="spacer"></span><button type="button" class="btn btn-sm" data-gplan-new="issue">' + icon('plus', 14) + ' 标记问题</button></div>' +
+      issueHtml + '</div>' +
+      '<div class="glass card gboard-panel">' +
+      '<div class="card-head"><div class="card-title">' + icon('flag', 16) + ' 里程碑</div>' +
+      '<span class="pill">' + milestones.length + ' 个</span>' +
+      '<span class="spacer"></span><button type="button" class="btn btn-sm" data-gplan-new="milestone">' + icon('plus', 14) + ' 新建里程碑</button></div>' +
+      msHtml + '</div></div>';
+    return html;
+  }
+
+  async function copyGanttPlanSummary() {
+    const gs = state.gantt || {};
+    const project = (state.projects || []).find(p => p.id === gs.projectId);
+    const rows = gplanRows(gs);
+    const tasks = rows.filter(r => r.kind === 'task');
+    const milestones = rows.filter(r => r.kind === 'milestone');
+    const issues = rows.filter(r => r.kind === 'issue');
+    const lines = [];
+    lines.push('【' + ((project && project.name) || '项目') + '】规划进展摘要 · ' + todayStr());
+    lines.push('任务 ' + tasks.length + '（进行中 ' + tasks.filter(r => r.status === 'doing').length + '，逾期 ' + tasks.filter(r => r.overdue).length + '）｜里程碑 ' + milestones.length + '｜未解决问题 ' + issues.filter(r => r.status !== 'resolved').length);
+    if (issues.length) {
+      lines.push('');
+      lines.push('当前遇到的问题：');
+      issues.forEach(r => lines.push('- [' + (GPLAN_SEVERITY_LABEL[r.severity] || '') + ' / ' + gplanStatusText('issue', r.status) + '] ' + r.title + '（' + r.start + (r.end && r.end !== r.start ? ' → ' + r.end : '') + (r.owner ? '，' + r.owner : '') + '）' + (r.detail ? '：' + r.detail : '')));
+    }
+    if (milestones.length) {
+      lines.push('');
+      lines.push('里程碑：');
+      milestones.forEach(r => lines.push('- ' + r.title + '（' + gplanStatusText('milestone', r.status) + '，' + r.start + (r.end && r.end !== r.start ? ' → ' + r.end : '') + '）' + (r.owner ? ' · ' + r.owner : '')));
+    }
+    if (tasks.length) {
+      lines.push('');
+      lines.push('任务：');
+      tasks.forEach(r => lines.push('- ' + r.title + '（' + gplanStatusText('task', r.status) + '，' + r.start + ' → ' + r.end + '）' + (r.overdue ? ' [逾期]' : '')));
+    }
+    if (await copyText(lines.join('\n'))) toast('进展摘要已复制到剪贴板', 'ok');
+    else toast('复制失败，请手动复制', 'err');
+  }
+
+  function openGanttItemModal(kind, item) {
+    const isIssue = kind === 'issue';
+    const it = item || {};
+    const statuses = isIssue
+      ? [['open', '待处理'], ['watching', '跟进中'], ['resolved', '已解决']]
+      : [['todo', '计划中'], ['doing', '进行中'], ['done', '已完成'], ['blocked', '受阻']];
+    const defaultStatus = isIssue ? 'open' : 'todo';
+    const status = statuses.some(x => x[0] === it.status) ? it.status : defaultStatus;
+    const severity = ['high', 'medium', 'low'].indexOf(it.severity) >= 0 ? it.severity : 'medium';
+    const html = '<div class="scrim" id="scrim"><div class="modal">' +
+      '<div class="modal-head">' + icon(isIssue ? 'alert' : 'flag', 18) + '<span class="modal-title">' + (it.id ? '编辑' : (isIssue ? '标记' : '新建')) + (isIssue ? '问题' : '里程碑') + '</span>' +
+      '<span class="spacer"></span><button type="button" class="btn btn-icon btn-sm" id="giClose" aria-label="关闭">' + icon('close', 16) + '</button></div>' +
+      '<div class="field"><label class="field-label" for="gi_title">' + (isIssue ? '问题标题 *' : '里程碑标题 *') + '</label><input class="input" id="gi_title" maxlength="120" value="' + esc(it.title || '') + '" placeholder="' + (isIssue ? '用一句话描述当前遇到的问题' : '例如：2.0 版本发布') + '"></div>' +
+      '<div class="field-row">' +
+      '<div class="field"><label class="field-label" for="gi_start">' + (isIssue ? '发现日期 *' : '里程碑日期 *') + '</label><input class="input" type="date" id="gi_start" value="' + esc(gplanDate(it.start_date) || todayStr()) + '"></div>' +
+      '<div class="field"><label class="field-label" for="gi_end">' + (isIssue ? '预计解决日（可选）' : '结束日期（可选，用于阶段）') + '</label><input class="input" type="date" id="gi_end" value="' + esc(gplanDate(it.end_date)) + '"></div>' +
+      '</div>' +
+      '<div class="field-row">' +
+      '<div class="field"><label class="field-label" for="gi_status">状态</label><select class="select" id="gi_status">' + statuses.map(x => '<option value="' + x[0] + '"' + (x[0] === status ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select></div>' +
+      (isIssue
+        ? '<div class="field"><label class="field-label" for="gi_sev">严重程度</label><select class="select" id="gi_sev">' + [['high', '高严重度'], ['medium', '中严重度'], ['low', '低严重度']].map(x => '<option value="' + x[0] + '"' + (x[0] === severity ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select></div>'
+        : '<div class="field"><label class="field-label" for="gi_owner">负责人（可选）</label><input class="input" id="gi_owner" maxlength="80" value="' + esc(it.owner || '') + '" placeholder="谁负责这个节点"></div>') +
+      '</div>' +
+      (isIssue ? '<div class="field"><label class="field-label" for="gi_owner">负责人（可选）</label><input class="input" id="gi_owner" maxlength="80" value="' + esc(it.owner || '') + '" placeholder="谁跟进这个问题"></div>' : '') +
+      '<div class="field"><label class="field-label" for="gi_detail">' + (isIssue ? '问题描述 / 影响与需要的支持' : '说明（可选）') + '</label><textarea class="textarea" id="gi_detail" maxlength="4000" placeholder="' + (isIssue ? '描述现象、影响范围、已尝试的办法或需要的协助' : '补充里程碑的交付内容或验收口径') + '">' + esc(it.detail || '') + '</textarea></div>' +
+      '<div class="modal-foot"><button type="button" class="btn" id="giCancel">取消</button>' +
+      '<button type="button" class="btn btn-primary" id="giSave">' + icon('save', 15) + ' 保存</button></div>' +
+      '</div></div>';
+    $('#modalHost').innerHTML = html;
+    const close = () => { $('#modalHost').innerHTML = ''; };
+    $('#giClose').onclick = close;
+    $('#giCancel').onclick = close;
+    $('#scrim').onclick = (e) => { if (e.target.id === 'scrim') close(); };
+    $('#giSave').onclick = async () => {
+      const val = (id) => { const el = document.getElementById(id); return el ? String(el.value || '').trim() : ''; };
+      const body = {
+        title: val('gi_title'),
+        start_date: val('gi_start'),
+        end_date: val('gi_end'),
+        status: val('gi_status'),
+        owner: val('gi_owner'),
+        detail: val('gi_detail')
+      };
+      if (isIssue) body.severity = val('gi_sev') || 'medium';
+      if (!body.title) return toast('请填写标题', 'err');
+      if (!body.start_date) return toast(isIssue ? '请选择发现日期' : '请选择里程碑日期', 'err');
+      if (body.end_date && body.end_date < body.start_date) return toast('结束日期不能早于开始日期', 'err');
+      try {
+        if (it.id) await api('/api/gantt-items/' + encodeURIComponent(it.id), { method: 'PUT', body: body });
+        else await api('/api/gantt-items', { method: 'POST', body: Object.assign({ kind: kind, project_id: state.gantt.projectId }, body) });
+        close();
+        toast(it.id ? '已保存' : (isIssue ? '已标记问题' : '已新建里程碑'), 'ok');
+        await refreshAll('gantt');
+      } catch (e) {
+        toast('保存失败：' + e.message, 'err');
+      }
+    };
+  }
+
+  function bindGanttPlanEvents() {
+    document.addEventListener('click', async (e) => {
+      const t = e.target;
+      const el = (sel) => t && t.closest ? t.closest(sel) : null;
+      try {
+        const nw = el('[data-gplan-new]');
+        if (nw) { openGanttItemModal(nw.getAttribute('data-gplan-new'), null); return; }
+        if (el('[data-gplan-copy]')) { await copyGanttPlanSummary(); return; }
+        const edit = el('[data-gplan-edit]');
+        if (edit) {
+          const id = edit.getAttribute('data-gplan-edit');
+          const item = (((state.gantt || {}).plan || {}).items || []).find(x => String(x.id) === String(id));
+          if (item) openGanttItemModal(item.kind, item);
+          return;
+        }
+        const del = el('[data-gplan-del]');
+        if (del) {
+          const id = del.getAttribute('data-gplan-del');
+          const item = (((state.gantt || {}).plan || {}).items || []).find(x => String(x.id) === String(id));
+          const kindLabel = item && item.kind === 'milestone' ? '里程碑' : '问题';
+          confirmModal('删除' + kindLabel, '确定删除' + kindLabel + '「<b>' + esc(item ? item.title : '') + '</b>」吗？<br><br>删除后时间轴与列表将不再显示。', async () => {
+            try {
+              await api('/api/gantt-items/' + encodeURIComponent(id), { method: 'DELETE' });
+              toast('已删除', 'ok');
+              await refreshAll('gantt');
+            } catch (err) { toast('删除失败：' + err.message, 'err'); }
+          }, '确定删除');
+          return;
+        }
+        const resolveBtn = el('[data-gplan-resolve]');
+        if (resolveBtn) {
+          await api('/api/gantt-items/' + encodeURIComponent(resolveBtn.getAttribute('data-gplan-resolve')), { method: 'PUT', body: { status: 'resolved' } });
+          toast('问题已标记为已解决', 'ok');
+          await refreshAll('gantt');
+          return;
+        }
+        const reopenBtn = el('[data-gplan-reopen]');
+        if (reopenBtn) {
+          await api('/api/gantt-items/' + encodeURIComponent(reopenBtn.getAttribute('data-gplan-reopen')), { method: 'PUT', body: { status: 'open' } });
+          toast('问题已重新打开', 'ok');
+          await refreshAll('gantt');
+          return;
+        }
+        const doneBtn = el('[data-gplan-done]');
+        if (doneBtn) {
+          await api('/api/gantt-items/' + encodeURIComponent(doneBtn.getAttribute('data-gplan-done')), { method: 'PUT', body: { status: 'done' } });
+          toast('里程碑已标记完成', 'ok');
+          await refreshAll('gantt');
+          return;
+        }
+        const taskEdit = el('[data-gplan-task-edit]');
+        if (taskEdit) {
+          const tid = taskEdit.getAttribute('data-gplan-task-edit');
+          const task = (((state.gantt || {}).plan || {}).tasks || []).find(x => String(x.id) === String(tid));
+          if (task) openTaskModal(task);
+          return;
+        }
+      } catch (err) {
+        toast('操作失败：' + ((err && err.message) || '未知错误'), 'err');
+      }
+    });
   }
 
   function readGanttForm() {
@@ -4849,6 +5305,7 @@
       '</select></div>' +
       '<div class="field"><label class="field-label">到期日</label><input class="input" type="date" id="t_due" value="' + esc(t.due || '') + '"></div>' +
       '</div>' +
+      '<div class="field"><label class="field-label">计划开始日（用于甘特图时间轴）</label><input class="input" type="date" id="t_start" value="' + esc(t.start_date || '') + '"></div>' +
       '<div class="field"><label class="field-label">目标描述</label><textarea class="textarea" id="t_goal" placeholder="这个任务要达成什么">' + esc(t.goal || '') + '</textarea></div>' +
       '<div class="field"><label class="field-label">验收标准</label><textarea class="textarea" id="t_acc" placeholder="怎样算做完，逐条列出">' + esc(t.acceptance || '') + '</textarea>' +
       '<div class="hint">验收标准会进入提示词，AI 完成后需逐条对照自检。</div></div>' +
@@ -4881,6 +5338,7 @@
         priority: $('#t_priority').value,
         status: $('#t_status').value,
         due: $('#t_due').value,
+        start_date: $('#t_start').value,
         goal: $('#t_goal').value.trim(),
         acceptance: $('#t_acc').value.trim(),
         model_hint: $('#t_model').value.trim(),
@@ -7283,6 +7741,8 @@
     setInterval(reportDshHold, 1500);
     reportDshHold();
   })();
+
+  bindGanttPlanEvents();
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();

@@ -29,7 +29,7 @@ const SCHEMA = {
   ],
   tasks: [
     'id', 'project_id', 'title', 'type', 'priority', 'status',
-    'goal', 'acceptance', 'due',
+    'goal', 'acceptance', 'due', 'start_date',
     'model_hint', 'complexity', 'dispatch_channel',
     'session_id',
     'last_run_at', 'last_result', 'run_count', 'is_demo',
@@ -136,6 +136,11 @@ const SCHEMA = {
   ],
   // 用户反馈（v2.1）：插件 / 网页端提交的使用建议，匿名、只存正文与来源
   feedback: ['id', 'content', 'source', 'created_at'],
+  // 甘特图里程碑与问题（v2.2）：时间轴任务复用 tasks.csv，本表存里程碑与当前遇到的问题
+  gantt_items: [
+    'id', 'project_id', 'kind', 'title', 'detail', 'start_date', 'end_date',
+    'status', 'severity', 'owner', 'created_at', 'updated_at'
+  ],
   settings: ['key', 'value', 'updated_at']
 };
 
@@ -164,6 +169,7 @@ const TABLE_FILE = {
   meeting_items: 'meeting_items.csv',
   meeting_changes: 'meeting_changes.csv',
   feedback: 'feedback.csv',
+  gantt_items: 'gantt_items.csv',
   settings: 'settings.csv'
 };
 

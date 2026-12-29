@@ -129,6 +129,7 @@ function defaultRoute(url) {
   }
   if (u.startsWith('/api/tasks')) return { data: { ok: true, data: [T1] } };
   if (u.startsWith('/api/queue')) return { data: { ok: true, data: [Q1] } };
+  if (u.startsWith('/api/gantt-items')) return { data: { ok: true, data: { project_id: 'p1', tasks: [Object.assign({}, T1, { start_date: '2026-12-20', due: '2026-12-31', status: 'doing' })], items: [], milestones: [], issues: [], today: '2026-12-29' } } };
   if (u.startsWith('/api/gantt')) return { data: { ok: true, data: { tasks: [], changes: [] } } };
   if (u.startsWith('/api/meetings')) return { data: { ok: true, data: { records: [], ai: { available: true, channel: 'dsh', provider: 'mock', model: 'mock-model', label: 'DSH · mock-model', reason: '' } } } };
   if (u.startsWith('/api/rules/backups')) return { data: { ok: true, data: { items: [{ target: 'claude-global', stamp: '20261016-120000', files: [{ name: 'CLAUDE.md', bytes: 123 }], path: 'rules-backups/claude-global/20261016-120000' }], backupRoot: '/tmp/data/rules-backups' } } };
@@ -2007,6 +2008,117 @@ async function waitFor(fn, ms) {
       optionIds17(envRecent17, 'queue', 'qProject').join(',') === 'r1,r2,r3', optionIds17(envRecent17, 'queue', 'qProject').join(','));
     check('项目排序测试无未处理异常', globalErrors.length === 0, globalErrors[0]);
   }
+  // ---------- 17b. 甘特图 · 项目规划进展与问题（v2.2）----------
+  console.log('\n── 17b. 甘特图 · 项目规划进展与问题 ──');
+  {
+    globalErrors.length = 0;
+    const planState = {
+      tasks: [
+        { id: 't2', project_id: 'p1', title: '核心任务', status: 'doing', priority: 'P0', start_date: '2026-12-20', due: '2026-12-31', goal: '把核心功能交付', created_at: '2026-12-18 09:00:00' },
+        { id: 't3', project_id: 'p1', title: '已归档任务不应出现', status: 'archived', priority: 'P2', due: '2026-12-10', created_at: '2026-12-01 09:00:00' }
+      ],
+      items: [
+        { id: 'gm1', project_id: 'p1', kind: 'milestone', title: '里程碑 Alpha', detail: '阶段交付', start_date: '2026-12-25', end_date: '2026-12-26', status: 'doing', severity: '', owner: '张三', created_at: '2026-12-20 10:00:00', updated_at: '2026-12-20 10:00:00' },
+        { id: 'gi1', project_id: 'p1', kind: 'issue', title: '接口联调阻塞', detail: '等待上游提供测试账号', start_date: '2026-12-26', end_date: '2026-12-30', status: 'open', severity: 'high', owner: '李四', created_at: '2026-12-26 10:00:00', updated_at: '2026-12-26 10:00:00' }
+      ]
+    };
+    const planPosts = { post: [], put: [] };
+    const route = (u, init) => {
+      const method = (init && init.method) || 'GET';
+      if (u.startsWith('/api/gantt-items')) {
+        if (method === 'POST') {
+          const body = JSON.parse(init.body);
+          planPosts.post.push(body);
+          const row = Object.assign({ id: 'gi2', created_at: '2026-12-29 11:30:00', updated_at: '2026-12-29 11:30:00' }, body);
+          planState.items.push(row);
+          return { data: { ok: true, data: row } };
+        }
+        if (method === 'PUT') {
+          const body = JSON.parse(init.body);
+          planPosts.put.push({ url: u, body });
+          const id = u.split('/').pop();
+          const row = planState.items.find(x => x.id === id);
+          if (row) Object.assign(row, body);
+          return { data: { ok: true, data: row || body } };
+        }
+        const items = planState.items;
+        return { data: { ok: true, data: { project_id: 'p1', tasks: planState.tasks, items: items, milestones: items.filter(x => x.kind === 'milestone'), issues: items.filter(x => x.kind === 'issue'), today: '2026-12-29' } } };
+      }
+      if (u.startsWith('/api/gantt')) return { data: { ok: true, data: { tasks: [], changes: [] } } };
+      if (u.startsWith('/api/meetings')) return { data: { ok: true, data: { records: [], ai: { available: true, channel: 'dsh', provider: 'mock', model: 'mock-model', label: 'DSH · mock', reason: '' } } } };
+      if (u.startsWith('/api/tasks')) return { data: { ok: true, data: planState.tasks.filter(t => t.status !== 'archived') } };
+      return defaultRoute(u, init);
+    };
+    const env = makeEnv({ search: '?view=gantt', route: route, ls: { pm_hot_project: 'p1' } });
+    run(env);
+    await waitFor(() => { const h = env.registry.get('view-gantt'); return h && h.innerHTML.includes('项目规划进展与问题'); }, 4000);
+    await sleep(60);
+    const gh = () => (env.registry.get('view-gantt') || {}).innerHTML || '';
+    let html = gh();
+    check('甘特图视图渲染「项目规划进展与问题」面板与成员可见说明',
+      html.includes('项目规划进展与问题') && html.includes('成员可见：数据保存在服务端') && html.includes('当前遇到的问题') && html.includes('复制进展摘要'));
+    check('时间轴展示任务 / 里程碑 / 问题三类条目与状态标记',
+      html.includes('核心任务') && html.includes('里程碑 Alpha') && html.includes('接口联调阻塞') &&
+      html.includes('gboard-bar doing') && html.includes('gboard-ms doing') && html.includes('gboard-issue-mark high') &&
+      html.includes('gboard-days') && html.includes('gboard-months') && html.includes('gboard-today-line'));
+    check('任务行打开任务抽屉并可进入排期编辑，已归档任务不进入甘特图',
+      html.includes('data-open-task="t2"') && html.includes('data-gplan-task-edit="t2"') && !html.includes('已归档任务不应出现'));
+    check('问题区显示严重度 / 负责人 / 描述与快捷操作',
+      html.includes('严重度 高') && html.includes('负责人：李四') && html.includes('等待上游提供测试账号') && html.includes('data-gplan-resolve="gi1"') && html.includes('data-gplan-del="gi1"'));
+    check('里程碑区显示状态 / 负责人 / 说明',
+      html.includes('阶段交付') && html.includes('负责人：张三') && html.includes('data-gplan-done="gm1"'));
+
+    // 标记问题：打开弹窗并保存
+    const newIssue = { closest: (sel) => (sel === '[data-gplan-new]' ? { getAttribute: () => 'issue' } : null) };
+    fire(env, 'click', { target: newIssue, preventDefault() {} });
+    await sleep(20);
+    let mh = (env.registry.get('modalHost') || {}).innerHTML || '';
+    check('点击「标记问题」打开问题弹窗（含严重度与发现日期）', mh.includes('id="gi_title"') && mh.includes('id="gi_sev"') && mh.includes('id="gi_start"') && mh.includes('发现日期 *'));
+    env.registry.get('gi_title').value = '上线前发现回归缺陷';
+    env.registry.get('gi_start').value = '2026-12-29';
+    env.registry.get('gi_end').value = '2027-01-03';
+    env.registry.get('gi_status').value = 'open';
+    env.registry.get('gi_sev').value = 'medium';
+    env.registry.get('gi_owner').value = '王五';
+    env.registry.get('gi_detail').value = '登录流程偶发失败';
+    await env.registry.get('giSave').onclick();
+    await sleep(60);
+    const pb = planPosts.post[0] || {};
+    check('保存问题 POST /api/gantt-items 携带完整字段',
+      planPosts.post.length === 1 && pb.kind === 'issue' && pb.project_id === 'p1' && pb.title === '上线前发现回归缺陷' && pb.start_date === '2026-12-29' && pb.end_date === '2027-01-03' && pb.status === 'open' && pb.severity === 'medium' && pb.owner === '王五' && pb.detail === '登录流程偶发失败',
+      JSON.stringify(pb));
+    await waitFor(() => gh().includes('上线前发现回归缺陷'), 3000);
+    html = gh();
+    check('保存后刷新甘特图并显示新问题', html.includes('上线前发现回归缺陷') && html.includes('data-gplan-edit="gi2"'), html.slice(-200));
+
+    // 里程碑弹窗字段（新建里程碑）
+    const newMs = { closest: (sel) => (sel === '[data-gplan-new]' ? { getAttribute: () => 'milestone' } : null) };
+    fire(env, 'click', { target: newMs, preventDefault() {} });
+    await sleep(20);
+    mh = (env.registry.get('modalHost') || {}).innerHTML || '';
+    check('点击「新建里程碑」打开里程碑弹窗（无严重度字段）', mh.includes('里程碑标题 *') && mh.includes('里程碑日期 *') && !mh.includes('id="gi_sev"'));
+    fire(env, 'click', { target: { closest: (sel) => (sel === '#giCancel' ? { disabled: false } : null) }, preventDefault() {} });
+    await sleep(10);
+    env.registry.get('giCancel').onclick();
+    await sleep(10);
+
+    // 问题快捷标记已解决
+    const resolveTarget = { closest: (sel) => (sel === '[data-gplan-resolve]' ? { getAttribute: () => 'gi1' } : null) };
+    fire(env, 'click', { target: resolveTarget, preventDefault() {} });
+    await waitFor(() => planPosts.put.length === 1, 3000);
+    await sleep(30);
+    check('标记已解决 PUT /api/gantt-items/gi1 { status: resolved }',
+      planPosts.put[0] && planPosts.put[0].url === '/api/gantt-items/gi1' && planPosts.put[0].body.status === 'resolved', JSON.stringify(planPosts.put[0] || {}));
+
+    // 任务「排期」复用任务编辑弹窗并带出计划开始日
+    const taskEditTarget = { closest: (sel) => (sel === '[data-gplan-task-edit]' ? { getAttribute: () => 't2' } : null) };
+    fire(env, 'click', { target: taskEditTarget, preventDefault() {} });
+    await sleep(20);
+    mh = (env.registry.get('modalHost') || {}).innerHTML || '';
+    check('点击任务「排期」打开任务编辑弹窗并回填计划开始日', mh.includes('id="t_start"') && mh.includes('value="2026-12-20"') && mh.includes('编辑任务'));
+    check('甘特图规划面板交互无未处理异常', globalErrors.length === 0, globalErrors[0]);
+  }
+
   console.log('\n==============================================');
   console.log('通过 ' + pass + ' 项，失败 ' + fail + ' 项');
   if (failures.length) console.log('失败：\n  - ' + failures.join('\n  - '));

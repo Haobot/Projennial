@@ -1606,6 +1606,148 @@ html[lang="en"] .brand-about-en-slogan { display: none; }
   .tab-item .nav-badge { top: 3px; right: 6px; min-width: 15px; height: 15px; line-height: 15px; font-size: 9px; padding: 0 4px; }
 }
 
+/* ================= 甘特图 · 项目规划进展与问题（v2.2） ================= */
+.gboard-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin: 22px 0 12px;
+}
+.gboard-section-title { display: flex; align-items: center; gap: 7px; font-size: 17px; font-weight: 650; letter-spacing: .2px; }
+.gboard-section-title svg { color: var(--accent); flex: 0 0 auto; }
+.gboard-head .hint { margin-top: 4px; max-width: 760px; }
+.gboard-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.gboard-shared {
+  display: flex; align-items: flex-start; gap: 7px;
+  padding: 9px 12px; margin-bottom: 12px;
+  border-radius: 12px; border: 1px solid var(--glass-brd);
+  background: var(--glass-bg); color: var(--text-2);
+  font-size: 12px; line-height: 1.6;
+}
+.gboard-shared svg { color: var(--accent); flex: 0 0 auto; margin-top: 2px; }
+.gboard-stats { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; margin-bottom: 12px; font-size: 12px; color: var(--text-3); }
+.gboard-stat { display: inline-flex; align-items: baseline; gap: 4px; }
+.gboard-stat b { font-size: 16px; color: var(--text-1); font-weight: 660; font-variant-numeric: tabular-nums; }
+.gboard-stat.is-danger b { color: var(--danger); }
+.gboard-legend { display: flex; align-items: center; gap: 6px 11px; flex-wrap: wrap; font-size: 11px; color: var(--text-3); }
+.gboard-legend > span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.gboard-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
+.gboard-dot.todo { background: var(--text-3); }
+.gboard-dot.doing { background: var(--info); }
+.gboard-dot.done { background: var(--ok); }
+.gboard-dot.blocked { background: var(--danger); }
+.gboard-legend-ms { width: 8px; height: 8px; display: inline-block; transform: rotate(45deg); border-radius: 1.5px; background: var(--accent); }
+.gboard-legend-flag { display: inline-flex; color: var(--danger); }
+.gboard-card { padding: 12px 12px 8px; overflow: hidden; }
+.gboard-scroll { overflow-x: auto; overflow-y: hidden; border-radius: 12px; border: 1px solid var(--glass-brd); }
+.gboard { --gboard-day-w: 30px; --gboard-label-w: 260px; min-width: 100%; width: max-content; }
+.gboard-row { display: flex; align-items: stretch; border-top: 1px solid var(--glass-brd); min-height: 54px; }
+.gboard-row:first-child { border-top: 0; }
+.gboard-label {
+  width: var(--gboard-label-w); flex: 0 0 var(--gboard-label-w);
+  position: sticky; left: 0; z-index: 3;
+  background: var(--bg-base);
+  border-right: 1px solid var(--glass-brd);
+  padding: 8px 10px;
+  display: flex; flex-direction: column; justify-content: center; gap: 5px;
+  min-width: 0;
+}
+.gboard-label-head { font-size: 11.5px; font-weight: 600; color: var(--text-3); padding: 8px 10px; }
+.gboard-track {
+  position: relative; flex: 0 0 auto; min-height: 54px;
+  background-image: linear-gradient(to right, color-mix(in srgb, var(--glass-brd) 75%, transparent) 1px, transparent 1px);
+  background-size: var(--gboard-day-w) 100%;
+}
+.gboard-head-row { background: var(--bg-base); }
+.gboard-track-head { min-height: 48px; background: transparent; }
+.gboard-months { display: flex; height: 22px; border-bottom: 1px solid var(--glass-brd); }
+.gboard-month { flex: 0 0 auto; overflow: hidden; white-space: nowrap; padding: 3px 6px 0; font-size: 10.5px; color: var(--text-3); border-left: 1px solid var(--glass-brd); }
+.gboard-month:first-child { border-left: 0; }
+.gboard-days { display: flex; height: 26px; }
+.gboard-day { flex: 0 0 var(--gboard-day-w); width: var(--gboard-day-w); text-align: center; line-height: 26px; font-size: 10px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.gboard-day.is-weekend { background: color-mix(in srgb, var(--text-3) 7%, transparent); }
+.gboard-day.is-today { color: var(--accent); font-weight: 700; background: var(--accent-soft); }
+.gboard-today-line { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--accent); opacity: .55; pointer-events: none; z-index: 1; }
+.gboard-side-head { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; }
+.gboard-kind { flex: none; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--glass-brd); font-size: 10px; line-height: 1.45; color: var(--text-2); background: var(--glass-bg); }
+.gboard-kind.task { color: var(--info); border-color: color-mix(in srgb, var(--info) 42%, transparent); }
+.gboard-kind.milestone { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 42%, transparent); }
+.gboard-kind.issue { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 42%, transparent); }
+.gboard-title-btn, .gboard-row-title { font-size: 12.5px; font-weight: 600; color: var(--text-1); min-width: 0; }
+.gboard-title-btn { border: 0; background: transparent; padding: 0; font-family: inherit; cursor: pointer; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 152px; }
+.gboard-title-btn:hover { color: var(--accent); text-decoration: underline; }
+.gboard-row-title { flex: 1 1 80px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gboard-side-meta { display: flex; align-items: center; gap: 4px 6px; flex-wrap: wrap; font-size: 10.5px; color: var(--text-3); }
+.gboard-row-actions { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; }
+.gboard-mini {
+  display: inline-flex; align-items: center; gap: 3px;
+  height: 24px; padding: 0 6px; border-radius: 7px;
+  border: 1px solid var(--glass-brd); background: var(--glass-bg);
+  color: var(--text-2); font-family: inherit; font-size: 10.5px; cursor: pointer;
+  white-space: nowrap;
+}
+.gboard-mini:hover { color: var(--text-1); background: var(--glass-bg-hover); }
+.gboard-mini.danger:hover { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+.gboard-overdue { color: var(--danger); font-weight: 650; }
+.gboard-bar {
+  position: absolute; top: 50%; transform: translateY(-50%); height: 24px; border-radius: 8px;
+  border: 1px solid transparent; overflow: hidden; z-index: 2;
+  display: flex; align-items: center;
+}
+.gboard-bar.todo { background: color-mix(in srgb, var(--text-3) 26%, transparent); border-color: color-mix(in srgb, var(--text-3) 48%, transparent); }
+.gboard-bar.doing { background: color-mix(in srgb, var(--info) 30%, transparent); border-color: color-mix(in srgb, var(--info) 58%, transparent); }
+.gboard-bar.done { background: color-mix(in srgb, var(--ok) 28%, transparent); border-color: color-mix(in srgb, var(--ok) 55%, transparent); }
+.gboard-bar.blocked { background: color-mix(in srgb, var(--danger) 26%, transparent); border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
+.gboard-bar.overdue { box-shadow: inset 0 0 0 1px var(--danger); }
+.gboard-bar-text { padding: 0 6px; font-size: 10px; color: var(--text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gboard-ms { position: absolute; top: 50%; margin-top: -8px; width: 15px; height: 15px; transform: rotate(45deg); border-radius: 3px; border: 1px solid; z-index: 3; }
+.gboard-ms.todo { background: color-mix(in srgb, var(--text-3) 38%, transparent); border-color: var(--text-3); }
+.gboard-ms.doing { background: color-mix(in srgb, var(--info) 58%, transparent); border-color: var(--info); }
+.gboard-ms.done { background: color-mix(in srgb, var(--ok) 62%, transparent); border-color: var(--ok); }
+.gboard-ms.blocked { background: color-mix(in srgb, var(--danger) 55%, transparent); border-color: var(--danger); }
+.gboard-ms-span { position: absolute; top: 50%; margin-top: -2px; height: 4px; border-radius: 3px; background: color-mix(in srgb, var(--accent) 28%, transparent); border: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); z-index: 1; }
+.gboard-issue-span { position: absolute; top: 50%; transform: translateY(-50%); height: 22px; border-radius: 6px; z-index: 1;
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--danger) 22%, transparent) 0 6px, transparent 6px 12px);
+  border: 1px dashed color-mix(in srgb, var(--danger) 45%, transparent);
+}
+.gboard-issue-span.resolved { opacity: .35; background: color-mix(in srgb, var(--text-3) 14%, transparent); border-color: var(--glass-brd); }
+.gboard-issue-mark { position: absolute; top: 50%; transform: translateY(-50%); width: 22px; height: 22px; display: grid; place-items: center; border-radius: 7px; border: 1px solid; background: var(--bg-base); z-index: 4; }
+.gboard-issue-mark.high { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
+.gboard-issue-mark.medium { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
+.gboard-issue-mark.low { color: var(--info); border-color: color-mix(in srgb, var(--info) 55%, transparent); }
+.gboard-issue-mark.resolved { opacity: .5; }
+.gboard-track-label { position: absolute; top: 50%; transform: translateY(-50%); font-size: 10px; color: var(--text-3); white-space: nowrap; pointer-events: none; z-index: 2; }
+.gboard-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+.gboard-panel { min-width: 0; }
+.gboard-panel .card-head { flex-wrap: wrap; }
+.gboard-panel .card-title { display: inline-flex; align-items: center; gap: 6px; }
+.gboard-empty-note { padding: 14px 12px; border-radius: 12px; border: 1px dashed var(--glass-brd); color: var(--text-3); font-size: 12.5px; line-height: 1.65; }
+.gboard-item { padding: 12px 13px; margin-top: 10px; border-radius: 13px; border: 1px solid var(--glass-brd); border-left: 3px solid var(--glass-brd); background: var(--glass-bg); }
+.gboard-item.sev-high { border-left-color: var(--danger); }
+.gboard-item.sev-medium { border-left-color: var(--warn); }
+.gboard-item.sev-low { border-left-color: var(--info); }
+.gboard-item.milestone { border-left-color: var(--accent); }
+.gboard-item.is-resolved { opacity: .64; }
+.gboard-item-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.gboard-item-title { flex: 1 1 140px; min-width: 0; font-size: 13.5px; font-weight: 620; color: var(--text-1); line-height: 1.45; }
+.gboard-item-detail { margin-top: 6px; font-size: 12.5px; line-height: 1.68; color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
+.gboard-item-meta { display: flex; gap: 4px 11px; flex-wrap: wrap; margin-top: 7px; font-size: 11px; color: var(--text-3); }
+.gboard-item-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 9px; }
+
+@media (max-width: 899px) {
+  .gboard-cols { grid-template-columns: 1fr; }
+  .gboard { --gboard-label-w: 210px; }
+}
+
+@media (max-width: 767px) {
+  .gboard-head { margin-top: 18px; }
+  .gboard-actions { width: 100%; }
+  .gboard { --gboard-label-w: 176px; --gboard-day-w: 28px; }
+  .gboard .gboard-day { flex-basis: var(--gboard-day-w); width: var(--gboard-day-w); font-size: 9px; }
+  .gboard-label { padding: 7px 8px; }
+  .gboard-title-btn { max-width: 110px; }
+  .gboard-bar-text { font-size: 9px; padding: 0 4px; }
+  .gboard-stats { gap: 6px 10px; }
+}
+
 /* ================= 桌面壳：macOS 无边框标题栏适配 ================= */
 /* 仅 Electron 桌面壳在 macOS 上会由 desktop/preload.js 给 <html> 加 .pm-mac；
    浏览器访问、Windows/Linux 桌面版都加不到，因此这些规则不影响网页版样式。
