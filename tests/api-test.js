@@ -2308,6 +2308,106 @@ function section(t) { console.log(`\n── ${t} ──`); }
     }
   }
 
+  // 42 客户端版本号与更新检查
+  section('42 客户端版本号与更新检查');
+  {
+    const updateCheck = require('../server/lib/updateCheck');
+    check('版本号比较：2.0.2 > 2.0.1', updateCheck.isNewerVersion('2.0.2', '2.0.1') === true);
+    check('版本号比较：同版本 / 旧版本不算新版本',
+      updateCheck.isNewerVersion('2.0.1', '2.0.1') === false && updateCheck.isNewerVersion('2.0.0', '2.0.1') === false);
+    check('版本号比较：按数值比较 2.10.0 > 2.9.9，支持 v 前缀',
+      updateCheck.isNewerVersion('v2.10.0', '2.9.9') === true);
+    check('版本号比较：非法版本号一律 false（不误报）',
+      updateCheck.isNewerVersion('', '2.0.1') === false && updateCheck.isNewerVersion('2.0.2', '') === false && updateCheck.isNewerVersion('abc', '2.0.1') === false);
+
+    const stubFetch = (handler) => {
+      const calls = [];
+      const fn = async (url, init) => { calls.push(String(url)); return handler(String(url), init); };
+      fn.calls = calls;
+      return fn;
+    };
+    const htmlRes = (body) => ({ ok: true, status: 200, text: async () => body });
+
+    // 下载页 JSON-LD 优先；成功后 6h 缓存不重复请求
+    const f1 = stubFetch(() => htmlRes('<script type="application/ld+json">{"softwareVersion":"v2.0.2"}</script>'));
+    const c1 = updateCheck.createUpdateChecker({ current: '2.0.1', fetch: f1 });
+    const s1 = await c1.check();
+    check('下载页有新版本 → available=true，latest=2.0.2，current=2.0.1',
+      s1.available === true && s1.latest === '2.0.2' && s1.current === '2.0.1' && s1.error === '', JSON.stringify(s1));
+    await c1.check();
+    check('成功检查结果缓存命中（不重复请求数据源）', f1.calls.length === 1, 'calls=' + f1.calls.length);
+
+    // 下载页失败 → GitHub Releases 备源
+    const f2 = stubFetch((u) => {
+      if (u === updateCheck.DOWNLOAD_URL) return { ok: false, status: 503, text: async () => '' };
+      return htmlRes(JSON.stringify({ tag_name: 'v2.1.0' }));
+    });
+    const s2 = await updateCheck.createUpdateChecker({ current: '2.0.1', fetch: f2 }).check();
+    check('下载页失败时回退 GitHub Releases → latest=2.1.0',
+      s2.available === true && s2.latest === '2.1.0' && s2.error === '', JSON.stringify(s2));
+
+    // 无新版：available=false
+    const f3 = stubFetch(() => htmlRes('{"softwareVersion":"2.0.1"}'));
+    const s3 = await updateCheck.createUpdateChecker({ current: '2.0.1', fetch: f3 }).check();
+    check('最新版与当前版相同 → available=false', s3.available === false && s3.latest === '2.0.1', JSON.stringify(s3));
+
+    // 全部失败：不抛出、available=false、失败冷却
+    const f4 = stubFetch(() => { throw new Error('offline'); });
+    const c4 = updateCheck.createUpdateChecker({ current: '2.0.1', fetch: f4 });
+    const s4 = await c4.check();
+    const n4 = f4.calls.length;
+    await c4.check();
+    check('数据源全部失败 → available=false 且有 error（不误报）', s4.available === false && s4.latest === '' && !!s4.error, JSON.stringify(s4));
+    check('失败后冷却期内不重复请求', f4.calls.length === n4, n4 + ' → ' + f4.calls.length);
+
+    // PM_UPDATE_CHECK=0 关闭检查
+    const f5 = stubFetch(() => htmlRes('{"softwareVersion":"9.9.9"}'));
+    const prevDis = process.env.PM_UPDATE_CHECK;
+    process.env.PM_UPDATE_CHECK = '0';
+    try {
+      const s5 = await updateCheck.createUpdateChecker({ current: '2.0.1', fetch: f5 }).check();
+      check('PM_UPDATE_CHECK=0 时不发请求且不提示更新', f5.calls.length === 0 && s5.available === false, JSON.stringify(s5));
+    } finally {
+      if (prevDis === undefined) delete process.env.PM_UPDATE_CHECK; else process.env.PM_UPDATE_CHECK = prevDis;
+    }
+
+    // 隔离实例：/api/bootstrap 带版本号；/api/update 返回真实接口形状
+    const ucFs = require('fs');
+    const ucOs = require('os');
+    const ucTmp = ucFs.mkdtempSync(PATH_MOD.join(ucOs.tmpdir(), 'pm-update-api-'));
+    const prevFetch = global.fetch;
+    let ucSrv = null;
+    try {
+      global.fetch = async (url) => {
+        if (String(url) === updateCheck.DOWNLOAD_URL) return htmlRes('<script type="application/ld+json">{"softwareVersion":"9.9.9"}</script>');
+        return { ok: false, status: 404, text: async () => '' };
+      };
+      const { createServer: createUcServer } = require('../server/server');
+      ucSrv = await createUcServer({ port: 0, baseDir: ucTmp, noBrowser: true, quiet: true });
+      const ureq = (method, pth) => new Promise((resolve, reject) => {
+        const q = http.request({ host: '127.0.0.1', port: ucSrv.port, path: pth, method }, (res) => {
+          let d = ''; res.on('data', (c) => d += c);
+          res.on('end', () => { try { resolve({ status: res.statusCode, body: JSON.parse(d) }); } catch (e) { resolve({ status: res.statusCode, body: { _raw: d.slice(0, 200) } }); } });
+        });
+        q.on('error', reject); q.end();
+      });
+      const ub = await ureq('GET', '/api/bootstrap');
+      check('bootstrap 下发当前客户端版本号（与 health 一致）', ub.body.ok && ub.body.data.version === '2.0.1', JSON.stringify(ub.body).slice(0, 160));
+      const uu = await ureq('GET', '/api/update');
+      check('GET /api/update 返回 current/latest/available/downloadUrl',
+        uu.status === 200 && uu.body.ok && uu.body.data.current === '2.0.1' && uu.body.data.latest === '9.9.9'
+        && uu.body.data.available === true && uu.body.data.downloadUrl === updateCheck.DOWNLOAD_URL,
+        JSON.stringify(uu.body).slice(0, 240));
+      const ub2 = await ureq('GET', '/api/update');
+      check('重复调用 /api/update 走缓存仍返回一致结果',
+        ub2.status === 200 && ub2.body.data.available === true && ub2.body.data.latest === '9.9.9');
+    } finally {
+      global.fetch = prevFetch;
+      if (ucSrv) { try { await ucSrv.close(); } catch (e) { } }
+      try { ucFs.rmSync(ucTmp, { recursive: true, force: true }); } catch (e) { }
+    }
+  }
+
   // 汇总
   console.log(`通过 ${pass} 项，失败 ${fail} 项`);
   if (failures.length) {

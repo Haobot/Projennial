@@ -30,6 +30,7 @@ const harness = require('../lib/harness');
 const peerApi = require('./peer-api');
 const dshBridge = require('../lib/dshBridge');
 const taskArchive = require('../lib/taskArchive');
+const updateCheck = require('../lib/updateCheck');
 const { newId, nowStr, fmtDate, todayStr, toInt, toBool, safeJson, trunc, normPath, daysBetween, relTime, mapLimit } = require('../lib/util');
 
 // ---------------- 默认设置（扁平键，与 docs/02-数据字典.md 一致）----------------
@@ -786,6 +787,13 @@ async function handle(req, res, app, urlObj) {
       });
     }
 
+    // ============ 客户端版本更新检查（左下角版本号旁的绿色箭头）============
+    // 检查带缓存且不抛错；网络不可用时 available 恒为 false，不显示箭头。
+    if (pathname === '/api/update' && method === 'GET') {
+      const checker = app.updateChecker || updateCheck.createUpdateChecker({ current: app.version });
+      return ok(res, await checker.check());
+    }
+
     // ============ 跨机协作（LAN Peer，仅本机回环）============
     // 单独的路由文件：/api/peer/status|enable|pair/*|peers/*|inbox|messages|handoff|sync|mcp-config
     // 必须在现有路由之前委托，末尾的 404 兜底才不会把它当成未知接口。
@@ -801,6 +809,7 @@ async function handle(req, res, app, urlObj) {
       const projects = await app.store.read('projects');
       return ok(res, {
         settings, counts,
+        version: app.version,
         hasProjects: projects.length > 0,
         themes: app.themes,
         // 前端据此决定「浏览…」按钮是否可用、不可用时怎么解释；

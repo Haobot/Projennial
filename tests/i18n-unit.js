@@ -62,6 +62,7 @@ function section(t) { console.log('\n── ' + t + ' ──'); }
   ok('「跟随系统」主题文案已翻译', I18N.translate('跟随系统') === 'Follow system' && I18N.translate('浅色 → 极简浅色 · 深色 → 年轮') === 'Light → Minimal Light · Dark → Projennial');
   ok('项目收藏文案已翻译', I18N.translate('收藏项目') === 'Favorite projects' && I18N.translate('收藏') === 'Favorite' && I18N.translate('取消收藏') === 'Remove favorite' && I18N.translate('已收藏：') === 'Favorited: ' && I18N.translate('已取消收藏：') === 'Removed from favorites: ' && I18N.translate('收藏操作失败：') === 'Favorite operation failed: ');
   ok('「跟随系统」切换提示已翻译（无中文残留）', I18N.translate('已随系统切换到「年轮」主题') === 'Switched to the “Projennial” theme following the system' && I18N.translate('已切换到「跟随系统」主题') === 'Switched to “Follow system” theme');
+  ok('左下角版本号与更新提示文案已翻译', I18N.translate('版本') === 'Version' && I18N.translate('当前版本') === 'Current version' && I18N.translate('发现新版本可更新') === 'Update available');
   ok('「中文」不再被片段误译为 Medium文', I18N.translate('中文') !== 'Medium文', JSON.stringify(I18N.translate('中文')));
   ok('灵感归档区多选 / 批量标记文案已翻译', I18N.translate('选择此任务') === 'Select this task' && I18N.translate('取消选择') === 'Clear selection' && I18N.translate('批量操作') === 'Batch actions' && I18N.translate('已选 2 / 5') === 'Selected 2 / 5' && I18N.translate('已标记完成 2 项') === 'Marked complete 2 items');
   // 允许少量译文仍含中文（文档路径 / 占位符 / 品牌名），但不能大面积漏翻。

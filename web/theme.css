@@ -312,8 +312,11 @@ body { position: relative; }
   backdrop-filter: blur(var(--glass-blur)) saturate(150%);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(150%);
   border-right: 1px solid var(--glass-brd);
-  overflow-y: auto;
+  overflow: hidden;
 }
+
+/* 导航项增多时由 #navList 内部滚动，保证左下角状态/版本区始终可见 */
+#navList { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 
 .brand {
   display: flex; align-items: center; gap: 10px;
@@ -367,6 +370,31 @@ body { position: relative; }
 .nav-item svg { flex: 0 0 20px; }
 
 .sidebar-foot { margin-top: auto; padding-top: 14px; }
+
+/* 左下角：连接状态与版本号同一行，不额外占用侧栏高度；
+   新版本提示箭头仅在 /api/update 判定有新版本时显示。 */
+.sidebar-foot-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-width: 0; }
+.sidebar-foot-meta .pill { flex: 0 0 auto; }
+.sidebar-version {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11.5px; line-height: 1.2;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none;
+}
+.sidebar-version-num { color: var(--text-2); }
+.update-arrow {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; margin-left: 1px;
+  color: var(--ok);
+  border-radius: 50%;
+  text-decoration: none;
+  transition: background .16s ease, transform .16s ease;
+}
+.update-arrow svg { display: block; width: 12px; height: 12px; }
+.update-arrow:hover { background: color-mix(in srgb, var(--ok) 18%, transparent); transform: translateY(-1px); }
+.update-arrow:focus-visible { outline: 2px solid var(--ok); outline-offset: 1px; }
 
 .nav-order-btn {
   display: flex; align-items: center; justify-content: center; gap: 8px;
@@ -1543,7 +1571,8 @@ html[lang="en"] .brand-about-en-slogan { display: none; }
   -webkit-app-region: drag;
 }
 .pm-mac .sidebar .nav-item,
-.pm-mac .sidebar .pill {
+.pm-mac .sidebar .pill,
+.pm-mac .sidebar .sidebar-version {
   -webkit-app-region: no-drag;
 }
 .pm-mac .sidebar .brand { -webkit-app-region: drag; }

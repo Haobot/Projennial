@@ -123,7 +123,9 @@
     '共 7 套主题，切换即时生效并自动保存。默认「年轮」—— 深松绿、燕麦纸与赭金；其余主题保留给不同场景。选「跟随系统」会随操作系统的浅色 / 深色模式自动切换（浅色 → 极简浅色，深色 → 年轮），无需刷新或重启。': 'Total 7 themes; changes take effect immediately and are saved automatically. Default “Projennial” — deep pine green, oat paper, and ochre gold; the other themes are kept for different scenarios. Choose “Follow system” to switch automatically with the operating system\'s light / dark mode (Light → Minimal Light, Dark → Projennial), with no refresh or restart needed.',
     '已切换到「跟随系统」主题': 'Switched to “Follow system” theme',
     '已随系统切换到「年轮」主题': 'Switched to the “Projennial” theme following the system',
-    '已随系统切换到「极简浅色」主题': 'Switched to the “Minimal Light” theme following the system'
+    '已随系统切换到「极简浅色」主题': 'Switched to the “Minimal Light” theme following the system',
+    '当前版本': 'Current version',
+    '发现新版本可更新': 'Update available'
   });
   Object.assign(EN, {
     '显示已归档': 'Show archived',

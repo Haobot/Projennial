@@ -91,7 +91,8 @@
       inboxError: ''
     },
     loading: false,
-    online: true
+    online: true,
+    update: { current: '', latest: '', available: false, downloadUrl: '' }
   };
 
   // ---------------- 工具 ----------------
@@ -344,6 +345,60 @@
     if (!dot || !txt) return;
     dot.style.background = v ? 'var(--ok)' : 'var(--danger)';
     txt.textContent = v ? '已连接' : '服务未启动';
+  }
+
+  // ---------------- 左下角版本号与更新提示 ----------------
+  const UPDATE_DOWNLOAD_URL = 'https://dl.davenger.cloud/projennial/';
+  function versionTooltip(v) {
+    return state.lang === 'en' ? ('Current version ' + v) : ('当前版本 ' + v);
+  }
+  function updateTooltip(latest) {
+    if (state.lang === 'en') {
+      return latest ? ('New version v' + latest + ' available — open the download page')
+        : 'New version available — open the download page';
+    }
+    return latest ? ('发现新版本 v' + latest + ' 可更新，点击前往下载页') : '发现新版本可更新，点击前往下载页';
+  }
+  function renderSidebarVersion(version) {
+    const v = String(version || '').trim();
+    if (!v) return;
+    state.update.current = v;
+    const num = $('#sidebarVersionNum');
+    const box = $('#sidebarVersion');
+    if (num) num.textContent = v;
+    if (box) box.setAttribute('title', versionTooltip(v));
+  }
+  function renderUpdateArrow(info) {
+    if (info) {
+      state.update.current = String(info.current || state.update.current || '');
+      state.update.latest = String(info.latest || '');
+      state.update.available = !!info.available;
+      state.update.downloadUrl = String(info.downloadUrl || UPDATE_DOWNLOAD_URL);
+      if (state.update.current) renderSidebarVersion(state.update.current);
+    } else {
+      state.update.available = false;
+    }
+    const arrow = $('#updateArrow');
+    if (!arrow) return;
+    const on = !!state.update.available;
+    arrow.classList.toggle('hide', !on);
+    if (on) {
+      const tip = updateTooltip(state.update.latest);
+      arrow.setAttribute('title', tip);
+      arrow.setAttribute('aria-label', tip);
+      arrow.setAttribute('href', state.update.downloadUrl || UPDATE_DOWNLOAD_URL);
+      arrow.setAttribute('data-latest', state.update.latest);
+    } else {
+      arrow.removeAttribute('data-latest');
+    }
+  }
+  async function refreshUpdateInfo() {
+    try {
+      renderUpdateArrow(await api('/api/update'));
+    } catch (e) {
+      // 网络失败 / 旧服务没有该接口：保持不显示箭头，不影响版本号与其它界面
+      renderUpdateArrow(null);
+    }
   }
 
   // ---------------- Toast ----------------
@@ -6032,6 +6087,7 @@
       state.themes = b.themes || [];
       state.settings = b.settings || {};
       state.cap = b.cap || {};
+      if (b.version) renderSidebarVersion(b.version);
       if (!state.hotProjectId) {
         state.hotProjectId = String(state.settings.hot_project_id || '');
         if (state.hotProjectId) writeHotProject(state.hotProjectId);
@@ -6057,6 +6113,11 @@
       toast('无法连接本地服务，请确认已启动 node server/server.js', 'err');
       applyUiLang();
     }
+    // 左下角版本号（bootstrap 未带版本时向 /api/health 兜底）+ 更新检查；均不阻塞首屏
+    if (!state.update.current) {
+      api('/api/health').then((h) => renderSidebarVersion(h && h.version)).catch(() => { });
+    }
+    refreshUpdateInfo();
     // 加载期间用户已经点过导航：那次点击已切换视图并拉取数据，不再重复切换
     if (userPickedView) return;
     // 切到目标视图（触发 .hide 切换与 nav/tab active 状态）

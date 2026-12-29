@@ -48,6 +48,7 @@ const instance = require('./lib/instance');
 const { PeerLink } = require('./lib/peer/link');
 const api = require('./routes/api');
 const taskArchive = require('./lib/taskArchive');
+const updateCheck = require('./lib/updateCheck');
 const { nowStr, toInt, fmtDate, mapLimit } = require('./lib/util');
 
 const VERSION = '2.0.1';
@@ -292,6 +293,7 @@ async function createServer(opts = {}) {
     configDir: CONFIG_DIR,
     sampleDir: SAMPLE_DIR,
     version: VERSION,
+    updateChecker: updateCheck.createUpdateChecker({ current: VERSION }),
     store,
     config,
     configLocal: config.local || {},

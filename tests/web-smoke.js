@@ -112,7 +112,7 @@ const MEMORY = {
 /** 默认路由：按路径返回 { data, delay?, status? } */
 function defaultRoute(url) {
   const u = String(url);
-  if (u.startsWith('/api/bootstrap')) return { data: { ok: true, data: { settings: SETTINGS, counts: {}, hasProjects: true, themes: [{ id: 'oled', name: '纯黑', dark: true }], cap: { pickFolder: { supported: false } } } } };
+  if (u.startsWith('/api/bootstrap')) return { data: { ok: true, data: { version: '2.0.1', settings: SETTINGS, counts: {}, hasProjects: true, themes: [{ id: 'oled', name: '纯黑', dark: true }], cap: { pickFolder: { supported: false } } } } };
   if (u.startsWith('/api/dashboard')) return { data: { ok: true, data: { stats: { projectCount: 2, activeTasks: 0, todoTasks: 1, overdueTasks: 0, weekCommits: 0, todayScans: 0, totalCommits: 0 }, todayItems: [], projects: [P1, P2], weekTrend: [] } } };
   if (u.startsWith('/api/commits/stats')) return { data: { ok: true, data: { series: [], byProject: [] } } };
   if (u.startsWith('/api/commits?')) return { data: { ok: true, data: { total: 0, items: [] } } };
@@ -163,6 +163,7 @@ function defaultRoute(url) {
   }] } } };
   if (u.startsWith('/api/peer/mcp-config')) return { data: { ok: true, data: { serverPath: PROJ + '/server/mcp/peer-mcp.js', instanceFile: '/tmp/instance.json', nodePath: '/usr/bin/node', env: {} } } };
   if (u.startsWith('/api/harness')) return { data: { ok: true, data: { items: [], installedCount: 0, current: { channel: 'manual' } } } };
+  if (u.startsWith('/api/update')) return { data: { ok: true, data: { current: '2.0.1', latest: '2.0.1', available: false, checkedAt: '', error: '', downloadUrl: 'https://dl.davenger.cloud/projennial/' } } };
   if (u.startsWith('/api/health')) return { data: { ok: true, data: { version: '2.0.1', node: 'v26', uptime: 1, rootDir: PROJ, dataDir: '/tmp/data' } } };
   return { data: { ok: true, data: null } };
 }
@@ -247,9 +248,9 @@ function makeEnv(opts = {}) {
     removeChild(c) { return c; }
     addEventListener() {}
     removeEventListener() {}
-    setAttribute(k, v) { if (k === 'id') this.id = v; }
-    removeAttribute() {}
-    getAttribute() { return null; }
+    setAttribute(k, v) { this._attrs = this._attrs || {}; this._attrs[k] = String(v); if (k === 'id') this.id = v; }
+    removeAttribute(k) { if (this._attrs) delete this._attrs[k]; }
+    getAttribute(k) { return this._attrs && Object.prototype.hasOwnProperty.call(this._attrs, k) ? this._attrs[k] : null; }
     getAttributeNames() { return []; }
     select() {}
     click() {}
@@ -1544,6 +1545,67 @@ async function waitFor(fn, ms) {
       /<option value="p2"[^>]*>★ 第二个项目<\/option>/.test(reloadSelHtml16)
       && reloadSelHtml16.search(/<option value="p2"[^>]*>★ 第二个项目<\/option>/) < reloadSelHtml16.search(/<option value="p1"/));
     check('项目收藏测试无未处理异常', globalErrors.length === 0, globalErrors[0]);
+  }
+
+  // ---------- 14. 左下角版本号与更新提示箭头 ----------
+  console.log('\n── 14. 左下角版本号与更新提示箭头 ──');
+  {
+    globalErrors.length = 0;
+    const footHtml = (HTML_SRC.match(/<div class="sidebar-foot">([\s\S]*?)<\/aside>/) || ['', ''])[1];
+    check('侧栏底部包含版本号节点与默认隐藏的更新箭头',
+      footHtml.includes('id="sidebarVersion"') && footHtml.includes('id="sidebarVersionNum"')
+      && /class="update-arrow hide"[^>]*id="updateArrow"/.test(footHtml)
+      && /<svg[\s\S]*?M12 19V5M5 12l7-7 7 7/.test(footHtml));
+    check('原有侧栏底部元素仍在（调整标签顺序 / 完成 / 服务连接状态）',
+      footHtml.includes('id="btnNavOrder"') && footHtml.includes('id="btnNavOrderDone"') && footHtml.includes('id="svcStatus"'));
+    check('更新箭头使用主题绿色 --ok，且在 macOS 拖拽区允许点击',
+      /\.update-arrow\s*\{[^}]*color:\s*var\(--ok\)/.test(CSS_SRC)
+      && /\.pm-mac\s+\.sidebar\s+\.sidebar-version\s*\{[^}]*no-drag/.test(CSS_SRC));
+
+    // 无新版本：版本号来自 bootstrap，箭头保持隐藏
+    const envNo = makeEnv({ search: '?view=dashboard' });
+    run(envNo);
+    await waitFor(() => envNo.registry.get('sidebarVersionNum').textContent === '2.0.1', 4000);
+    await waitFor(() => envNo.fetchLog.some(x => x.startsWith('/api/update')), 4000);
+    await sleep(60);
+    check('左下角显示当前客户端版本号（2.0.1）', envNo.registry.get('sidebarVersionNum').textContent === '2.0.1');
+    check('无新版本时不显示更新箭头', envNo.registry.get('updateArrow').classList.contains('hide'));
+    check('无新版本时更新检查接口被调用、无未处理异常',
+      envNo.fetchLog.some(x => x.startsWith('/api/update')) && globalErrors.length === 0, globalErrors[0]);
+
+    // 有新版本：箭头显示且指向下载页
+    const routeUpd = (u, init) => {
+      if (u.startsWith('/api/update')) return { data: { ok: true, data: { current: '2.0.1', latest: '2.0.2', available: true, checkedAt: '2026-12-29T03:00:00.000Z', error: '', downloadUrl: 'https://dl.davenger.cloud/projennial/' } } };
+      return defaultRoute(u, init);
+    };
+    const envUpd = makeEnv({ search: '?view=dashboard', route: routeUpd });
+    run(envUpd);
+    await waitFor(() => {
+      const a = envUpd.registry.get('updateArrow');
+      return a && a.getAttribute('title') && String(a.getAttribute('title')).includes('2.0.2');
+    }, 4000);
+    await sleep(40);
+    const arrowUpd = envUpd.registry.get('updateArrow');
+    check('有新版本时显示绿色向上箭头（移除 hide）', !arrowUpd.classList.contains('hide'));
+    check('更新箭头可打开下载页并带版本说明',
+      arrowUpd.getAttribute('href') === 'https://dl.davenger.cloud/projennial/'
+      && String(arrowUpd.getAttribute('title') || '').includes('2.0.2')
+      && String(arrowUpd.getAttribute('aria-label') || '').includes('2.0.2'));
+    check('有新版本时版本号仍为当前版本 2.0.1', envUpd.registry.get('sidebarVersionNum').textContent === '2.0.1');
+
+    // 更新检查失败：不误报箭头，版本号仍可见
+    const routeFail = (u, init) => {
+      if (u.startsWith('/api/update')) return { data: { ok: false, error: '网络不可用' } };
+      return defaultRoute(u, init);
+    };
+    const envFail = makeEnv({ search: '?view=dashboard', route: routeFail });
+    run(envFail);
+    await waitFor(() => envFail.registry.get('sidebarVersionNum').textContent === '2.0.1', 4000);
+    await waitFor(() => envFail.fetchLog.some(x => x.startsWith('/api/update')), 4000);
+    await sleep(60);
+    check('更新检查失败时不显示箭头，版本号仍正常显示',
+      envFail.registry.get('updateArrow').classList.contains('hide') && envFail.registry.get('sidebarVersionNum').textContent === '2.0.1');
+    check('版本号与更新箭头流程无未处理异常', globalErrors.length === 0, globalErrors[0]);
   }
 
   console.log('\n==============================================');
