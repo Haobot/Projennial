@@ -125,6 +125,10 @@
     '已随系统切换到「年轮」主题': 'Switched to the “Projennial” theme following the system',
     '已随系统切换到「极简浅色」主题': 'Switched to the “Minimal Light” theme following the system'
   });
+  Object.assign(EN, {
+    '显示已归档': 'Show archived',
+    '已完成满 3 天的任务会自动归档并默认隐藏': 'Tasks completed 3 days ago are archived automatically and hidden by default'
+  });
   var api = { detectSystemLang: detectSystemLang, resolveLang: resolveLang, translate: translate, EN: EN };
   if (root) { root.PM_I18N_EN = EN; root.PM_I18N = api; }
   if (typeof module === 'object' && module.exports) module.exports = api;

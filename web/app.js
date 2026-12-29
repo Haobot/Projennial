@@ -63,7 +63,8 @@
       draft: '',          // 输入框草稿：刷新/切换项目归档不丢
       hint: '',           // 下一次提交的归属项目（空 = 自动识别）
       submitting: false,
-      openId: ''          // 展开的捕捉记录
+      openId: '',         // 展开的捕捉记录
+      showArchived: false // 项目归档是否显示已归档任务（默认隐藏）
     },
     hotProjectId: '',     // 最近激活的热点项目：持久化到 localStorage pm_hot_project + settings.hot_project_id
     // 用户反馈（v2.1）：提交的使用建议草稿 + 本机反馈收件箱列表
@@ -1286,11 +1287,32 @@
   }
 
   // ---------------- 渲染：任务 ----------------
+  // 已完成满 3 天的任务按已归档处理（服务端启动/读取时也会落盘为 archived；这里做前端兜底）
+  const TASK_ARCHIVE_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
+  function isTaskArchived(t, nowMs) {
+    if (!t) return false;
+    if (t.status === 'archived') return true;
+    if (t.status !== 'done') return false;
+    const raw = t.completed_at || t.updated_at || t.created_at;
+    if (!raw) return false;
+    let d = new Date(String(raw).replace(/-/g, '/'));
+    if (isNaN(d.getTime())) d = new Date(raw);
+    if (isNaN(d.getTime())) return false;
+    const now = typeof nowMs === 'number' ? nowMs : Date.now();
+    return now - d.getTime() >= TASK_ARCHIVE_AFTER_MS;
+  }
+  function effectiveTaskStatus(t) {
+    return isTaskArchived(t) ? 'archived' : ((t && t.status) || 'todo');
+  }
+
   function renderTasks() {
     const host = $('#view-tasks');
     const today = todayStr();
-    let list = state.tasks || [];
+    const allTasks = state.tasks || [];
     const fs = state.filters.taskStatus;
+    let list = allTasks.filter(t => !isTaskArchived(t));
+    if (fs === 'archived') list = allTasks.filter(t => isTaskArchived(t));
+    else if (fs) list = list.filter(t => effectiveTaskStatus(t) === fs);
 
     let html = '<div class="page-head"><div>' +
       '<div class="page-title">任务调度</div>' +
@@ -1300,12 +1322,10 @@
       '<button class="btn btn-primary btn-sm" id="btnNewTask">' + icon('plus', 15) + ' 新建任务</button>' +
       '</div></div>';
 
-    if (fs) list = list.filter(t => t.status === fs);
-
     // 空列表提前返回：原实现是先把 4 列看板拼完、再发现没任务把整段 html 扔掉重拼 ——
     // 白做一遍字符串拼接，也让「空态」这段逻辑读起来像事后补丁。
     // 判空用的是 state.tasks（未筛选），所以「筛选后为空」仍走看板（各列显示「暂无」），行为不变。
-    if (!state.tasks || !state.tasks.length) {
+    if (!allTasks.length) {
       renderInto(host, '<div class="page-head"><div><div class="page-title">任务调度</div></div></div>' +
         '<div class="glass card">' + emptyState('还没有任务', '<button class="btn btn-primary btn-sm" id="btnNewTask2">' + icon('plus', 15) + ' 新建第一个任务</button>') + '</div>');
       return;
@@ -1320,7 +1340,7 @@
 
     html += '<div class="kanban">';
     cols.forEach(col => {
-      const items = list.filter(t => (t.status || 'todo') === col.key);
+      const items = list.filter(t => effectiveTaskStatus(t) === col.key);
       html += '<div class="glass kb-col">' +
         '<div class="kb-head"><span style="width:8px;height:8px;border-radius:50%;background:' + col.color + '"></span>' +
         '<span class="kb-title">' + col.title + '</span><span class="spacer"></span>' +
@@ -1329,7 +1349,7 @@
         html += '<div class="muted" style="text-align:center;padding:18px 4px;font-size:12px">暂无</div>';
       }
       items.forEach(t => {
-        const overdue = t.status !== 'done' && t.due && t.due < today;
+        const overdue = effectiveTaskStatus(t) !== 'done' && effectiveTaskStatus(t) !== 'archived' && t.due && t.due < today;
         html += '<div class="task-card" data-open-task="' + esc(t.id) + '">' +
           '<div class="task-title">' + esc(t.title) + '</div>' +
           '<div class="task-meta">' +
@@ -1401,9 +1421,12 @@
     const pid = ins.projectId || '';
     const project = projects.find(p => p.id === pid) || null;
     const newest = (a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''));
-    const projectTasks = (state.tasks || []).filter(t => t.project_id === pid);
-    const bugTasks = projectTasks.filter(t => t.type === 'bug').slice().sort(newest);
-    const todoTasks = projectTasks.filter(t => t.type !== 'bug').slice().sort(newest);
+    const allTasks = state.tasks || [];
+    const archivedTasks = allTasks.filter(t => isTaskArchived(t));
+    const projectTasks = allTasks.filter(t => t.project_id === pid);
+    const visibleTasks = ins.showArchived ? projectTasks : projectTasks.filter(t => !isTaskArchived(t));
+    const bugTasks = visibleTasks.filter(t => t.type === 'bug').slice().sort(newest);
+    const todoTasks = visibleTasks.filter(t => t.type !== 'bug').slice().sort(newest);
     const projectNotes = (ins.notes || []).filter(n => n.project_id === pid).slice().sort(newest);
     const tab = ['bug', 'todo', 'note'].includes(ins.tab) ? ins.tab : 'bug';
     const fromInsp = {};
@@ -1414,9 +1437,14 @@
     html += '<div class="glass insp-archive">' +
       '<div class="insp-section-head"><div><div class="insp-section-title">' + icon('target', 17) + ' 项目归档</div>' +
       '<div class="hint">AI 自动写入的清单 · Bug / ToDo 可直接打开任务执行面板</div></div>' +
+      '<div class="insp-archive-controls">' +
+      (project ? '<label class="insp-show-archived" title="已完成满 3 天的任务会自动归档并默认隐藏">' +
+        '<input type="checkbox" id="insShowArchived"' + (ins.showArchived ? ' checked' : '') + '>' +
+        '<span>显示已归档</span><span class="pill">' + archivedTasks.length + '</span></label>' : '') +
       (projects.length ? '<select class="select insp-project-select" id="insProject" aria-label="选择归档项目">' +
         projects.map(p => '<option value="' + esc(p.id) + '"' + (p.id === pid ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') +
         '</select>' : '') +
+      '</div>' +
       '</div>';
 
     if (!projects.length || !project) {
@@ -3851,7 +3879,7 @@
       '</select></div></div>' +
       '<div class="field-row">' +
       '<div class="field"><label class="field-label">状态</label><select class="select" id="t_status">' +
-      [['todo', '待办'], ['doing', '进行中'], ['done', '已完成'], ['blocked', '阻塞']]
+      [['todo', '待办'], ['doing', '进行中'], ['done', '已完成'], ['blocked', '阻塞'], ['archived', '已归档']]
         .map(x => '<option value="' + x[0] + '"' + ((t.status || 'todo') === x[0] ? ' selected' : '') + '>' + x[1] + '</option>').join('') +
       '</select></div>' +
       '<div class="field"><label class="field-label">到期日</label><input class="input" type="date" id="t_due" value="' + esc(t.due || '') + '"></div>' +
@@ -5042,7 +5070,7 @@
   }
 
   function statusLabel(s) {
-    return { todo: '待办', doing: '进行中', done: '已完成', blocked: '阻塞' }[s] || s || '待办';
+    return { todo: '待办', doing: '进行中', done: '已完成', blocked: '阻塞', archived: '已归档' }[s] || s || '待办';
   }
 
   // ---------------- 确认弹窗 ----------------
@@ -5726,6 +5754,7 @@
       }
       if (id === 'insHint') state.inspiration.hint = e.target.value;
       if (id === 'insProject') { state.inspiration.projectId = e.target.value; rememberHotProject(e.target.value); renderInspiration(); }
+      if (id === 'insShowArchived') { state.inspiration.showArchived = !!e.target.checked; renderInspiration(); }
     });
 
     // 灵感输入框：Enter 提交，Ctrl/Cmd + Enter 插入换行；ESC 关闭

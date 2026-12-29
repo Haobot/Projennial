@@ -29,6 +29,7 @@ const inspiration = require('../lib/inspiration');
 const harness = require('../lib/harness');
 const peerApi = require('./peer-api');
 const dshBridge = require('../lib/dshBridge');
+const taskArchive = require('../lib/taskArchive');
 const { newId, nowStr, fmtDate, todayStr, toInt, toBool, safeJson, trunc, normPath, daysBetween, relTime, mapLimit } = require('../lib/util');
 
 // ---------------- 默认设置（扁平键，与 docs/02-数据字典.md 一致）----------------
@@ -1257,6 +1258,7 @@ async function handle(req, res, app, urlObj) {
     // ============ 任务 ============
     if (pathname === '/api/tasks') {
       if (method === 'GET') {
+        await taskArchive.archiveStaleTasks(app.store);
         const rows = await app.store.read('tasks');
         const projects = await app.store.read('projects');
         const pmap = {};
@@ -1264,7 +1266,7 @@ async function handle(req, res, app, urlObj) {
         const today = todayStr();
         return ok(res, rows.map(t => Object.assign({}, t, {
           project_name: pmap[t.project_id] || '(未关联)',
-          overdue: t.status !== 'done' && t.due && t.due < today ? 1 : 0
+          overdue: t.status !== 'done' && t.status !== 'archived' && t.due && t.due < today ? 1 : 0
         })));
       }
       if (method === 'POST') {
@@ -1275,11 +1277,13 @@ async function handle(req, res, app, urlObj) {
         const row = Object.assign({
           id: '', type: 'requirement', priority: 'P1', status: 'todo',
           goal: '', acceptance: '', due: '', model_hint: '', complexity: 0,
-          dispatch_channel: '', run_count: 0, is_demo: 0, created_at: now, updated_at: now
-        }, b, { id: '' });
+          dispatch_channel: '', run_count: 0, is_demo: 0, completed_at: '', archived_at: '',
+          created_at: now, updated_at: now
+        }, taskArchive.normalizeNewTask(b, now), { id: '' });
         await app.store.append('tasks', [row]);
+        await taskArchive.archiveStaleTasks(app.store);
         const rows = await app.store.read('tasks');
-        return ok(res, rows[rows.length - 1]);
+        return ok(res, rows.find(t => t.id === row.id) || rows[rows.length - 1]);
       }
     }
 
@@ -1292,8 +1296,9 @@ async function handle(req, res, app, urlObj) {
 
       if (!sub && method === 'PUT') {
         const b = await readBody(req);
-        delete b.id; delete b.created_at;
-        await app.store.update('tasks', r => r.id === id, b);
+        const patch = taskArchive.normalizeTaskPatch(task, b, nowStr());
+        await app.store.update('tasks', r => r.id === id, patch);
+        await taskArchive.archiveStaleTasks(app.store);
         const rows2 = await app.store.read('tasks');
         return ok(res, rows2.find(t => t.id === id));
       }
@@ -1958,6 +1963,7 @@ async function handle(req, res, app, urlObj) {
 
     // ============ 总览 ============
     if (pathname === '/api/dashboard' && method === 'GET') {
+      await taskArchive.archiveStaleTasks(app.store);
       const projects = (await app.store.read('projects'));
       const tasks = await app.store.read('tasks');
       const commits = await app.store.read('commits');
@@ -1971,7 +1977,7 @@ async function handle(req, res, app, urlObj) {
 
       // 今天要处理
       const todayItems = tasks
-        .filter(t => t.status !== 'done' && t.due)
+        .filter(t => t.status !== 'done' && t.status !== 'archived' && t.due)
         .map(t => Object.assign({}, t, {
           project_name: pmap[t.project_id] || '(未关联)',
           overdue: t.due < today ? 1 : 0,
@@ -2004,7 +2010,7 @@ async function handle(req, res, app, urlObj) {
           projectCount: projects.length,
           activeTasks: tasks.filter(t => t.status === 'doing').length,
           todoTasks: tasks.filter(t => t.status === 'todo').length,
-          overdueTasks: tasks.filter(t => t.status !== 'done' && t.due && t.due < today).length,
+          overdueTasks: tasks.filter(t => t.status !== 'done' && t.status !== 'archived' && t.due && t.due < today).length,
           weekCommits,
           todayScans,
           totalCommits: commits.length

@@ -1258,6 +1258,76 @@ async function waitFor(fn, ms) {
 
     check('跟随系统主题无未处理异常', globalErrors.length === 0, globalErrors[0]);
   }
+  // ---------- 13. 已完成满 3 天自动按归档处理并默认隐藏 ----------
+  console.log('\n── 13. 已完成满 3 天自动归档：默认隐藏、可切换查看 ──');
+  {
+    globalErrors.length = 0;
+    const agoStr = (days) => {
+      const d = new Date(Date.now() - days * 86400000);
+      const p = n => String(n).padStart(2, '0');
+      return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+    };
+    const tasks = [
+      Object.assign({}, T1, { id: 'x1', title: '未归档缺陷', status: 'todo', type: 'bug', created_at: agoStr(1), updated_at: agoStr(1) }),
+      Object.assign({}, T1, { id: 'x2', title: '两天前完成缺陷', status: 'done', type: 'bug', completed_at: agoStr(2), created_at: agoStr(4), updated_at: agoStr(2) }),
+      Object.assign({}, T1, { id: 'x3', title: '四天前完成缺陷', status: 'done', type: 'bug', completed_at: agoStr(4), created_at: agoStr(6), updated_at: agoStr(4) }),
+      Object.assign({}, T1, { id: 'x4', title: '四天前完成需求', status: 'done', type: 'requirement', completed_at: agoStr(4), created_at: agoStr(6), updated_at: agoStr(4) }),
+      Object.assign({}, T1, { id: 'x5', title: '一天前完成需求', status: 'done', type: 'requirement', completed_at: agoStr(1), created_at: agoStr(3), updated_at: agoStr(1) }),
+      Object.assign({}, T1, { id: 'x6', title: '已归档缺陷', status: 'archived', type: 'bug', completed_at: agoStr(7), archived_at: agoStr(1), created_at: agoStr(9), updated_at: agoStr(1) })
+    ];
+    const route = (u) => {
+      if (u === '/api/tasks') return { data: { ok: true, data: tasks.map(x => Object.assign({}, x)) } };
+      if (u.startsWith('/api/notes')) return { data: { ok: true, data: [] } };
+      if (u.startsWith('/api/inspirations')) return { data: { ok: true, data: { records: [], ai: { available: true, label: 'DSH · mock', reason: '' } } } };
+      return defaultRoute(u);
+    };
+    const env = makeEnv({ search: '?view=inspiration', route, ls: { pm_hot_project: 'p1' } });
+    run(env);
+    await waitFor(() => {
+      const h = env.registry.get('view-inspiration');
+      return h && h.innerHTML.includes('项目归档') && h.innerHTML.includes('未归档缺陷');
+    }, 4000);
+    await sleep(60);
+    const insHtml = env.registry.get('view-inspiration').innerHTML;
+    check('默认列表保留未满 3 天的已完成任务', insHtml.includes('两天前完成缺陷'));
+    check('默认列表隐藏完成满 3 天的已完成任务（含前端兜底）与已归档任务',
+      !insHtml.includes('四天前完成缺陷') && !insHtml.includes('已归档缺陷'));
+    check('归档标签计数不含已归档 / 满 3 天任务',
+      /data-ins-tab="bug">Bug 追踪<span>2<\/span><\/button>/.test(insHtml)
+      && /data-ins-tab="todo">ToDo 执行<span>1<\/span><\/button>/.test(insHtml), insHtml.slice(0, 400));
+    check('「显示已归档」开关默认关闭并显示归档数量 3',
+      /id="insShowArchived"/.test(insHtml) && !/id="insShowArchived"[^>]*checked/.test(insHtml)
+      && insHtml.includes('显示已归档</span><span class="pill">3</span>'));
+    fire(env, 'change', { target: { id: 'insShowArchived', checked: true } });
+    await sleep(20);
+    const shownBug = env.registry.get('view-inspiration').innerHTML;
+    check('打开「显示已归档」后可见满 3 天与已归档任务',
+      shownBug.includes('四天前完成缺陷') && shownBug.includes('已归档缺陷'));
+    const todoTab = { getAttribute: () => 'todo' };
+    fire(env, 'click', { target: { closest: (sel) => (sel === '[data-ins-tab]' ? todoTab : null) }, preventDefault() {} });
+    await sleep(20);
+    const shownTodo = env.registry.get('view-inspiration').innerHTML;
+    check('ToDo 标签显示满 3 天任务与未满 3 天任务',
+      shownTodo.includes('四天前完成需求') && shownTodo.includes('一天前完成需求'));
+    fire(env, 'change', { target: { id: 'insShowArchived', checked: false } });
+    await sleep(20);
+    const hiddenTodo = env.registry.get('view-inspiration').innerHTML;
+    check('关闭开关后满 3 天任务再次隐藏、未满 3 天任务仍显示',
+      !hiddenTodo.includes('四天前完成需求') && hiddenTodo.includes('一天前完成需求'));
+
+    const envTasks = makeEnv({ search: '?view=tasks', route, ls: { pm_hot_project: 'p1' } });
+    run(envTasks);
+    await waitFor(() => {
+      const h = envTasks.registry.get('view-tasks');
+      return h && h.innerHTML.includes('未归档缺陷');
+    }, 4000);
+    await sleep(60);
+    const thtml = envTasks.registry.get('view-tasks').innerHTML;
+    check('任务看板默认隐藏满 3 天的已完成任务并排除计数',
+      !thtml.includes('四天前完成缺陷') && !thtml.includes('四天前完成需求')
+      && thtml.includes('两天前完成缺陷') && thtml.includes('一天前完成需求') && /共 3 个任务/.test(thtml), thtml.slice(0, 260));
+    check('自动归档默认隐藏流程无未处理异常', globalErrors.length === 0, globalErrors[0]);
+  }
   console.log('\n==============================================');
   console.log('通过 ' + pass + ' 项，失败 ' + fail + ' 项');
   if (failures.length) console.log('失败：\n  - ' + failures.join('\n  - '));

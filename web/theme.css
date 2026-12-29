@@ -1183,6 +1183,14 @@ html[lang="en"] .brand-about-en-slogan { display: none; }
 .insp-section-title { display: flex; align-items: center; gap: 7px; font-size: 15px; font-weight: 620; color: var(--text-1); }
 .insp-section-title svg { color: var(--accent); flex: 0 0 auto; }
 .insp-section-head .hint { margin-top: 4px; }
+.insp-archive-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.insp-show-archived {
+  display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px;
+  border-radius: 10px; background: var(--glass-bg); border: 1px solid var(--glass-brd);
+  color: var(--text-2); font-size: 12.5px; line-height: 1.4; white-space: nowrap; cursor: pointer; user-select: none;
+}
+.insp-show-archived input { accent-color: var(--accent); margin: 0; }
+.insp-show-archived .pill { font-size: 11px; padding: 1px 6px; }
 .insp-project-select { width: auto; min-width: 200px; max-width: 100%; padding: 8px 12px; font-size: 14px; }
 .insp-tabs {
   display: flex; gap: 4px; width: fit-content; max-width: 100%;
@@ -1237,6 +1245,7 @@ html[lang="en"] .brand-about-en-slogan { display: none; }
 .insp-status-doing { color: var(--info); border-color: color-mix(in srgb, var(--info) 38%, transparent); background: color-mix(in srgb, var(--info) 11%, transparent); }
 .insp-status-done { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 38%, transparent); background: color-mix(in srgb, var(--ok) 11%, transparent); }
 .insp-status-blocked { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 38%, transparent); background: color-mix(in srgb, var(--danger) 11%, transparent); }
+.insp-status-archived { color: var(--text-3); border-color: var(--glass-brd); background: color-mix(in srgb, var(--glass-brd) 45%, transparent); }
 
 .insp-history { margin-bottom: 20px; }
 .insp-history-item { padding: 0; margin-bottom: 10px; overflow: hidden; border-radius: 14px; }

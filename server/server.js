@@ -47,6 +47,7 @@ const memorysync = require('./lib/memorysync');
 const instance = require('./lib/instance');
 const { PeerLink } = require('./lib/peer/link');
 const api = require('./routes/api');
+const taskArchive = require('./lib/taskArchive');
 const { nowStr, toInt, fmtDate, mapLimit } = require('./lib/util');
 
 const VERSION = '2.0.1';
@@ -364,6 +365,11 @@ async function createServer(opts = {}) {
   if (seeded) log('已写入示例数据（4 个示例项目 + 5 条示例任务），可在设置页一键清空');
   const recovered = await api.recoverStaleInspirations(store);
   if (recovered) log(`已收尾 ${recovered} 条上次中断的灵感解析记录`);
+  const archivedTasks = await taskArchive.archiveStaleTasks(store).catch((e) => {
+    log(`自动归档过期任务失败：${String((e && e.message) || e)}`);
+    return 0;
+  });
+  if (archivedTasks) log(`已自动归档 ${archivedTasks} 条完成满 3 天的任务`);
 
   // 首次启动导入规则库种子（规则同步 v1.9）：正文以本机蓝本为准，蓝本缺失用内置兜底
   const ruleSeed = await rulesync.ensureSeeded(store, DATA_DIR);

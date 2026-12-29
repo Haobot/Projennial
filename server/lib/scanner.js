@@ -365,7 +365,7 @@ async function scanProject(project, ctx, trigger = 'manual') {
   // 4. 任务情况 → 健康度
   const tasks = (ctx.tasksOf ? ctx.tasksOf(project.id) : []) || [];
   const today = nowStr().slice(0, 10);
-  const overdueCount = tasks.filter(t => t.status !== 'done' && t.due && t.due < today).length;
+  const overdueCount = tasks.filter(t => t.status !== 'done' && t.status !== 'archived' && t.due && t.due < today).length;
   const blockedCount = tasks.filter(t => t.status === 'blocked').length;
 
   const health = calcHealth({

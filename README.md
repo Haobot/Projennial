@@ -289,6 +289,7 @@ localStorage。地址 `/pm/` 仍可直接访问。
 - 新增「灵感」页：在一个输入框里直接写 Bug 现象、功能想法、架构优化方向或零散备注；AI 自动判断归属项目与类别，**不用先选项目、不用手工拆条**。
 - 每条输入可拆成多个条目并跨项目：**Bug** 与 **ToDo** 自动写入现有 `tasks.csv`（Bug：`type=bug`；想法/重构：`type=requirement|refactor|research|other`；`status=todo`，带 AI 给出的优先级与验收标准），**备注** 写入新增 `project_notes.csv`。因此 Bug/ToDo 继续复用任务提示词、派发与夜间调度，不需要另学一套执行入口。
 - **DSH 插件内直接调用当前 DSH 默认模型**（`ctx.llm.stream` + `agentDefaultModel.currentSelection()`），不另配 API Key、不启动 Agent、不接触项目文件；切换 DSH 模型后下一次解析即生效。独立桌面 / 命令行版回退到设置里的 `api` / `cli` 派发通道，`manual` 会明确提示未配置。
+- 已完成的任务完成满 3 天后会自动变为「已归档」并从默认任务列表隐藏（未满 3 天仍正常显示）；灵感页项目归档提供「显示已归档」开关。
 - 页面按项目提供「Bug 追踪 / ToDo 执行 / 备注信息」三个归档标签；保留每次捕捉的原文、AI 总览、模型、归类理由与目标映射，失败的记录可重试。自动识别成功后，项目归档区自动切换到本次识别到的项目（跨多个项目时取条目最多的项目）；未识别到项目时保持当前 / 默认项目。最近一次激活的项目会记为「热点项目」并持久化（localStorage `pm_hot_project` + 服务端 `settings.hot_project_id`）：切换标签、隐藏浮窗重开、刷新或重启后，项目归档与目标队列 / 架构 / 分析的项目选择仍默认选中它；项目已删除时回退第 1 个可用项目。
 - 服务端严格校验 AI 输出：未知项目、非法类型、非 JSON 或调用失败都不产生半成品任务/备注；原文先落 `analyzing` 记录，失败也不丢。
 - 新表 `data/inspirations.csv`（捕捉记录）、`data/inspiration_items.csv`（归类与目标映射）、`data/project_notes.csv`（项目备注）；纳入删除项目级联与导出/导入。
