@@ -1213,6 +1213,19 @@ html[lang="en"] .brand-about-en-slogan { display: none; }
   color: var(--text-3); font-size: 11px; font-weight: 550; line-height: 1.45;
 }
 .insp-tab.active span { color: #fff; background: var(--accent); }
+.insp-bulkbar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin: -2px 0 12px; padding: 8px 10px; border-radius: 11px;
+  border: 1px solid var(--glass-brd); background: var(--glass-bg);
+}
+.insp-check-all, .insp-task-check { display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.insp-check-all { gap: 6px; font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
+.insp-check-all input, .insp-task-check input {
+  width: 16px; height: 16px; margin: 0; flex: 0 0 auto;
+  accent-color: var(--accent); cursor: pointer;
+}
+.insp-check-all input:disabled, .insp-task-check input:disabled { cursor: not-allowed; opacity: .55; }
+.insp-bulk-count { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .insp-archive-list { display: flex; flex-direction: column; gap: 10px; }
 
 .insp-card {
@@ -1227,6 +1240,21 @@ html[lang="en"] .brand-about-en-slogan { display: none; }
   background: var(--glass-bg-hover);
   border-color: color-mix(in srgb, var(--accent) 42%, var(--glass-brd));
   transform: translateY(-1px);
+}
+.insp-card-selectable { flex-direction: row; align-items: flex-start; gap: 10px; }
+.insp-card-selectable.is-selected {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--glass-brd));
+  background: color-mix(in srgb, var(--accent) 7%, var(--glass-bg));
+}
+.insp-task-check { flex: 0 0 auto; padding-top: 2px; }
+.insp-card-main {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px;
+  padding: 0; border: none; background: transparent; color: inherit;
+  font: inherit; text-align: left; cursor: pointer;
+}
+.insp-card-main:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent);
+  outline-offset: 3px; border-radius: 8px;
 }
 .insp-card-top { display: flex; align-items: flex-start; gap: 9px; width: 100%; }
 .insp-card-title { flex: 1; min-width: 0; font-size: 14.5px; font-weight: 600; line-height: 1.5; word-break: break-word; }

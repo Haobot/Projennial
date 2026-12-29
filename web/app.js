@@ -64,7 +64,9 @@
       hint: '',           // 下一次提交的归属项目（空 = 自动识别）
       submitting: false,
       openId: '',         // 展开的捕捉记录
-      showArchived: false // 项目归档是否显示已归档任务（默认隐藏）
+      showArchived: false, // 项目归档是否显示已归档任务（默认隐藏）
+      selected: [],       // 灵感归档区当前列表勾选的任务 id（批量标记用）
+      batchBusy: false    // 批量标记请求进行中
     },
     hotProjectId: '',     // 最近激活的热点项目：持久化到 localStorage pm_hot_project + settings.hot_project_id
     // 用户反馈（v2.1）：提交的使用建议草稿 + 本机反馈收件箱列表
@@ -1373,6 +1375,14 @@
     note: { label: '备注', icon: 'edit' }
   };
   const INSP_TASK_TYPE = { bug: '缺陷', requirement: '需求', refactor: '重构 / 架构', research: '调研', other: '其他' };
+  /** 灵感归档区当前项目 / 分类下可操作的任务（过滤规则与列表渲染一致：默认排除已归档任务） */
+  function inspTaskList(pid, tab) {
+    const includeArchived = !!(state.inspiration && state.inspiration.showArchived);
+    const base = (state.tasks || []).filter(t => t.project_id === pid && (includeArchived || !isTaskArchived(t)));
+    if (tab === 'bug') return base.filter(t => t.type === 'bug');
+    if (tab === 'todo') return base.filter(t => t.type !== 'bug');
+    return [];
+  }
 
   function renderInspiration() {
     const host = $('#view-inspiration');
@@ -1429,6 +1439,14 @@
     const todoTasks = visibleTasks.filter(t => t.type !== 'bug').slice().sort(newest);
     const projectNotes = (ins.notes || []).filter(n => n.project_id === pid).slice().sort(newest);
     const tab = ['bug', 'todo', 'note'].includes(ins.tab) ? ins.tab : 'bug';
+    const currentTasks = tab === 'bug' ? bugTasks : tab === 'todo' ? todoTasks : [];
+    const selSet = {};
+    (Array.isArray(ins.selected) ? ins.selected : []).forEach(id => { selSet[String(id)] = true; });
+    ins.selected = currentTasks.filter(t => selSet[String(t.id)]).map(t => String(t.id));
+    const selectedCount = ins.selected.length;
+    const allSelected = currentTasks.length > 0 && selectedCount === currentTasks.length;
+    const someSelected = selectedCount > 0 && !allSelected;
+    let insSomeSelected = false;
     const fromInsp = {};
     (ins.records || []).forEach(rec => (rec.items || []).forEach(it => {
       if (it.target_id) fromInsp[String(it.target_id)] = true;
@@ -1450,6 +1468,7 @@
     if (!projects.length || !project) {
       html += emptyState('还没有项目。先在「项目」页创建项目，AI 才能把灵感归档到 Bug、ToDo 与备注列表。');
     } else {
+      insSomeSelected = someSelected;
       const tabs = [
         ['bug', 'Bug 追踪', bugTasks.length],
         ['todo', 'ToDo 执行', todoTasks.length],
@@ -1458,10 +1477,28 @@
       html += '<div class="insp-tabs" role="tablist" aria-label="项目归档分类">' + tabs.map(x =>
         '<button type="button" role="tab" aria-selected="' + (tab === x[0]) + '" class="insp-tab' + (tab === x[0] ? ' active' : '') + '" data-ins-tab="' + x[0] + '">' +
         esc(x[1]) + '<span>' + x[2] + '</span></button>').join('') + '</div>';
+      if (tab !== 'note' && currentTasks.length) {
+        html += '<div class="insp-bulkbar" role="group" aria-label="批量操作">' +
+          '<label class="insp-check-all"><input type="checkbox" id="insSelectAll"' + (allSelected ? ' checked' : '') + (ins.batchBusy ? ' disabled' : '') + '><span>全选</span></label>' +
+          '<span class="insp-bulk-count">已选 ' + selectedCount + ' / ' + currentTasks.length + '</span>' +
+          (selectedCount
+            ? '<span class="spacer"></span>' +
+              '<button type="button" class="btn btn-sm" id="btnInsBatchDoing"' + (ins.batchBusy ? ' disabled' : '') + '>' + icon('play', 14) + ' 标记进行中</button>' +
+              '<button type="button" class="btn btn-sm" id="btnInsBatchDone"' + (ins.batchBusy ? ' disabled' : '') + '>' + icon('check', 14) + ' 标记完成</button>' +
+              '<button type="button" class="btn btn-sm" id="btnInsBatchClear"' + (ins.batchBusy ? ' disabled' : '') + '>取消选择</button>'
+            : '') +
+          '</div>';
+      }
 
       const taskCard = (t, isBug) => {
         const pr = ['P0', 'P1', 'P2'].includes(t.priority) ? t.priority : 'P2';
-        return '<button type="button" class="insp-card insp-card-task" data-open-task="' + esc(t.id) + '" title="打开任务执行面板">' +
+        const tid = String(t.id);
+        const checked = !!selSet[tid];
+        return '<div class="insp-card insp-card-task insp-card-selectable' + (checked ? ' is-selected' : '') + '">' +
+          '<label class="insp-task-check" title="选择此任务">' +
+          '<input type="checkbox" data-ins-check="' + esc(tid) + '"' + (checked ? ' checked' : '') + (ins.batchBusy ? ' disabled' : '') + ' aria-label="选择此任务">' +
+          '</label>' +
+          '<button type="button" class="insp-card-main" data-open-task="' + esc(t.id) + '" title="打开任务执行面板">' +
           '<div class="insp-card-top"><span class="insp-card-title">' + esc(t.title) + '</span><span class="spacer"></span>' +
           '<span class="pill pill-' + pr.toLowerCase() + '">' + esc(pr) + '</span></div>' +
           (t.goal ? '<div class="insp-card-detail clamp2">' + esc(t.goal) + '</div>' : '') +
@@ -1470,7 +1507,7 @@
           '<span class="pill">' + esc(isBug ? 'Bug' : (INSP_TASK_TYPE[t.type] || t.type || '任务')) + '</span>' +
           (fromInsp[String(t.id)] ? '<span class="pill pill-accent">来自灵感</span>' : '') +
           '<span class="spacer"></span><span class="muted">' + esc(relTime(t.created_at || '')) + '</span>' +
-          '</div></button>';
+          '</div></button></div>';
       };
 
       let listHtml = '';
@@ -1559,7 +1596,46 @@
     html += '</div>';
 
     host.innerHTML = html;
+    const insSelectAllBox = $('#insSelectAll');
+    if (insSelectAllBox) { try { insSelectAllBox.indeterminate = insSomeSelected; } catch (e) { } }
     reportDshHold();
+  }
+
+  /** 批量把所选任务标记为进行中 / 已完成：只改 status，其他字段与未选中任务保持不动 */
+  async function batchMarkInspiration(status) {
+    const ins = state.inspiration || {};
+    if (ins.batchBusy) return;
+    const targetStatus = status === 'doing' ? 'doing' : status === 'done' ? 'done' : '';
+    if (!targetStatus) return;
+    const pid = ins.projectId || '';
+    const tab = ins.tab === 'bug' || ins.tab === 'todo' ? ins.tab : '';
+    if (!pid || !tab) return toast('请先勾选要操作的任务', 'err');
+    const selMap = {};
+    (Array.isArray(ins.selected) ? ins.selected : []).forEach(id => { selMap[String(id)] = true; });
+    const targets = inspTaskList(pid, tab).filter(t => selMap[String(t.id)]);
+    if (!targets.length) return toast('请先勾选要操作的任务', 'err');
+    ins.batchBusy = true;
+    renderInspiration();
+    const failed = [];
+    let okCount = 0;
+    for (const t of targets) {
+      try {
+        await api('/api/tasks/' + encodeURIComponent(t.id), { method: 'PUT', body: { status: targetStatus } });
+        okCount++;
+      } catch (e) {
+        failed.push({ id: String(t.id), error: (e && e.message) || '未知错误' });
+      }
+    }
+    ins.batchBusy = false;
+    ins.selected = failed.map(x => x.id);
+    if (!failed.length) {
+      toast((targetStatus === 'doing' ? '已标记进行中 ' : '已标记完成 ') + okCount + ' 项', 'ok');
+    } else if (okCount > 0) {
+      toast('已标记 ' + okCount + ' 项，' + failed.length + ' 项失败：' + failed[0].error, 'err');
+    } else {
+      toast('标记失败：' + failed[0].error, 'err');
+    }
+    await refreshAll('inspiration');
   }
 
   /**
@@ -5448,8 +5524,11 @@
       if (el('#btnFbSubmit')) { submitFeedback(); return; }
       // 灵感捕捉：提交 / 分类切换 / 重试 / 打开任务 / 删除备注
       if (el('#btnInsSubmit')) { submitInspiration(); return; }
+      if (el('#btnInsBatchClear')) { state.inspiration.selected = []; renderInspiration(); return; }
+      if (el('#btnInsBatchDoing')) { batchMarkInspiration('doing'); return; }
+      if (el('#btnInsBatchDone')) { batchMarkInspiration('done'); return; }
       const insTab = el('[data-ins-tab]');
-      if (insTab) { state.inspiration.tab = insTab.getAttribute('data-ins-tab'); renderInspiration(); return; }
+      if (insTab) { state.inspiration.tab = insTab.getAttribute('data-ins-tab'); state.inspiration.selected = []; renderInspiration(); return; }
       const insRetry = el('[data-ins-retry]');
       if (insRetry) { retryInspiration(insRetry.getAttribute('data-ins-retry'), insRetry); return; }
       const insGo = el('[data-ins-gotask]');
@@ -5752,8 +5831,30 @@
         state.analysis.prompt = '';
         refreshAll('analysis');
       }
+      const insCheckId = e.target && e.target.getAttribute ? e.target.getAttribute('data-ins-check') : null;
+      if (insCheckId) {
+        if (!state.inspiration.batchBusy) {
+          const tid = String(insCheckId);
+          const list = Array.isArray(state.inspiration.selected) ? state.inspiration.selected.slice() : [];
+          const idx = list.indexOf(tid);
+          if (e.target.checked && idx < 0) list.push(tid);
+          if (!e.target.checked && idx >= 0) list.splice(idx, 1);
+          state.inspiration.selected = list;
+          renderInspiration();
+        }
+        return;
+      }
+      if (id === 'insSelectAll') {
+        if (!state.inspiration.batchBusy) {
+          state.inspiration.selected = e.target.checked
+            ? inspTaskList(state.inspiration.projectId || '', state.inspiration.tab).map(t => String(t.id))
+            : [];
+          renderInspiration();
+        }
+        return;
+      }
       if (id === 'insHint') state.inspiration.hint = e.target.value;
-      if (id === 'insProject') { state.inspiration.projectId = e.target.value; rememberHotProject(e.target.value); renderInspiration(); }
+      if (id === 'insProject') { state.inspiration.projectId = e.target.value; state.inspiration.selected = []; rememberHotProject(e.target.value); renderInspiration(); }
       if (id === 'insShowArchived') { state.inspiration.showArchived = !!e.target.checked; renderInspiration(); }
     });
 

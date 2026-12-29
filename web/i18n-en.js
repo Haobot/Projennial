@@ -129,6 +129,17 @@
     '显示已归档': 'Show archived',
     '已完成满 3 天的任务会自动归档并默认隐藏': 'Tasks completed 3 days ago are archived automatically and hidden by default'
   });
+  // 灵感页归档区多选 / 批量标记
+  Object.assign(EN, {
+    '选择此任务': 'Select this task',
+    '取消选择': 'Clear selection',
+    '已选': 'Selected',
+    '批量操作': 'Batch actions',
+    '请先勾选要操作的任务': 'Select tasks first',
+    '已标记': 'Marked',
+    '项失败：': 'items failed: ',
+    '标记失败：': 'Mark failed: '
+  });
   var api = { detectSystemLang: detectSystemLang, resolveLang: resolveLang, translate: translate, EN: EN };
   if (root) { root.PM_I18N_EN = EN; root.PM_I18N = api; }
   if (typeof module === 'object' && module.exports) module.exports = api;

@@ -1328,6 +1328,113 @@ async function waitFor(fn, ms) {
       && thtml.includes('两天前完成缺陷') && thtml.includes('一天前完成需求') && /共 3 个任务/.test(thtml), thtml.slice(0, 260));
     check('自动归档默认隐藏流程无未处理异常', globalErrors.length === 0, globalErrors[0]);
   }
+
+  console.log('\n── 13b. 灵感页项目归档区多选与批量标记 ──');
+  {
+    globalErrors.length = 0;
+    const mkTask = (id, title, type, status, projectId) => Object.assign({}, T1, {
+      id, title, type, status, project_id: projectId || 'p1',
+      created_at: '2026-10-1' + (id.slice(-1) || '0') + ' 00:00:00', updated_at: '2026-10-12 00:00:00'
+    });
+    let tasks = [
+      mkTask('b1', '缺陷甲', 'bug', 'todo'),
+      mkTask('b2', '缺陷乙', 'bug', 'todo'),
+      mkTask('r1', '需求甲', 'requirement', 'todo'),
+      mkTask('a1', '归档缺陷', 'bug', 'archived'),
+      mkTask('p9', '他项缺陷', 'bug', 'todo', 'p2'),
+      mkTask('r9', '他项需求', 'requirement', 'todo', 'p2')
+    ];
+    const notes = [
+      { id: 'n1', project_id: 'p1', title: '备忘甲', content: '备注内容', created_at: '2026-10-12 00:00:00' },
+      { id: 'n2', project_id: 'p2', title: '备忘乙', content: '另一条备注', created_at: '2026-10-12 00:00:00' }
+    ];
+    const putLog = [];
+    const cleanSettings = Object.assign({}, SETTINGS, { hot_project_id: '' });
+    const route = (u, init) => {
+      if (u.startsWith('/api/bootstrap')) return { data: { ok: true, data: { version: '2.0.1', settings: cleanSettings, counts: {}, hasProjects: true, themes: [{ id: 'oled', name: '纯黑', dark: true }], cap: { pickFolder: { supported: false } } } } };
+      if (u === '/api/tasks') return { data: { ok: true, data: tasks.map(x => Object.assign({}, x)) } };
+      if (u.startsWith('/api/tasks/') && init && init.method === 'PUT') {
+        const id = decodeURIComponent(u.slice('/api/tasks/'.length));
+        const body = JSON.parse(init.body || '{}');
+        putLog.push({ id, body });
+        const row = tasks.find(x => x.id === id);
+        if (row) Object.assign(row, body, { updated_at: '2026-12-29 11:40:00' });
+        return { data: { ok: true, data: row ? Object.assign({}, row) : null } };
+      }
+      if (u.startsWith('/api/inspirations')) return { data: { ok: true, data: { records: [], ai: { available: true, channel: 'dsh', provider: 'mock', model: 'm', label: 'DSH · mock', reason: '' } } } };
+      if (u.startsWith('/api/notes')) return { data: { ok: true, data: notes } };
+      return defaultRoute(u, init);
+    };
+    const env = makeEnv({ search: '?view=inspiration', route, ls: { pm_hot_project: 'p1' } });
+    run(env);
+    await waitFor(() => env.registry.get('insProject') && env.registry.get('view-inspiration').innerHTML.includes('缺陷甲'), 4000);
+    await sleep(60);
+    const insHtml = () => (env.registry.get('view-inspiration') || {}).innerHTML || '';
+    check('任务卡片带独立复选框且不嵌套在打开任务的按钮里',
+      /<label class="insp-task-check" title="选择此任务"><input type="checkbox" data-ins-check="b1"[^>]*><\/label><button type="button" class="insp-card-main" data-open-task="b1"/.test(insHtml()),
+      insHtml().slice(0, 400));
+    check('复选框只出现在当前分类的未归档任务上',
+      insHtml().includes('data-ins-check="b1"') && insHtml().includes('data-ins-check="b2"')
+      && !insHtml().includes('data-ins-check="r1"') && !insHtml().includes('data-ins-check="a1"') && !insHtml().includes('data-ins-check="p9"'));
+    check('默认未选中：显示全选与计数，不显示批量操作按钮',
+      insHtml().includes('id="insSelectAll"') && insHtml().includes('全选') && insHtml().includes('已选 0 / 2')
+      && !insHtml().includes('btnInsBatchDoing') && !insHtml().includes('btnInsBatchDone') && !insHtml().includes('btnInsBatchClear'));
+
+    fire(env, 'change', { target: { getAttribute: (k) => (k === 'data-ins-check' ? 'b1' : null), checked: true } });
+    check('单选后计数与批量入口出现，选中卡片高亮',
+      insHtml().includes('已选 1 / 2') && insHtml().includes('btnInsBatchDoing') && insHtml().includes('btnInsBatchDone')
+      && insHtml().includes('id="btnInsBatchClear"') && insHtml().includes('data-ins-check="b1" checked')
+      && !insHtml().includes('data-ins-check="b2" checked') && insHtml().includes('is-selected'), insHtml().slice(-500));
+    check('部分选中时全选复选框为半选态', env.registry.get('insSelectAll').indeterminate === true);
+
+    fire(env, 'change', { target: { id: 'insSelectAll', checked: true } });
+    check('一键全选选中当前列表全部任务',
+      insHtml().includes('已选 2 / 2') && insHtml().includes('data-ins-check="b1" checked') && insHtml().includes('data-ins-check="b2" checked')
+      && insHtml().includes('id="insSelectAll" checked') && !insHtml().includes('data-ins-check="p9"')
+      && env.registry.get('insSelectAll').indeterminate === false);
+
+    fire(env, 'change', { target: { id: 'insSelectAll', checked: false } });
+    check('再次点击全选复选框一键取消全选',
+      insHtml().includes('已选 0 / 2') && !insHtml().includes('btnInsBatchDoing') && !insHtml().includes('is-selected'));
+
+    fire(env, 'change', { target: { getAttribute: (k) => (k === 'data-ins-check' ? 'b1' : null), checked: true } });
+    fire(env, 'click', { target: { closest: (sel) => (sel === '#btnInsBatchClear' ? { disabled: false, dataset: {}, getAttribute: () => null } : null) }, preventDefault() {} });
+    check('「取消选择」清空选择并收起批量操作入口', insHtml().includes('已选 0 / 2') && !insHtml().includes('btnInsBatchDoing'));
+
+    fire(env, 'change', { target: { id: 'insSelectAll', checked: true } });
+    const doneTarget = { closest: (sel) => (sel === '#btnInsBatchDone' ? { disabled: false, dataset: {}, getAttribute: () => null } : null) };
+    fire(env, 'click', { target: doneTarget, preventDefault() {} });
+    await waitFor(() => putLog.length === 2 && tasks.find(t => t.id === 'b1').status === 'done' && tasks.find(t => t.id === 'b2').status === 'done', 4000);
+    await sleep(120);
+    check('批量标记完成只更新所选任务，未选中项不受影响',
+      tasks.find(t => t.id === 'b1').status === 'done' && tasks.find(t => t.id === 'b2').status === 'done'
+      && tasks.find(t => t.id === 'r1').status === 'todo' && tasks.find(t => t.id === 'a1').status === 'archived'
+      && tasks.find(t => t.id === 'p9').status === 'todo' && tasks.find(t => t.id === 'r9').status === 'todo', JSON.stringify(tasks));
+    check('批量请求仅提交 status=done', putLog.length === 2 && putLog.every(x => JSON.stringify(x.body) === '{"status":"done"}'), JSON.stringify(putLog));
+    check('批量完成后列表刷新为已完成并清空选择',
+      insHtml().includes('已选 0 / 2') && !insHtml().includes('btnInsBatchDone') && (insHtml().match(/已完成/g) || []).length >= 2, insHtml().slice(-400));
+
+    fire(env, 'click', { target: { closest: (sel) => (sel === '[data-ins-tab]' ? { getAttribute: () => 'todo' } : null) }, preventDefault() {} });
+    check('切到 ToDo 分类只出现该分类未归档任务的复选框',
+      insHtml().includes('data-ins-check="r1"') && !insHtml().includes('data-ins-check="b1"') && !insHtml().includes('data-ins-check="r9"'));
+    fire(env, 'change', { target: { getAttribute: (k) => (k === 'data-ins-check' ? 'r1' : null), checked: true } });
+    putLog.length = 0;
+    const doingTarget = { closest: (sel) => (sel === '#btnInsBatchDoing' ? { disabled: false, dataset: {}, getAttribute: () => null } : null) };
+    fire(env, 'click', { target: doingTarget, preventDefault() {} });
+    await waitFor(() => putLog.length === 1 && tasks.find(t => t.id === 'r1').status === 'doing', 4000);
+    await sleep(100);
+    check('批量标记进行中只更新所选 ToDo', tasks.find(t => t.id === 'r1').status === 'doing' && tasks.find(t => t.id === 'b1').status === 'done' && tasks.find(t => t.id === 'p9').status === 'todo');
+    check('批量标记进行中请求仅提交 status=doing', putLog.length === 1 && putLog[0].id === 'r1' && JSON.stringify(putLog[0].body) === '{"status":"doing"}', JSON.stringify(putLog));
+    check('批量标记进行中后列表显示进行中并清空选择', insHtml().includes('已选 0 / 1') && insHtml().includes('进行中') && !insHtml().includes('btnInsBatchDoing'));
+
+    fire(env, 'change', { target: { id: 'insProject', value: 'p2' } });
+    check('切换项目清空原项目选择并只显示新项目任务', insHtml().includes('他项需求') && !insHtml().includes('他项缺陷') && insHtml().includes('已选 0 / 1') && !insHtml().includes('缺陷乙'));
+
+    fire(env, 'click', { target: { closest: (sel) => (sel === '[data-ins-tab]' ? { getAttribute: () => 'note' } : null) }, preventDefault() {} });
+    check('备注分类不渲染任务复选框与批量栏', insHtml().includes('备忘乙') && !insHtml().includes('data-ins-check=') && !insHtml().includes('insp-bulkbar'));
+    check('归档区多选与批量标记无未处理异常', globalErrors.length === 0, globalErrors[0]);
+  }
+
   console.log('\n==============================================');
   console.log('通过 ' + pass + ' 项，失败 ' + fail + ' 项');
   if (failures.length) console.log('失败：\n  - ' + failures.join('\n  - '));
