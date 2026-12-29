@@ -136,6 +136,9 @@ const SCHEMA = {
   ],
   // 用户反馈（v2.1）：插件 / 网页端提交的使用建议，匿名、只存正文与来源
   feedback: ['id', 'content', 'source', 'created_at'],
+  // 团队权限：角色权限矩阵 + 成员账号（仅存 scrypt 哈希，不存明文密码）
+  roles: ['id', 'name', 'description', 'builtin', 'permissions', 'created_at', 'updated_at'],
+  users: ['id', 'username', 'name', 'password_hash', 'password_salt', 'role_id', 'permissions_override', 'active', 'created_at', 'updated_at'],
   // 甘特图里程碑与问题（v2.2）：时间轴任务复用 tasks.csv，本表存里程碑与当前遇到的问题
   gantt_items: [
     'id', 'project_id', 'kind', 'title', 'detail', 'start_date', 'end_date',
@@ -169,6 +172,8 @@ const TABLE_FILE = {
   meeting_items: 'meeting_items.csv',
   meeting_changes: 'meeting_changes.csv',
   feedback: 'feedback.csv',
+  roles: 'roles.csv',
+  users: 'users.csv',
   gantt_items: 'gantt_items.csv',
   settings: 'settings.csv'
 };

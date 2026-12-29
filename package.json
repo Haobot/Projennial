@@ -14,6 +14,7 @@
     "test:dsh-plugin": "node tests/dsh-plugin-smoke.js",
     "test:host-plugins": "node tests/host-plugins-smoke.js",
     "test:i18n": "node tests/i18n-unit.js",
+    "test:permissions": "node tests/permissions-test.js",
     "test:web": "node tests/web-smoke.js",
     "test:memory": "node tests/memory-smoke.js",
     "test:inspiration": "node tests/inspiration-unit.js",

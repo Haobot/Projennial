@@ -1907,3 +1907,46 @@ html[lang="en"] .brand-about-en-slogan { display: none; }
   .gantt-side-actions .pill { display: none; }
   .plan-project-select { min-width: 140px; }
 }
+
+/* ===== 团队与权限（角色 / 成员 / 登录）===== */
+.sidebar-user { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 9px; border-radius: 999px; border: 1px solid var(--stroke); background: var(--surface-2); color: var(--text-2); font-size: 11.5px; cursor: pointer; }
+.sidebar-user:hover { color: var(--text-1); border-color: var(--accent); }
+.auth-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); display: inline-block; flex: 0 0 auto; }
+.auth-name { max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.auth-role { opacity: .72; white-space: nowrap; }
+.team-identity { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; margin: 10px 0; border: 1px solid var(--stroke); border-radius: 12px; background: var(--surface-2); }
+.team-identity-name { font-weight: 600; font-size: 13.5px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.team-block { margin-top: 14px; }
+.team-block-title { font-weight: 600; font-size: 13px; }
+.team-role-card, .team-user-row { border: 1px solid var(--stroke); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; background: var(--surface-2); }
+.team-role-head, .team-user-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.team-perm-summary { margin-top: 6px; font-size: 12px; color: var(--text-2); line-height: 1.6; word-break: break-word; }
+.pill-accent { color: var(--accent); border-color: var(--accent); }
+.pill-danger { color: var(--danger); border-color: var(--danger); }
+.perm-matrix { border: 1px solid var(--stroke); border-radius: 12px; overflow: hidden; margin: 6px 0 8px; }
+.perm-row { display: grid; grid-template-columns: 1fr 88px 88px; gap: 8px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--stroke); font-size: 12.5px; }
+.perm-row:first-child { border-top: none; }
+.perm-head { background: var(--surface-2); font-weight: 600; color: var(--text-2); font-size: 12px; }
+.perm-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.perm-name .muted { font-size: 11.5px; }
+.perm-cell { display: flex; align-items: center; gap: 5px; justify-content: center; cursor: pointer; font-size: 12.5px; }
+.perm-cell input { accent-color: var(--accent); }
+#teamUserPermWrap.hide { display: none; }
+.perm-hidden { display: none !important; }
+@media (max-width: 640px) { .perm-row { grid-template-columns: 1fr 64px 64px; padding: 8px; gap: 4px; } }
+
+/* ===== 只读权限：隐藏对应范围的修改入口（服务端仍逐接口校验 403）===== */
+body.perm-ro-projects #btnNewProject, body.perm-ro-projects #btnNewProject2, body.perm-ro-projects #btnScanAll, body.perm-ro-projects #btnScanAll2, body.perm-ro-projects #btnScanNow, body.perm-ro-projects [data-scan], body.perm-ro-projects [data-edit], body.perm-ro-projects [data-del], body.perm-ro-projects [data-discover] { display: none !important; }
+body.perm-ro-tasks #btnNewTask, body.perm-ro-tasks #btnNewTask2, body.perm-ro-tasks #btnQueueAdd, body.perm-ro-tasks #btnQueueEval, body.perm-ro-tasks #btnQueueEval2, body.perm-ro-tasks [data-qact], body.perm-ro-tasks [data-archive-task], body.perm-ro-tasks #btnEditTask, body.perm-ro-tasks #btnMarkDone, body.perm-ro-tasks #btnMarkDoing, body.perm-ro-tasks #btnRestoreTask, body.perm-ro-tasks #btnArchiveTask, body.perm-ro-tasks #btnDispatch, body.perm-ro-tasks #btnWriteBack, body.perm-ro-tasks #btnWriteBack2 { display: none !important; }
+body.perm-ro-inspiration #btnInsSubmit, body.perm-ro-inspiration [data-ins-delnote], body.perm-ro-inspiration [data-ins-retry] { display: none !important; }
+body.perm-ro-analysis #btnArchRun, body.perm-ro-analysis #btnAnRun { display: none !important; }
+body.perm-ro-rules #btnRuleNew, body.perm-ro-rules #btnRulesSync, body.perm-ro-rules #btnRulesImportAll, body.perm-ro-rules [data-rule-edit], body.perm-ro-rules [data-rule-del], body.perm-ro-rules [data-rule-import], body.perm-ro-rules [data-rulesync], body.perm-ro-rules [data-rtarget-sync] { display: none !important; }
+body.perm-ro-memory #btnMemNew, body.perm-ro-memory #btnMemScan, body.perm-ro-memory #btnMemImportRules, body.perm-ro-memory [data-mem-sug-accept], body.perm-ro-memory [data-mem-sug-ignore], body.perm-ro-memory [data-mem-sug-restore], body.perm-ro-memory [data-mem-adopt-sug], body.perm-ro-memory #btnAdoptScanItem, body.perm-ro-memory #memSave, body.perm-ro-memory #memDelete, body.perm-ro-memory #memRemoveDispatch, body.perm-ro-memory #syncConfirm { display: none !important; }
+body.perm-ro-peer #btnPeerEnable, body.perm-ro-peer #btnPeerPairStart, body.perm-ro-peer #btnPeerJoin, body.perm-ro-peer [data-peer-sync], body.perm-ro-peer [data-peer-revoke], body.perm-ro-peer [data-peer-pair-cancel], body.perm-ro-peer #btnPeerReplySubmit { display: none !important; }
+body.perm-ro-feedback #btnFbSubmit { display: none !important; }
+body.perm-ro-settings #btnSaveScan, body.perm-ro-settings #btnSaveNight, body.perm-ro-settings #btnNightRun2, body.perm-ro-settings #btnSaveDispatch, body.perm-ro-settings #btnSavePrompts, body.perm-ro-settings #btnImport, body.perm-ro-settings #btnClearDemo, body.perm-ro-settings #btnOpenData, body.perm-ro-settings [data-harness-use] { display: none !important; }
+
+/* 工作台 / 甘特图 / 会议纪要等任务范围入口在只读时隐藏 */
+body.perm-ro-tasks #btnWorkTeams, body.perm-ro-tasks #btnWorkTeamsEmpty, body.perm-ro-tasks [data-work-status], body.perm-ro-tasks [data-work-next], body.perm-ro-tasks [data-work-newtask], body.perm-ro-tasks #btnProjectTeams, body.perm-ro-tasks #btnProjectTeamsEmpty, body.perm-ro-tasks [data-group-run], body.perm-ro-tasks [data-group-edit], body.perm-ro-tasks [data-group-add-project], body.perm-ro-tasks [data-tm-edit], body.perm-ro-tasks [data-tm-del], body.perm-ro-tasks [data-tm-group-add], body.perm-ro-tasks [data-tm-group-edit], body.perm-ro-tasks [data-tm-group-del], body.perm-ro-tasks [data-tm-assign-team], body.perm-ro-tasks [data-tm-assign-group], body.perm-ro-tasks #btnGanttAdd, body.perm-ro-tasks #btnGanttSave, body.perm-ro-tasks [data-gantt-edit], body.perm-ro-tasks [data-gantt-del], body.perm-ro-tasks #btnMeetImport, body.perm-ro-tasks #btnMeetSubmit, body.perm-ro-tasks [data-meet-retry], body.perm-ro-tasks [data-meet-apply] { display: none !important; }
+body.perm-ro-inspiration #btnInsBatchDoing, body.perm-ro-inspiration #btnInsBatchDone { display: none !important; }
+body.perm-ro-peer #btnPeerComposeSend { display: none !important; }

@@ -41,6 +41,9 @@ data/feature_queue.csv
 data/analyses.csv
 data/rules.csv
 data/rule_syncs.csv
+# 团队权限：角色与成员账号（含 scrypt 哈希，运行期数据，不入库）
+data/roles.csv
+data/users.csv
 # 规则同步（v1.9）：data/rules/ 是本机蓝本的副本、data/rules-backups/ 是全局工具文件的快照，均不入库
 data/rules/
 data/rules-backups/

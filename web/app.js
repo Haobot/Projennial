@@ -110,8 +110,337 @@
     },
     loading: false,
     online: true,
+    auth: null,         // 当前身份与权限（bootstrap 下发；空表示旧接口 / 测试桩，按全权限兼容）
+    team: null,         // 团队角色与成员（设置页「团队与权限」）
+    teamError: '',
     update: { current: '', latest: '', available: false, downloadUrl: '' }
   };
+
+  // ---------------- 团队权限与身份（角色 / 成员 / 登录）----------------
+  // 视图 → 权限范围：同一个范围可能覆盖多个视图（提交归入项目；队列归入任务；架构与分析合并）
+  const VIEW_PERM = { dashboard: 'dashboard', consult: 'projects', work: 'tasks', projects: 'projects', commits: 'projects', tasks: 'tasks', inspiration: 'inspiration', gantt: 'tasks', queue: 'tasks', architecture: 'analysis', analysis: 'analysis', rules: 'rules', memory: 'memory', peer: 'peer', feedback: 'feedback', settings: 'settings' };
+
+  /** 当前身份是否拥有某范围的查看 / 修改权限；尚未拿到 auth（旧服务 / 测试桩）时按全权限兼容 */
+  function can(resource, action) {
+    const a = state.auth;
+    if (!a || !a.permissions) return true;
+    const p = a.permissions[resource];
+    if (!p) return false;
+    if (action === 'edit') return !!p.edit;
+    return !!(p.view || p.edit);
+  }
+  function viewAllowed(v) {
+    if (v === 'settings') return can('settings', 'view') || can('team', 'view');
+    const key = VIEW_PERM[v];
+    return key ? can(key, 'view') : true;
+  }
+  function firstAllowedView() {
+    const order = state.navOrder && state.navOrder.length ? state.navOrder : DEFAULT_NAV_ORDER;
+    for (let i = 0; i < order.length; i++) if (viewAllowed(order[i])) return order[i];
+    return '';
+  }
+  function permSummaryText(perms, catalog) {
+    const list = (catalog || []).map(function (item) {
+      const p = perms && perms[item.key];
+      if (!p || (!p.view && !p.edit)) return '';
+      return item.label + (p.edit ? '（改）' : '（看）');
+    }).filter(Boolean);
+    return list.length ? list.join('、') : '无任何权限';
+  }
+  function renderPermissionDenied(v) {
+    const host = $('#view-' + (v || state.view));
+    if (!host) return;
+    const who = (state.auth && state.auth.user && state.auth.user.name) || '';
+    host.innerHTML = '<div class="glass card" style="padding:24px">' +
+      '<div class="row" style="color:var(--warn)">' + icon('alert', 20) + '<b>无权查看该内容</b></div>' +
+      '<div class="muted mt8">' + esc(who ? '当前账号「' + who + '」' : '当前身份') + '没有该模块的查看权限，请联系项目管理者在「设置 → 团队与权限」中授权。</div></div>';
+  }
+  function renderAuthChip() {
+    const btn = $('#btnAuthAction');
+    if (!btn) return;
+    const a = state.auth;
+    if (!a) { try { btn.classList.add('hide'); } catch (e) { } return; }
+    const u = a.user || {};
+    try { btn.classList.remove('hide'); } catch (e) { }
+    const role = a.builtin ? '本机管理者' : (u.role_name || '成员');
+    btn.innerHTML = '<span class="auth-dot"></span><span class="auth-name">' + esc(u.name || '本地管理者') + '</span><span class="auth-role">' + esc(role) + '</span>';
+    btn.setAttribute('title', a.builtin ? '本机管理者（点击登录团队成员账号）' : '点击退出登录 / 切换账号');
+  }
+  function applyPermissionUi() {
+    const authed = !!(state.auth && state.auth.permissions);
+    $$('.nav-item[data-view], .tab-item[data-view]').forEach(function (node) {
+      const allowed = !authed || viewAllowed(node.dataset ? node.dataset.view : node.getAttribute('data-view'));
+      try { node.style.display = allowed ? '' : 'none'; } catch (e) { }
+      try { node.classList.toggle('perm-hidden', !allowed); } catch (e) { }
+    });
+    renderAuthChip();
+    try {
+      if (document.body) {
+        const permKeys = ['dashboard', 'projects', 'tasks', 'inspiration', 'analysis', 'rules', 'memory', 'peer', 'feedback', 'settings', 'team'];
+        for (let i = 0; i < permKeys.length; i++) {
+          const k = permKeys[i];
+          document.body.classList.toggle('perm-ro-' + k, authed && !can(k, 'edit'));
+        }
+      }
+    } catch (e) { }
+    if (authed && state.view && !viewAllowed(state.view)) {
+      const fb = firstAllowedView();
+      if (fb) state.view = fb;
+    }
+  }
+
+  let loginPromise = null;
+  function requestLogin(message) {
+    if (loginPromise) return loginPromise;
+    loginPromise = new Promise(function (resolve) { openLoginModal(message, resolve); })
+      .then(function (v) { loginPromise = null; return v; }, function (e) { loginPromise = null; throw e; });
+    return loginPromise;
+  }
+  function openLoginModal(message, done) {
+    const host = $('#modalHost');
+    if (!host) { if (typeof done === 'function') done(false); return; }
+    host.innerHTML = '<div class="scrim" id="loginScrim"><div class="modal auth-modal" style="max-width:420px">' +
+      '<div class="modal-head"><span class="modal-title">登录团队成员账号</span></div>' +
+      '<div class="muted" style="line-height:1.7;margin-bottom:10px">' + esc(message || '输入项目管理者为你创建的成员用户名与密码，登录后按你的角色权限查看与修改内容。') + '</div>' +
+      '<div class="field"><label class="field-label" for="loginUser">用户名</label><input class="input" id="loginUser" autocomplete="username" placeholder="例如 alice"></div>' +
+      '<div class="field"><label class="field-label" for="loginPass">密码</label><input class="input" id="loginPass" type="password" autocomplete="current-password" placeholder="请输入密码"></div>' +
+      '<div class="fb-error hide" id="loginError" role="alert"></div>' +
+      '<div class="modal-foot"><button class="btn" id="loginCancel" type="button">取消</button>' +
+      '<button class="btn btn-primary" id="loginSubmit" type="button">登录</button></div></div></div>';
+    const finish = function (ok) {
+      const mh = $('#modalHost'); if (mh) mh.innerHTML = '';
+      if (typeof done === 'function') { done(!!ok); return; }
+      if (ok) { try { location.reload(); } catch (e) { } }
+    };
+    const scrim = $('#loginScrim'); if (scrim) scrim.onclick = function (e) { if (e.target && e.target.id === 'loginScrim') finish(false); };
+    const cancel = $('#loginCancel'); if (cancel) cancel.onclick = function () { finish(false); };
+    const submit = async function () {
+      const u = (($('#loginUser') && $('#loginUser').value) || '').trim();
+      const p = (($('#loginPass') && $('#loginPass').value) || '');
+      const errEl = $('#loginError');
+      if (!u || !p) { if (errEl) { errEl.textContent = '请输入用户名和密码'; errEl.classList.remove('hide'); } return; }
+      const btn = $('#loginSubmit'); if (btn) btn.disabled = true;
+      try {
+        const res = await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: u, password: p }) });
+        const j = await res.json().catch(function () { return { ok: false, error: '响应解析失败' }; });
+        if (!j.ok) throw new Error(j.error || '登录失败');
+        const name = (j.data && j.data.user && j.data.user.name) || u;
+        toast('已登录：' + name, 'ok');
+        finish(true);
+      } catch (e) {
+        if (btn) btn.disabled = false;
+        if (errEl) { errEl.textContent = e.message || '登录失败'; errEl.classList.remove('hide'); }
+      }
+    };
+    const sb = $('#loginSubmit'); if (sb) sb.onclick = submit;
+    const pass = $('#loginPass'); if (pass) pass.onkeydown = function (e) { if (e.key === 'Enter') submit(); };
+  }
+  async function logoutCurrent() {
+    try { await api('/api/auth/logout', { method: 'POST', body: {} }); } catch (e) { }
+    try { location.reload(); } catch (e) { }
+  }
+
+  function permMatrixHtml(perms, catalog, disabled) {
+    let h = '<div class="perm-matrix"><div class="perm-row perm-head"><span>权限范围</span><span>查看</span><span>修改</span></div>';
+    (catalog || []).forEach(function (item) {
+      const p = (perms && perms[item.key]) || { view: false, edit: false };
+      const dis = disabled ? ' disabled' : '';
+      h += '<div class="perm-row"><div class="perm-name"><b>' + esc(item.label) + '</b><span class="muted">' + esc(item.description || '') + '</span></div>' +
+        '<label class="perm-cell"><input type="checkbox" data-perm-key="' + esc(item.key) + '" data-perm-action="view"' + ((p.view || p.edit) ? ' checked' : '') + dis + '> 查看</label>' +
+        '<label class="perm-cell"><input type="checkbox" data-perm-key="' + esc(item.key) + '" data-perm-action="edit"' + (p.edit ? ' checked' : '') + (item.edit ? '' : ' disabled') + dis + '> 修改</label></div>';
+    });
+    h += '</div>';
+    return h;
+  }
+  function bindPermMatrix(root) {
+    const boxes = root.querySelectorAll('input[data-perm-key]');
+    for (let i = 0; i < boxes.length; i++) {
+      boxes[i].onchange = function (ev) {
+        const box = ev.target;
+        const key = box.getAttribute('data-perm-key');
+        const action = box.getAttribute('data-perm-action');
+        const vb = root.querySelector('input[data-perm-key="' + key + '"][data-perm-action="view"]');
+        const eb = root.querySelector('input[data-perm-key="' + key + '"][data-perm-action="edit"]');
+        if (action === 'edit' && box.checked && vb) vb.checked = true;
+        if (action === 'view' && !box.checked && eb) eb.checked = false;
+      };
+    }
+  }
+  function readPermMatrix(root, catalog) {
+    const out = {};
+    (catalog || []).forEach(function (item) {
+      const vb = root.querySelector('input[data-perm-key="' + item.key + '"][data-perm-action="view"]');
+      const eb = root.querySelector('input[data-perm-key="' + item.key + '"][data-perm-action="edit"]');
+      const edit = !!(eb && eb.checked && item.edit);
+      out[item.key] = { view: !!(vb && vb.checked) || edit, edit: edit };
+    });
+    return out;
+  }
+  function writePermMatrix(root, catalog, perms) {
+    (catalog || []).forEach(function (item) {
+      const p = (perms && perms[item.key]) || { view: false, edit: false };
+      const vb = root.querySelector('input[data-perm-key="' + item.key + '"][data-perm-action="view"]');
+      const eb = root.querySelector('input[data-perm-key="' + item.key + '"][data-perm-action="edit"]');
+      if (vb) vb.checked = !!(p.view || p.edit);
+      if (eb) eb.checked = !!(p.edit && item.edit);
+    });
+  }
+
+  function openRoleModal(roleId) {
+    if (!state.team) return;
+    const role = roleId ? (state.team.roles || []).find(function (r) { return String(r.id) === String(roleId); }) : null;
+    const isNew = !role;
+    const locked = !!(role && role.id === 'admin');
+    const catalog = state.team.catalog || (state.auth && state.auth.catalog) || [];
+    const host = $('#modalHost'); if (!host) return;
+    host.innerHTML = '<div class="scrim" id="teamRoleScrim"><div class="modal" style="max-width:720px">' +
+      '<div class="modal-head"><span class="modal-title">' + (isNew ? '新建角色' : '编辑角色「' + esc(role.name) + '」') + '</span></div>' +
+      (locked ? '<div class="hint">内置「项目管理者」角色拥有全部权限，不可修改。</div>' : '') +
+      '<div class="field"><label class="field-label" for="teamRoleName">角色名称</label><input class="input" id="teamRoleName" maxlength="40" value="' + esc(role ? role.name : '') + '"' + (locked ? ' disabled' : '') + '></div>' +
+      '<div class="field"><label class="field-label" for="teamRoleDesc">说明（可选）</label><input class="input" id="teamRoleDesc" maxlength="200" value="' + esc(role ? role.description : '') + '"' + (locked ? ' disabled' : '') + '></div>' +
+      '<div class="field-label" style="margin:10px 0 6px">查看与修改权限</div>' +
+      permMatrixHtml(role ? role.permissions : {}, catalog, locked) +
+      '<div class="modal-foot"><button class="btn" id="teamRoleCancel" type="button">取消</button>' +
+      (locked ? '' : '<button class="btn btn-primary" id="teamRoleSave" type="button">' + icon('save', 15) + ' 保存</button>') + '</div></div></div>';
+    bindPermMatrix(host);
+    const close = function () { const mh = $('#modalHost'); if (mh) mh.innerHTML = ''; };
+    const scrim = $('#teamRoleScrim'); if (scrim) scrim.onclick = function (e) { if (e.target && e.target.id === 'teamRoleScrim') close(); };
+    const cancel = $('#teamRoleCancel'); if (cancel) cancel.onclick = close;
+    const save = $('#teamRoleSave');
+    if (save) save.onclick = async function () {
+      const name = (($('#teamRoleName') && $('#teamRoleName').value) || '').trim();
+      const description = (($('#teamRoleDesc') && $('#teamRoleDesc').value) || '').trim();
+      if (!name) { toast('请填写角色名称', 'err'); return; }
+      const permissions = readPermMatrix(host, catalog);
+      save.disabled = true;
+      try {
+        if (isNew) await api('/api/team/roles', { method: 'POST', body: { name: name, description: description, permissions: permissions } });
+        else await api('/api/team/roles/' + encodeURIComponent(role.id), { method: 'PUT', body: { name: name, description: description, permissions: permissions } });
+        toast(isNew ? '角色已创建' : '角色已保存', 'ok');
+        close();
+        refreshAll('settings');
+      } catch (e) { toast('保存失败：' + e.message, 'err'); save.disabled = false; }
+    };
+  }
+
+  function openUserModal(userId) {
+    if (!state.team) return;
+    const user = userId ? (state.team.users || []).find(function (u) { return String(u.id) === String(userId); }) : null;
+    const isNew = !user;
+    const roles = state.team.roles || [];
+    const catalog = state.team.catalog || (state.auth && state.auth.catalog) || [];
+    const roleOf = function (rid) { return roles.find(function (r) { return String(r.id) === String(rid); }); };
+    const curRoleId = user ? user.role_id : ((roleOf('viewer') && 'viewer') || (roles[0] && roles[0].id) || '');
+    const roleOpts = roles.map(function (r) {
+      return '<option value="' + esc(r.id) + '"' + (String(r.id) === String(curRoleId) ? ' selected' : '') + '>' + esc(r.name) + '</option>';
+    }).join('');
+    const curRole = roleOf(curRoleId);
+    const initPerms = user ? (user.effective || (curRole && curRole.permissions) || {}) : ((curRole && curRole.permissions) || {});
+    const customOn = !!(user && user.has_override);
+    const host = $('#modalHost'); if (!host) return;
+    host.innerHTML = '<div class="scrim" id="teamUserScrim"><div class="modal" style="max-width:720px">' +
+      '<div class="modal-head"><span class="modal-title">' + (isNew ? '添加团队成员' : '编辑成员「' + esc(user.name || user.username) + '」') + '</span></div>' +
+      '<div class="field-row"><div class="field"><label class="field-label" for="teamUserName">用户名</label><input class="input" id="teamUserName" maxlength="32" placeholder="登录用，如 alice" value="' + esc(user ? user.username : '') + '"></div>' +
+      '<div class="field"><label class="field-label" for="teamUserDisplay">显示名称</label><input class="input" id="teamUserDisplay" maxlength="40" placeholder="如 张三" value="' + esc(user ? user.name : '') + '"></div></div>' +
+      '<div class="field-row"><div class="field"><label class="field-label" for="teamUserPass">' + (isNew ? '密码（至少 4 位）' : '重置密码（留空则不修改）') + '</label><input class="input" id="teamUserPass" type="password" autocomplete="new-password" placeholder="' + (isNew ? '至少 4 位' : '留空则不修改') + '"></div>' +
+      '<div class="field"><label class="field-label" for="teamUserRole">角色</label><select class="select" id="teamUserRole">' + roleOpts + '</select></div></div>' +
+      '<div class="row" style="gap:18px;flex-wrap:wrap;margin:4px 0 8px">' +
+      '<label class="perm-cell" style="justify-content:flex-start"><input type="checkbox" id="teamUserActive"' + (!user || user.active ? ' checked' : '') + '> 启用账号</label>' +
+      '<label class="perm-cell" style="justify-content:flex-start"><input type="checkbox" id="teamUserCustom"' + (customOn ? ' checked' : '') + '> 自定义权限（覆盖角色默认）</label></div>' +
+      '<div id="teamUserPermWrap" class="' + (customOn ? '' : 'hide') + '">' + permMatrixHtml(initPerms, catalog, false) + '</div>' +
+      '<div class="hint">未勾选「自定义权限」时完全继承所选角色的权限矩阵；勾选后按下面勾选的范围覆盖角色。</div>' +
+      '<div class="modal-foot"><button class="btn" id="teamUserCancel" type="button">取消</button>' +
+      '<button class="btn btn-primary" id="teamUserSave" type="button">' + icon('save', 15) + ' 保存</button></div></div></div>';
+    bindPermMatrix(host);
+    const close = function () { const mh = $('#modalHost'); if (mh) mh.innerHTML = ''; };
+    const scrim = $('#teamUserScrim'); if (scrim) scrim.onclick = function (e) { if (e.target && e.target.id === 'teamUserScrim') close(); };
+    const cancel = $('#teamUserCancel'); if (cancel) cancel.onclick = close;
+    const custom = $('#teamUserCustom');
+    const wrap = $('#teamUserPermWrap');
+    const roleSel = $('#teamUserRole');
+    if (custom) custom.onchange = function () { if (wrap) { wrap.classList.toggle('hide', !custom.checked); } if (custom.checked && !(user && user.has_override)) { const r = roleOf(roleSel && roleSel.value); writePermMatrix(host, catalog, (r && r.permissions) || {}); } };
+    if (roleSel) roleSel.onchange = function () { if (custom && !custom.checked) { const r = roleOf(roleSel.value); writePermMatrix(host, catalog, (r && r.permissions) || {}); } };
+    const save = $('#teamUserSave');
+    if (save) save.onclick = async function () {
+      const username = (($('#teamUserName') && $('#teamUserName').value) || '').trim();
+      const name = (($('#teamUserDisplay') && $('#teamUserDisplay').value) || '').trim();
+      const password = ($('#teamUserPass') && $('#teamUserPass').value) || '';
+      const roleId = (roleSel && roleSel.value) || '';
+      const active = !!($('#teamUserActive') && $('#teamUserActive').checked);
+      const useCustom = !!(custom && custom.checked);
+      if (!username) { toast('请填写用户名', 'err'); return; }
+      if (isNew && password.length < 4) { toast('密码至少 4 位', 'err'); return; }
+      const body = { username: username, name: name, role_id: roleId, active: active, permissions_override: useCustom ? readPermMatrix(host, catalog) : null };
+      if (isNew || password) body.password = password;
+      save.disabled = true;
+      try {
+        if (isNew) await api('/api/team/users', { method: 'POST', body: body });
+        else await api('/api/team/users/' + encodeURIComponent(user.id), { method: 'PUT', body: body });
+        toast(isNew ? '成员已添加' : '成员已保存', 'ok');
+        close();
+        const self = !isNew && state.auth && state.auth.user && String(state.auth.user.id) === String(user.id);
+        if (self) { try { location.reload(); } catch (e) { } } else refreshAll('settings');
+      } catch (e) { toast('保存失败：' + e.message, 'err'); save.disabled = false; }
+    };
+  }
+
+  function teamSettingsHtml() {
+    if (!state.auth || !state.auth.permissions || !can('team', 'view')) return '';
+    const me = state.auth;
+    const editable = can('team', 'edit');
+    const data = state.team;
+    const catalog = (data && data.catalog) || me.catalog || [];
+    const user = me.user || {};
+    let h = '<div class="glass set-group" id="teamSection">' +
+      '<div class="set-title">' + icon('users', 17) + '团队与权限</div>' +
+      '<div class="set-desc">项目管理者可按角色或具体成员配置「查看」与「修改」范围：低权限成员登录后只能看到并修改被授权的模块，服务端会逐接口校验。</div>' +
+      '<div class="team-identity"><div><div class="team-identity-name">' + esc(user.name || '本地管理者') +
+      (me.builtin ? ' <span class="pill">本机免登录</span>' : '') + '</div>' +
+      '<div class="muted" style="font-size:12px">' + (me.builtin ? '当前为本机管理者，拥有全部查看与修改权限。' : '账号 ' + esc(user.username || '') + ' · 角色「' + esc(user.role_name || '') + '」· ' + esc(permSummaryText(me.permissions, catalog))) + '</div></div>' +
+      '<div class="row-wrap">' + (me.builtin ? '' : '<button class="btn btn-sm" id="btnTeamLogout" type="button">退出登录</button>') +
+      '<button class="btn btn-sm" id="btnTeamLogin" type="button">' + (me.builtin ? '登录团队成员账号' : '切换账号') + '</button></div></div>';
+    if (!editable) h += '<div class="hint">当前仅可查看团队配置；修改权限需要「团队与权限」修改权。</div>';
+    if (state.teamError) h += '<div class="fb-error">团队信息加载失败：' + esc(state.teamError) + '</div>';
+    if (!data) { h += '<div class="empty">正在加载团队配置…</div></div>'; return h; }
+    h += '<div class="team-block"><div class="row" style="justify-content:space-between;gap:12px;flex-wrap:wrap">' +
+      '<div><div class="team-block-title">局域网访问要求成员登录</div><div class="muted" style="font-size:12px">开启后，非本机访问必须使用团队成员账号登录，不能只凭局域网口令获得管理者权限。</div></div>' +
+      '<button class="btn btn-sm' + (data.requireLogin ? ' btn-primary' : '') + '" id="btnTeamRequireLogin" type="button"' + (editable ? '' : ' disabled') + '>' + (data.requireLogin ? '已开启' : '未开启') + '</button></div></div>';
+    h += '<div class="team-block"><div class="row" style="justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">' +
+      '<div class="team-block-title">角色（' + (data.roles || []).length + '）</div>' +
+      (editable ? '<button class="btn btn-primary btn-sm" id="btnTeamRoleNew" type="button">' + icon('plus', 14) + ' 新建角色</button>' : '') + '</div>';
+    (data.roles || []).forEach(function (role) {
+      const summary = permSummaryText(role.permissions, catalog);
+      h += '<div class="team-role-card"><div class="team-role-head"><div><b>' + esc(role.name) + '</b>' +
+        (role.builtin ? ' <span class="pill">内置</span>' : '') +
+        ' <span class="muted" style="font-size:12px">· ' + role.user_count + ' 名成员</span>' +
+        '<div class="muted" style="font-size:12px;margin-top:2px">' + esc(role.description || '') + '</div></div>' +
+        (editable && role.id !== 'admin' ? '<div class="row" style="gap:6px"><button class="btn btn-sm" data-team-role-edit="' + esc(role.id) + '" type="button">编辑权限</button>' +
+        (role.builtin ? '' : '<button class="btn btn-sm btn-danger" data-team-role-del="' + esc(role.id) + '" type="button">删除</button>') + '</div>' : '') +
+        '</div><div class="team-perm-summary">' + esc(summary) + '</div></div>';
+    });
+    h += '</div>';
+    h += '<div class="team-block"><div class="row" style="justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">' +
+      '<div class="team-block-title">成员（' + (data.users || []).length + '）</div>' +
+      (editable ? '<button class="btn btn-primary btn-sm" id="btnTeamUserNew" type="button">' + icon('plus', 14) + ' 添加成员</button>' : '') + '</div>';
+    if (!(data.users || []).length) {
+      h += '<div class="empty">还没有团队成员账号。点击「添加成员」创建用户名 / 密码并分配角色。</div>';
+    } else {
+      h += '<div class="team-user-list">';
+      data.users.forEach(function (u) {
+        h += '<div class="team-user-row"><div><b>' + esc(u.name) + '</b> <span class="muted">@' + esc(u.username) + '</span> ' +
+          '<span class="pill">' + esc(u.role_name || u.role_id) + '</span>' +
+          (u.has_override ? ' <span class="pill pill-accent">自定义权限</span>' : '') +
+          (u.active ? '' : ' <span class="pill pill-danger">已停用</span>') +
+          '<div class="muted" style="font-size:11.5px;margin-top:3px">' + esc(permSummaryText(u.effective, catalog)) + '</div></div>' +
+          (editable ? '<div class="row" style="gap:6px"><button class="btn btn-sm" data-team-user-edit="' + esc(u.id) + '" type="button">编辑</button>' +
+          '<button class="btn btn-sm btn-danger" data-team-user-del="' + esc(u.id) + '" type="button">删除</button></div>' : '') + '</div>';
+      });
+      h += '</div>';
+    }
+    h += '</div></div>';
+    return h;
+  }
+
 
   // ---------------- 工具 ----------------
   const $ = (s, r) => (r || document).querySelector(s);
@@ -256,7 +585,7 @@
   }
 
   // ---------------- API ----------------
-  async function api(path, options) {
+  async function api(path, options, _retried) {
     const opts = options || {};
     try {
       const res = await fetch(path, {
@@ -270,6 +599,13 @@
         const passed = await requestLanToken();
         if (passed) return api(path, options);
         throw new Error('需要局域网访问口令');
+      }
+      // 团队成员登录（服务端要求登录 / 会话已失效）：弹登录框，成功后自动重试本次请求
+      if (res.status === 401 && j.needLogin) {
+        if (_retried) throw new Error(j.error || '请登录团队成员账号');
+        const passed = await requestLogin(j.error || '请登录团队成员账号');
+        if (passed) return api(path, options, true);
+        throw new Error(j.error || '请登录团队成员账号');
       }
       if (!j.ok) throw new Error(j.error || ('HTTP ' + res.status));
       setOnline(true);
@@ -601,6 +937,11 @@
     const v = view || state.view;
     const seq = (refreshSeq[v] = (refreshSeq[v] || 0) + 1);
     const stale = () => refreshSeq[v] !== seq;
+    if (!viewAllowed(v)) {
+      state.loading = false;
+      renderPermissionDenied(v);
+      return;
+    }
     state.loading = true;
     try {
       if (v === 'dashboard') {
@@ -738,9 +1079,23 @@
         state.feedback.total = num(f && f.total);
         renderFeedback();
       } else if (v === 'settings') {
-        const [s, n] = await Promise.all([api('/api/settings'), api('/api/night/runs')]);
+        const hasAuth = !!(state.auth && state.auth.permissions);
+        const canSettings = !hasAuth || can('settings', 'view');
+        const canTeam = !hasAuth || can('team', 'view');
+        const teamP = (hasAuth && canTeam)
+          ? api('/api/team').then(function (d) { return { data: d }; }).catch(function (e) { return { error: e.message }; })
+          : Promise.resolve(null);
+        const baseP = canSettings
+          ? Promise.all([api('/api/settings'), api('/api/night/runs')])
+          : Promise.resolve([state.settings || {}, state.nightRuns || []]);
+        const [sn, tm] = await Promise.all([baseP, teamP]);
+        const s = sn[0], n = sn[1];
         if (stale()) return;
         state.settings = s; state.nightRuns = n;
+        if (tm) {
+          if (tm.error) { state.team = null; state.teamError = tm.error; }
+          else { state.team = tm.data || null; state.teamError = ''; }
+        } else { state.team = null; state.teamError = ''; }
         renderSettings();
       } else if (v === 'peer') {
         // 协作视图：status + inbox 并发（allSettled 让单接口失败不影响另一个）；
@@ -1215,6 +1570,13 @@
   }
 
   function switchView(v) {
+    if (!viewAllowed(v)) {
+      toast('无权查看该内容', 'err');
+      const fb = firstAllowedView();
+      if (!fb) { state.view = v; applyViewChrome(v); renderPermissionDenied(v); return; }
+      if (fb === v) return;
+      v = fb;
+    }
     state.view = v;
     applyViewChrome(v);
     const main = $('#mainScroll');
@@ -4618,10 +4980,16 @@
     const s = state.settings || {};
     const ths = state.themes || [];
     const on = (v) => String(v) === '1' || v === true || v === 'true';
+    const canEditSettings = can('settings', 'edit');
 
     let html = '<div class="page-head"><div>' +
       '<div class="page-title">设置</div>' +
-      '<div class="page-sub">主题 · 扫描 · 夜间调度 · AI 派发 · 数据</div></div></div>';
+      '<div class="page-sub">主题 · 扫描 · 夜间调度 · AI 派发 · 团队与权限 · 数据</div></div></div>';
+
+    if (!canEditSettings) {
+      html += '<div class="glass set-group"><div class="hint">当前账号只有查看权限：下方设置项可查看，但保存修改会被服务端拒绝。</div></div>';
+    }
+    html += teamSettingsHtml();
 
     // 界面语言（中文 / English；默认跟随系统）
     html += '<div class="glass set-group"><div class="set-title">' + icon('globe', 17) + '界面语言</div>' +
@@ -5811,9 +6179,11 @@
 
   /** 10s 轮询：非协作视图只更新徽标；在概览/收件箱且无输入焦点、无在途刷新时顺带整页刷新 */
   function startPeerBadgePolling() {
+    if (state.auth && state.auth.permissions && !can('peer', 'view')) return;
     pollPeerBadge();
     setInterval(async () => {
       try {
+        if (state.auth && state.auth.permissions && !can('peer', 'view')) return;
         if (state.view === 'peer' && (state.peer.tab === 'overview' || state.peer.tab === 'inbox') &&
             !state.loading && !peerInputFocused()) {
           await refreshAll('peer');
@@ -6604,6 +6974,66 @@
     document.addEventListener('click', async (e) => {
       const t = e.target;
       const el = (sel) => t.closest ? t.closest(sel) : null;
+
+      // 团队与权限（角色 / 成员 / 身份登录）
+      if (el('#btnAuthAction')) {
+        if (state.auth && !state.auth.builtin) {
+          confirmModal('退出登录', '确定退出当前团队成员账号？本机访问在退出后将回到本地管理者身份。', async function () { await logoutCurrent(); }, '退出登录');
+        } else {
+          openLoginModal('', null);
+        }
+        return;
+      }
+      if (el('#btnTeamLogin')) { openLoginModal('', null); return; }
+      if (el('#btnTeamLogout')) {
+        confirmModal('退出登录', '确定退出当前团队成员账号？', async function () { await logoutCurrent(); }, '退出登录');
+        return;
+      }
+      if (el('#btnTeamRequireLogin')) {
+        if (!can('team', 'edit')) { toast('无权修改团队权限', 'err'); return; }
+        const curReq = !!(state.team && state.team.requireLogin);
+        const nextReq = curReq ? '0' : '1';
+        const reqBtn = el('#btnTeamRequireLogin');
+        if (reqBtn) reqBtn.disabled = true;
+        try {
+          await api('/api/settings', { method: 'POST', body: { team_require_login: nextReq } });
+          toast(nextReq === '1' ? '已开启：局域网访问需登录团队成员账号' : '已关闭：局域网口令可直接访问', 'ok');
+          refreshAll('settings');
+        } catch (err) { toast('保存失败：' + err.message, 'err'); if (reqBtn) reqBtn.disabled = false; }
+        return;
+      }
+      if (el('#btnTeamRoleNew')) { openRoleModal(null); return; }
+      const teamRoleEdit = el('[data-team-role-edit]');
+      if (teamRoleEdit) { openRoleModal(teamRoleEdit.getAttribute('data-team-role-edit')); return; }
+      const teamRoleDel = el('[data-team-role-del]');
+      if (teamRoleDel) {
+        const rid = teamRoleDel.getAttribute('data-team-role-del');
+        const role = ((state.team && state.team.roles) || []).find(function (r) { return String(r.id) === String(rid); });
+        confirmModal('删除角色「' + esc(role ? role.name : rid) + '」？', '删除后不可恢复；仍有成员使用该角色时无法删除。', async function () {
+          try {
+            await api('/api/team/roles/' + encodeURIComponent(rid), { method: 'DELETE' });
+            toast('角色已删除', 'ok');
+            refreshAll('settings');
+          } catch (err) { toast('删除失败：' + err.message, 'err'); }
+        }, '删除');
+        return;
+      }
+      if (el('#btnTeamUserNew')) { openUserModal(null); return; }
+      const teamUserEdit = el('[data-team-user-edit]');
+      if (teamUserEdit) { openUserModal(teamUserEdit.getAttribute('data-team-user-edit')); return; }
+      const teamUserDel = el('[data-team-user-del]');
+      if (teamUserDel) {
+        const uid = teamUserDel.getAttribute('data-team-user-del');
+        const u = ((state.team && state.team.users) || []).find(function (x) { return String(x.id) === String(uid); });
+        confirmModal('删除成员「' + esc(u ? (u.name || u.username) : uid) + '」？', '删除后该账号立即无法登录，历史数据不受影响。', async function () {
+          try {
+            await api('/api/team/users/' + encodeURIComponent(uid), { method: 'DELETE' });
+            toast('成员已删除', 'ok');
+            refreshAll('settings');
+          } catch (err) { toast('删除失败：' + err.message, 'err'); }
+        }, '删除');
+        return;
+      }
 
       // 任务执行面板：点击小三角菜单中的某个已连接 Harness → 以该工具执行
       const harnessRunBtn = el('[data-harness-run]');
@@ -7628,6 +8058,7 @@
       state.themes = b.themes || [];
       state.settings = b.settings || {};
       state.cap = b.cap || {};
+      state.auth = b.auth || null;
       if (b.version) renderSidebarVersion(b.version);
       if (!state.hotProjectId) {
         state.hotProjectId = String(state.settings.hot_project_id || '');
@@ -7651,8 +8082,13 @@
         applyNavOrder(DEFAULT_NAV_ORDER);
         clearCachedNavOrder();
       }
+      applyPermissionUi();
       // 未显式指定 ?view=、且加载期间用户没手动切页时，首屏落在当前顺序的第 1 位
       if (!urlViewValid && !userPickedView) state.view = landingViewFor(state.settings.nav_order);
+      if (state.auth && state.auth.permissions && !viewAllowed(state.view)) {
+        const firstOk = firstAllowedView();
+        if (firstOk) state.view = firstOk;
+      }
     } catch (e) {
       setOnline(false);
       toast('无法连接本地服务，请确认已启动 node server/server.js', 'err');

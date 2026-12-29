@@ -33,6 +33,8 @@ const peerApi = require('./peer-api');
 const dshBridge = require('../lib/dshBridge');
 const taskArchive = require('../lib/taskArchive');
 const updateCheck = require('../lib/updateCheck');
+const access = require('../lib/access');
+const team = require('../lib/team');
 const { newId, nowStr, fmtDate, todayStr, toInt, toBool, safeJson, trunc, normPath, daysBetween, relTime, mapLimit } = require('../lib/util');
 
 // ---------------- 默认设置（扁平键，与 docs/02-数据字典.md 一致）----------------
@@ -77,7 +79,9 @@ const DEFAULT_SETTINGS = {
   peer_name: '',
   peer_sync_interval_sec: '5',
   peer_pair_ttl_min: '5',
-  peer_max_event_kb: '64'
+  peer_max_event_kb: '64',
+  // ---- 团队权限：局域网访问是否必须登录团队成员账号 ----
+  team_require_login: '0'
 };
 
 const SENSITIVE_KEYS = ['api_key'];
@@ -1107,6 +1111,95 @@ function prepareGanttItem(input, kind, existing) {
   return { value: out };
 }
 
+// ---------------- 团队权限：路由 → 所需权限范围 ----------------
+/**
+ * 返回该请求可接受的权限条件（任一满足即可）；空数组表示不额外限制（已由其它逻辑处理）。
+ * 读接口要求 view，写接口要求 edit；用户级覆盖已合并进 ctx.permissions。
+ */
+function permissionRequirement(method, pathname) {
+  const write = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
+  const p = pathname;
+  const need = (resource, action) => [{ resource: resource, action: action || (write ? 'edit' : 'view') }];
+  const anyView = (list) => list.map(resource => ({ resource: resource, action: 'view' }));
+  if (p === '/api/bootstrap' || p === '/api/health' || p === '/api/auth/login' || p === '/api/auth/logout' || p === '/api/auth/me') return [];
+  if (p === '/api/update' || p === '/api/settings' || p.startsWith('/api/settings/')) return [];
+  if (p === '/api/team' || p.startsWith('/api/team/')) return need('team');
+  if (p.startsWith('/api/peer/')) return need('peer');
+  if (p.startsWith('/api/memory/')) {
+    if (method === 'GET') return need('memory', 'view');
+    if (p === '/api/memory/sync/preview' || p === '/api/memory/sync/check') return need('memory', 'view');
+    return need('memory', 'edit');
+  }
+  if (p.startsWith('/api/rules')) {
+    if (p === '/api/rules/check' && method === 'POST') return need('rules', 'view');
+    return need('rules');
+  }
+  if (p.startsWith('/api/feedback')) return need('feedback');
+  if (p === '/api/consult') return anyView(['projects', 'tasks', 'inspiration', 'analysis', 'peer', 'dashboard']);
+  if (p === '/api/night/runs') return need('settings', 'view');
+  if (p === '/api/night/run') return need('settings', 'edit');
+  if (p === '/api/export') return need('settings', 'view');
+  if (p === '/api/import' || p === '/api/reset' || p === '/api/demo/clear') return need('settings', 'edit');
+  if (p.startsWith('/api/harness')) return need('settings');
+  if (p === '/api/system/pick-folder') return [{ resource: 'projects', action: 'edit' }, { resource: 'settings', action: 'edit' }];
+  if (p === '/api/system/open-data-dir') return need('settings', write ? 'edit' : 'view');
+  if (p === '/api/dashboard') return need('dashboard', 'view');
+  if (p === '/api/projects' && method === 'GET') return anyView(['projects', 'tasks', 'inspiration', 'analysis', 'peer', 'dashboard']);
+  if (p.startsWith('/api/projects')) {
+    const seg = p.split('/').filter(Boolean);
+    if (seg[2] && (seg[3] === 'architecture' || seg[3] === 'analysis')) return need('analysis');
+    if (seg[2] && seg[3] === 'commits') return need('projects', 'view');
+    if (method === 'GET') return anyView(['projects', 'tasks', 'inspiration', 'analysis', 'peer', 'dashboard']);
+    return need('projects');
+  }
+  if (p === '/api/scan/all') return need('projects', 'edit');
+  if (p.startsWith('/api/commits')) return need('projects', 'view');
+  if (p === '/api/tasks' && method === 'GET') return anyView(['tasks', 'inspiration']);
+  if (p.startsWith('/api/tasks') || p.startsWith('/api/queue')) return need('tasks');
+  if (p.startsWith('/api/inspirations') || p.startsWith('/api/notes')) return need('inspiration');
+  // 项目工作台相关模块（我的工作、团队与项目组排期、甘特图、会议纪要）统一归入「任务与队列」
+  if (p.startsWith('/api/teams') || p.startsWith('/api/my-work') || p.startsWith('/api/groups') ||
+      p.startsWith('/api/project-groups') || p.startsWith('/api/schedule') ||
+      p.startsWith('/api/gantt') || p.startsWith('/api/meetings')) return need('tasks');
+  return [];
+}
+
+/** 当前身份可见的设置：缺少 settings.view 时只保留界面偏好（主题 / 语言 / 导航顺序等） */
+async function settingsForContext(app, ctx) {
+  const s = await publicSettings(app);
+  if (ctx && access.hasPermission(ctx.permissions, 'settings', 'view')) return s;
+  const out = {};
+  for (const k of access.PERSONAL_SETTING_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(s, k)) out[k] = s[k];
+  }
+  return out;
+}
+
+
+/** bootstrap 下的各表记录数：低权限用户只看到自己有查看权范围对应的计数 */
+function visibleBootstrapCounts(counts, ctx) {
+  if (access.hasPermission(ctx.permissions, 'settings', 'view')) return counts;
+  const map = {
+    projects: 'projects', commits: 'projects', scans: 'projects',
+    tasks: 'tasks', feature_queue: 'tasks', teams: 'tasks', project_groups: 'tasks',
+    gantt_tasks: 'tasks', gantt_changes: 'tasks', gantt_items: 'tasks',
+    meetings: 'tasks', meeting_items: 'tasks', meeting_changes: 'tasks',
+    rules: 'rules', rule_syncs: 'rules',
+    memory_items: 'memory', memory_targets: 'memory', memory_sources: 'memory',
+    memory_suggestions: 'memory', memory_health: 'memory',
+    architectures: 'analysis', analyses: 'analysis',
+    inspirations: 'inspiration', inspiration_items: 'inspiration', project_notes: 'inspiration',
+    feedback: 'feedback', night_runs: 'settings', settings: 'settings', roles: 'team', users: 'team'
+  };
+  const out = {};
+  for (const k of Object.keys(counts || {})) {
+    const res = map[k];
+    if (!res || !access.hasPermission(ctx.permissions, res, 'view')) continue;
+    out[k] = counts[k];
+  }
+  return out;
+}
+
 // ---------------- 路由 ----------------
 async function handle(req, res, app, urlObj) {
   const method = (req.method || 'GET').toUpperCase();
@@ -1128,6 +1221,43 @@ async function handle(req, res, app, urlObj) {
       });
     }
 
+    // ============ 认证（团队成员登录 / 退出 / 当前身份）============
+    if (pathname === '/api/auth/login' && method === 'POST') {
+      const b = await readBody(req);
+      const r = await access.authenticateUser(app.store, b.username, b.password);
+      if (r.error) return json(res, r.code || 401, { ok: false, error: r.error, needLogin: (r.code || 401) === 401 });
+      const roles = await app.store.read('roles');
+      const role = roles.find(x => String(x.id) === String(r.user.role_id));
+      res.setHeader('Set-Cookie', access.sessionCookieHeader(r.user, app));
+      return ok(res, { user: access.publicUser(r.user, role ? role.name : ''), permissions: access.effectivePermissions(roles, r.user) });
+    }
+    if (pathname === '/api/auth/logout' && method === 'POST') {
+      res.setHeader('Set-Cookie', access.clearSessionCookieHeader());
+      return ok(res, { loggedOut: true });
+    }
+    const ctx = await access.resolveRequest(req, app);
+    if (pathname === '/api/auth/me' && method === 'GET') {
+      return ok(res, access.authInfo(ctx));
+    }
+    if (ctx.anonymous) {
+      if (ctx.needToken) return json(res, 401, { ok: false, error: '需要局域网访问口令', needToken: true });
+      return json(res, 401, { ok: false, error: '请登录团队成员账号', needLogin: true });
+    }
+    // ============ 权限闸门：低权限用户无法访问未授权的接口 ============
+    {
+      const reqs = permissionRequirement(method, pathname);
+      if (reqs.length && !reqs.some(x => access.hasPermission(ctx.permissions, x.resource, x.action))) {
+        const first = reqs[0];
+        const actionLabel = first.action === 'edit' ? '修改' : '查看';
+        const label = access.permissionLabel(first.resource);
+        return json(res, 403, {
+          ok: false, forbidden: true, resource: first.resource, action: first.action,
+          error: '无权' + actionLabel + '该内容（缺少「' + label + '」' + actionLabel + '权限）'
+        });
+      }
+    }
+
+
     // ============ 客户端版本更新检查（左下角版本号旁的绿色箭头）============
     // 检查带缓存且不抛错；网络不可用时 available 恒为 false，不显示箭头。
     if (pathname === '/api/update' && method === 'GET') {
@@ -1145,14 +1275,15 @@ async function handle(req, res, app, urlObj) {
     // ============ 启动引导 ============
     if (pathname === '/api/bootstrap') {
       // 走 publicSettings（打码）而不是 getSettings：bootstrap 原先把明文 api_key 下发了
-      const settings = await publicSettings(app);
-      const counts = await app.store.counts();
+      const settings = await settingsForContext(app, ctx);
+      const counts = visibleBootstrapCounts(await app.store.counts(), ctx);
       const projects = await app.store.read('projects');
       return ok(res, {
         settings, counts,
         version: app.version,
         hasProjects: projects.length > 0,
         themes: app.themes,
+        auth: access.authInfo(ctx),
         // 前端据此决定「浏览…」按钮是否可用、不可用时怎么解释；
         // platform 一并下发：前端据此选示例路径写法（C:\Work 还是 /Users/.../Work）
         cap: {
@@ -1166,14 +1297,65 @@ async function handle(req, res, app, urlObj) {
     // ============ 设置 ============
     if (pathname === '/api/settings') {
       if (method === 'GET') {
-        return ok(res, await publicSettings(app));
+        if (!access.hasPermission(ctx.permissions, 'settings', 'view')) {
+          return json(res, 403, { ok: false, forbidden: true, resource: 'settings', action: 'view', error: '无权查看系统设置（缺少「系统设置」查看权限）' });
+        }
+        return ok(res, await settingsForContext(app, ctx));
       }
       if (method === 'POST' || method === 'PUT') {
         const body = await readBody(req);
         if (body.api_key && /^\*+$/.test(body.api_key)) delete body.api_key; // 打码值不回写
+        const canSettingsEdit = access.hasPermission(ctx.permissions, 'settings', 'edit');
+        const canTeamEdit = access.hasPermission(ctx.permissions, 'team', 'edit');
+        for (const k of Object.keys(body)) {
+          if (access.PERSONAL_SETTING_KEYS.indexOf(k) >= 0) continue;
+          if (k === 'team_require_login' && canTeamEdit) continue;
+          if (!canSettingsEdit) return json(res, 403, { ok: false, forbidden: true, resource: k === 'team_require_login' ? 'team' : 'settings', action: 'edit', error: '无权修改设置项：' + k });
+        }
         const s = await saveSettings(app, body);
         await syncConfig(app);
-        return ok(res, maskSettings(s));
+        return ok(res, await settingsForContext(app, ctx));
+      }
+    }
+
+    // ============ 团队与权限（角色 / 成员）============
+    if (pathname === '/api/team' && method === 'GET') {
+      return ok(res, await team.listTeam(app));
+    }
+    if (pathname === '/api/team/roles' && method === 'POST') {
+      const r = await team.createRole(app, await readBody(req));
+      if (r.error) return fail(res, r.error, r.code);
+      return ok(res, r.role);
+    }
+    if (seg[0] === 'api' && seg[1] === 'team' && seg[2] === 'roles' && seg[3] && !seg[4]) {
+      const id = seg[3];
+      if (method === 'PUT') {
+        const r = await team.updateRole(app, id, await readBody(req));
+        if (r.error) return fail(res, r.error, r.code);
+        return ok(res, r.role);
+      }
+      if (method === 'DELETE') {
+        const r = await team.deleteRole(app, id);
+        if (r.error) return fail(res, r.error, r.code);
+        return ok(res, r);
+      }
+    }
+    if (pathname === '/api/team/users' && method === 'POST') {
+      const r = await team.createUser(app, await readBody(req));
+      if (r.error) return fail(res, r.error, r.code);
+      return ok(res, r.user);
+    }
+    if (seg[0] === 'api' && seg[1] === 'team' && seg[2] === 'users' && seg[3] && !seg[4]) {
+      const id = seg[3];
+      if (method === 'PUT') {
+        const r = await team.updateUser(app, id, await readBody(req));
+        if (r.error) return fail(res, r.error, r.code);
+        return ok(res, r.user);
+      }
+      if (method === 'DELETE') {
+        const r = await team.deleteUser(app, id);
+        if (r.error) return fail(res, r.error, r.code);
+        return ok(res, r);
       }
     }
 

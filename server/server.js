@@ -45,6 +45,7 @@ const rulesync = require('./lib/rulesync');
 const memorylib = require('./lib/memorylib');
 const memorysync = require('./lib/memorysync');
 const instance = require('./lib/instance');
+const access = require('./lib/access');
 const { PeerLink } = require('./lib/peer/link');
 const api = require('./routes/api');
 const taskArchive = require('./lib/taskArchive');
@@ -284,6 +285,7 @@ async function createServer(opts = {}) {
   // ---- 主流程 ----
   const config = await loadConfig();
   const store = new Store(DATA_DIR, BACKUP_DIR);
+  await access.ensureSeedRoles(store);
 
   const app = {
     rootDir: ROOT,
@@ -293,6 +295,8 @@ async function createServer(opts = {}) {
     configDir: CONFIG_DIR,
     sampleDir: SAMPLE_DIR,
     version: VERSION,
+    lanMode: LAN_MODE,
+    isLanAuthorized: isLanAuthorized,
     updateChecker: updateCheck.createUpdateChecker({ current: VERSION }),
     store,
     config,
@@ -466,8 +470,12 @@ async function createServer(opts = {}) {
       if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
 
       // 局域网访问口令校验（仅 --lan 模式生效）
+      // 团队账号登录接口放行（成员可用自己的用户名/密码登录，无需知道机主 LAN 口令）；
+      // 携带成员会话 cookie 的请求也交给 api 层校验身份，不再要求 LAN 口令。
+      const isAuthPath = pathname === '/api/auth/login' || pathname === '/api/auth/logout' || pathname === '/api/auth/me';
+      const hasUserCookie = !!parseCookies(req.headers.cookie)['pm_user'];
       if (LAN_MODE && !isLoopbackIp(req.socket.remoteAddress) && pathname !== LAN_LOGIN_PATH) {
-        if (!isLanAuthorized(req)) {
+        if (!isLanAuthorized(req) && !isAuthPath && !hasUserCookie) {
           const ext0 = path.extname(pathname).toLowerCase();
           const isApi = pathname.startsWith('/api/');
           const isAsset = ASSET_EXT.has(ext0);

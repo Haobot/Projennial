@@ -39,6 +39,8 @@ jobs:
         run: node tests/host-plugins-smoke.js
       - name: Run i18n unit tests
         run: node tests/i18n-unit.js
+      - name: Run team permissions tests
+        run: node tests/permissions-test.js
       - name: Run inspiration unit tests
         run: node tests/inspiration-unit.js
       - name: Run Gantt/meeting unit tests

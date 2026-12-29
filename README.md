@@ -313,7 +313,12 @@ localStorage。地址 `/pm/` 仍可直接访问。
 - **变更可追溯**：每条变更建议保留 `proposed → applied` 状态、应用时间与前后快照；每次手动或会议驱动的甘特图改动都写入 `gantt_changes` 审计（来源、会议 / 建议 id、任务标题、动作、前后 JSON 快照与可读摘要）。「变更记录」页签可按项目查看前后对比、展开快照，并跳回对应会议纪要；会议失败可重试，服务重启自动收尾中断的 `analyzing` 记录。
 - 新表：`gantt_tasks.csv`（甘特任务）、`gantt_changes.csv`（变更审计）、`meetings.csv`（会议纪要原文与提炼状态）、`meeting_items.csv`（关键结论）、`meeting_changes.csv`（变更建议与前后快照）；纳入删除项目级联（保留会议原文记录，与灵感一致）与导出 / 导入。纯逻辑在 `server/lib/gantt.js`，路由 `GET /api/gantt`、`POST/PUT/DELETE /api/gantt/tasks*`、`GET/POST /api/meetings`、`POST /api/meetings/:id/retry|apply`。测试：`npm run test:gantt`（72 项）、`tests/api-test.js` 第 44 节（63 项）、`tests/web-smoke.js` 第 17 节（21 项）。
 
-### 12. 远期规划（本期未实现）
+### 12. 团队内按权限区分查看与修改范围（RBAC，2026-12-29）
+- 设置页「团队与权限」卡片：项目管理者可按**角色**或**具体成员**配置 11 个范围（总览 / 项目与提交 / 任务与队列 / 灵感与备注 / 架构与分析 / 规则同步 / 记忆中心 / 跨机协作 / 反馈 / 系统设置 / 团队与权限）的「查看 / 修改」权限；支持新建自定义角色、成员分配角色与启用 / 停用、按用户覆盖角色矩阵（可清空恢复继承）。
+- 低权限成员登录后只看到有查看权的导航与内容；越权读写在服务端返回 401/403（读需 `view`、写需 `edit`），bootstrap 不下发管理类设置；用户覆盖 / 角色修改 / 停用即时生效。账号存 `data/users.csv`（scrypt 加盐哈希，不存明文、不回传、不导出）与 `data/roles.csv`；`/api/auth/login` 下发 HttpOnly 签名会话 cookie；本机回环仍为本地管理者，可选开启「局域网访问要求成员登录」（`team_require_login`）。内置 admin 角色锁定不可改删、被引用角色不可删、至少保留一名启用中的团队管理员。
+- 测试：`npm run test:permissions`（`tests/permissions-test.js`，88 项）覆盖角色 / 成员 / 用户覆盖 / 权限实时生效 / 403 拦截 / 管理员保护 / LAN 强制登录 / 导出不泄露凭据；真实浏览器（Edge headless）端到端验证设置页建角色 / 加成员 / 覆盖 / 登录 / 越权拦截。
+
+### 13. 远期规划（本期未实现）
 任务复杂度评估 + 模型编排（方案设计用强模型、编码用便宜模型）→ 见 `docs/05-远期规划-模型编排.md`。
 
 ---

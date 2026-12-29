@@ -395,6 +395,53 @@
     '）｜里程碑 ': ') | Milestones ',
     '｜未解决问题 ': ' | Open issues '
   });
+  // 团队与权限（角色 / 成员 / 登录）
+  Object.assign(EN, {
+    '团队与权限': 'Team & permissions',
+    '当前为本机管理者，拥有全部查看与修改权限。': 'You are the local manager with full view and edit permissions.',
+    '登录团队成员账号': 'Sign in as a team member',
+    '切换账号': 'Switch account',
+    '退出登录': 'Sign out',
+    '角色': 'Roles',
+    '成员': 'Members',
+    '新建角色': 'New role',
+    '编辑权限': 'Edit permissions',
+    '添加成员': 'Add member',
+    '查看': 'View',
+    '修改': 'Edit',
+    '权限范围': 'Scope',
+    '未开启': 'Off',
+    '已开启': 'On',
+    '登录': 'Sign in',
+    '用户名': 'Username',
+    '密码': 'Password',
+    '请输入用户名和密码': 'Enter your username and password',
+    '用户名或密码不正确': 'Incorrect username or password',
+    '账号已停用，请联系项目管理者': 'Account disabled; contact the project manager',
+    '角色已创建': 'Role created',
+    '角色已保存': 'Role saved',
+    '角色已删除': 'Role deleted',
+    '成员已添加': 'Member added',
+    '成员已保存': 'Member saved',
+    '成员已删除': 'Member deleted',
+    '删除': 'Delete',
+    '取消': 'Cancel',
+    '保存': 'Save',
+    '启用账号': 'Active account',
+    '自定义权限': 'Custom permissions',
+    '自定义权限（覆盖角色默认）': 'Custom permissions (override role defaults)',
+    '添加团队成员': 'Add team member',
+    '编辑成员': 'Edit member',
+    '重置密码（留空则不修改）': 'Reset password (leave blank to keep)',
+    '密码（至少 4 位）': 'Password (at least 4 characters)',
+    '显示名称': 'Display name',
+    '本地管理者': 'Local manager',
+    '局域网访问要求成员登录': 'Require team member sign-in on LAN',
+    '当前仅可查看团队配置；修改权限需要「团队与权限」修改权。': 'You can only view team settings; editing requires Team & permissions edit access.',
+    '无权查看该内容': 'Access denied',
+    '无权查看该内容（缺少「系统设置」查看权限）': 'Access denied (missing Settings view permission)',
+    '请登录团队成员账号': 'Please sign in with a team member account'
+  });
   var api = { detectSystemLang: detectSystemLang, resolveLang: resolveLang, translate: translate, EN: EN };
   if (root) { root.PM_I18N_EN = EN; root.PM_I18N = api; }
   if (typeof module === 'object' && module.exports) module.exports = api;
