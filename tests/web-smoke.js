@@ -1894,6 +1894,119 @@ async function waitFor(fn, ms) {
       env3.registry.get('modalHost').innerHTML === '' && env3.registry.get('drawerHost').innerHTML.includes('归档可点任务'));
     check('手动归档与查看归档流程无未处理异常', globalErrors.length === 0, globalErrors[0]);
   }
+
+  // ---------- 17. 项目选择框排序：最近编辑 / 最热门 / 名称升降序 + 持久化 ----------
+  console.log('\n── 17. 项目选择框排序（四种方式 + 持久化）──');
+  {
+    globalErrors.length = 0;
+    const SP17 = (id, name, edited, hot) => Object.assign({}, P1, {
+      id, name, favorite: 0, hot_score: hot, last_edited_at: edited,
+      last_commit_at: edited, recent_files: []
+    });
+    const sortProjects17 = [
+      SP17('sa', 'Alpha3', '2026-12-25 10:00:00', 10),
+      SP17('sb', 'Alpha10', '2026-12-21 10:00:00', 40),
+      SP17('sc', 'Beta2', '2026-12-27 10:00:00', 20),
+      SP17('sd', 'Gamma1', '2026-12-23 10:00:00', 30)
+    ];
+    const settingsPosts17 = [];
+    const sortRoute17 = (u, init) => {
+      if (u === '/api/settings' && init && init.method === 'POST') {
+        settingsPosts17.push(JSON.parse(init.body));
+        return { data: { ok: true, data: SETTINGS } };
+      }
+      if (u === '/api/projects' && (!init || !init.method || init.method === 'GET')) {
+        return { data: { ok: true, data: sortProjects17.map(p => Object.assign({}, p)) } };
+      }
+      if (u.startsWith('/api/projects/')) {
+        if (u.endsWith('/architecture')) return { data: { ok: true, data: { record: null, mdPreview: { fileCount: 0, totalBytes: 0, truncated: false, files: [] } } } };
+        if (u.endsWith('/analysis')) return { data: { ok: true, data: { record: null, ctxPreview: { manifests: [], docs: [], manifestCount: 0, docCount: 0 } } } };
+        return { data: { ok: true, data: null } };
+      }
+      return defaultRoute(u, init);
+    };
+    const optionIds17 = (env, view, selId) => {
+      const host = env.registry.get('view-' + view);
+      const html = host ? host.innerHTML : '';
+      const m = new RegExp('<select[^>]*id="' + selId + '"[^>]*>([\\s\\S]*?)</select>').exec(html);
+      if (!m) return [];
+      const ids = []; const re = /<option value="([^"]*)"/g; let x;
+      while ((x = re.exec(m[1]))) ids.push(x[1]);
+      return ids;
+    };
+    const env17 = makeEnv({ search: '?view=inspiration', route: sortRoute17 });
+    run(env17);
+    await waitFor(() => env17.registry.get('insProject'), 4000);
+    await waitFor(() => optionIds17(env17, 'inspiration', 'insProject').length === 4, 3000);
+    const sortSelHtml17 = () => {
+      const host = env17.registry.get('view-inspiration');
+      const html = host ? host.innerHTML : '';
+      const m = /<select[^>]*id="insProjectSort"[^>]*>([\s\S]*?)<\/select>/.exec(html);
+      return m ? m[1] : '';
+    };
+    const sortTxt17 = sortSelHtml17();
+    check('项目选择框旁提供排序切换入口', !!sortTxt17);
+    check('排序入口包含四种方式（最近编辑 / 最热门 / 名称升序 / 名称降序）',
+      sortTxt17.includes('按最近编辑') && sortTxt17.includes('按最热门') && sortTxt17.includes('按名称升序') && sortTxt17.includes('按名称降序'), sortTxt17);
+    check('默认按最近编辑排序（最新在前）', optionIds17(env17, 'inspiration', 'insProject').join(',') === 'sc,sa,sd,sb', optionIds17(env17, 'inspiration', 'insProject').join(','));
+    check('默认排序下拉选中「按最近编辑」', /<option value="recent" selected>/.test(sortTxt17), sortTxt17);
+    check('切换排序前当前归档项目保持选中', /<option value="sa" selected>Alpha3<\/option>/.test(env17.registry.get('view-inspiration').innerHTML));
+    fire(env17, 'change', { target: { id: 'insProjectSort', value: 'hot' } });
+    await sleep(40);
+    check('切换「按最热门」后按 hot_score 降序', optionIds17(env17, 'inspiration', 'insProject').join(',') === 'sb,sd,sc,sa', optionIds17(env17, 'inspiration', 'insProject').join(','));
+    check('切换排序写入 localStorage pm_project_sort=hot', env17.sandbox.localStorage.getItem('pm_project_sort') === 'hot', env17.sandbox.localStorage.getItem('pm_project_sort'));
+    check('切换排序同步写入服务端 settings.project_sort=hot', settingsPosts17.some(b => b.project_sort === 'hot'), JSON.stringify(settingsPosts17));
+    check('切换排序后当前选中项目不变（仍为 sa）', /<option value="sa" selected>Alpha3<\/option>/.test(env17.registry.get('view-inspiration').innerHTML));
+    fire(env17, 'change', { target: { id: 'insProjectSort', value: 'name_asc' } });
+    await sleep(40);
+    check('切换「按名称升序」后按自然序号（Alpha3 在 Alpha10 前）', optionIds17(env17, 'inspiration', 'insProject').join(',') === 'sa,sb,sc,sd', optionIds17(env17, 'inspiration', 'insProject').join(','));
+    fire(env17, 'change', { target: { id: 'insProjectSort', value: 'name_desc' } });
+    await sleep(40);
+    check('切换「按名称降序」后顺序反转', optionIds17(env17, 'inspiration', 'insProject').join(',') === 'sd,sc,sb,sa', optionIds17(env17, 'inspiration', 'insProject').join(','));
+    check('排序下拉保持当前选中值「按名称降序」', /<option value="name_desc" selected>/.test(sortSelHtml17()), sortSelHtml17());
+    for (const trio17 of [['queue', 'qProject', 'qProjectSort'], ['architecture', 'archProject', 'archProjectSort'], ['analysis', 'anProject', 'anProjectSort']]) {
+      const view17 = trio17[0], selId17 = trio17[1], sortId17 = trio17[2];
+      const envView17 = makeEnv({ search: '?view=' + view17, route: sortRoute17, ls: { pm_project_sort: 'name_desc' } });
+      run(envView17);
+      await waitFor(() => envView17.registry.get(selId17), 4000);
+      await waitFor(() => optionIds17(envView17, view17, selId17).length === 4, 3000);
+      check('「' + view17 + '」项目选择框读取已保存排序并按名称降序', optionIds17(envView17, view17, selId17).join(',') === 'sd,sc,sb,sa', optionIds17(envView17, view17, selId17).join(','));
+      const h17 = envView17.registry.get('view-' + view17).innerHTML;
+      const sm17 = new RegExp('<select[^>]*id="' + sortId17 + '"[^>]*>([\\s\\S]*?)</select>').exec(h17);
+      check('「' + view17 + '」提供排序切换入口且选中「按名称降序」', !!sm17 && /<option value="name_desc" selected>/.test(sm17[1]));
+    }
+    const envReloadSort17 = makeEnv({ search: '?view=inspiration', route: sortRoute17, ls: { pm_project_sort: 'hot' } });
+    run(envReloadSort17);
+    await waitFor(() => optionIds17(envReloadSort17, 'inspiration', 'insProject').length === 4, 4000);
+    check('重新打开后从 localStorage 恢复排序选择并按最热门排列', optionIds17(envReloadSort17, 'inspiration', 'insProject').join(',') === 'sb,sd,sc,sa', optionIds17(envReloadSort17, 'inspiration', 'insProject').join(','));
+    const reloadSortHtml17 = /<select[^>]*id="insProjectSort"[^>]*>([\s\S]*?)<\/select>/.exec(envReloadSort17.registry.get('view-inspiration').innerHTML);
+    check('重新打开后排序下拉仍选中「按最热门」', !!reloadSortHtml17 && /<option value="hot" selected>/.test(reloadSortHtml17[1]));
+    const settingsSort17 = Object.assign({}, SETTINGS, { project_sort: 'name_asc' });
+    const bootstrapSort17 = (u, init) => u.startsWith('/api/bootstrap')
+      ? { data: { ok: true, data: { settings: settingsSort17, counts: {}, hasProjects: true, themes: [{ id: 'oled', name: '纯黑', dark: true }], cap: { pickFolder: { supported: false } } } } }
+      : sortRoute17(u, init);
+    const envServerSort17 = makeEnv({ search: '?view=queue', route: bootstrapSort17 });
+    run(envServerSort17);
+    await waitFor(() => optionIds17(envServerSort17, 'queue', 'qProject').length === 4, 4000);
+    check('无 localStorage 时从服务端 settings.project_sort 恢复（name_asc）', optionIds17(envServerSort17, 'queue', 'qProject').join(',') === 'sa,sb,sc,sd', optionIds17(envServerSort17, 'queue', 'qProject').join(','));
+    const recentProjects17 = [
+      Object.assign({}, P1, { id: 'r1', name: 'R1', last_commit_at: '2026-12-01 10:00:00', recent_files: [{ path: 'a', mtime: '2026-12-28 10:00:00' }] }),
+      Object.assign({}, P1, { id: 'r2', name: 'R2', last_commit_at: '2026-12-26 10:00:00', recent_files: [] }),
+      Object.assign({}, P1, { id: 'r3', name: 'R3', last_commit_at: '', recent_files: [], updated_at: '2026-12-20 10:00:00' })
+    ];
+    const recentRoute17 = (u, init) => {
+      if (u === '/api/projects' && (!init || !init.method || init.method === 'GET')) {
+        return { data: { ok: true, data: recentProjects17.map(p => Object.assign({}, p)) } };
+      }
+      return sortRoute17(u, init);
+    };
+    const envRecent17 = makeEnv({ search: '?view=queue', route: recentRoute17, ls: { pm_project_sort: 'recent' } });
+    run(envRecent17);
+    await waitFor(() => optionIds17(envRecent17, 'queue', 'qProject').length === 3, 4000);
+    check('按最近编辑取最近提交与改动文件 mtime 最大值（无信号回退 updated_at）',
+      optionIds17(envRecent17, 'queue', 'qProject').join(',') === 'r1,r2,r3', optionIds17(envRecent17, 'queue', 'qProject').join(','));
+    check('项目排序测试无未处理异常', globalErrors.length === 0, globalErrors[0]);
+  }
   console.log('\n==============================================');
   console.log('通过 ' + pass + ' 项，失败 ' + fail + ' 项');
   if (failures.length) console.log('失败：\n  - ' + failures.join('\n  - '));

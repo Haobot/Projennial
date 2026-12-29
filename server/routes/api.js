@@ -41,6 +41,7 @@ const DEFAULT_SETTINGS = {
   ui_lang: 'auto',
   nav_order: '',
   hot_project_id: '',
+  project_sort: 'recent',
   scan_enabled: '1',
   scan_interval_min: '30',
   scan_max_files: '20000',
@@ -1060,10 +1061,25 @@ async function handle(req, res, app, urlObj) {
     // ============ 项目 ============
     if (pathname === '/api/projects') {
       if (method === 'GET') {
-        const rows = await app.store.read('projects');
-        const scans = await app.store.read('scans');
+        const [rows, scans, commits, tasks, queue, inspItems] = await Promise.all([
+          app.store.read('projects'), app.store.read('scans'), app.store.read('commits'),
+          app.store.read('tasks'), app.store.read('feature_queue'), app.store.read('inspiration_items')
+        ]);
+        const commitsByProject = countByProjectId(commits);
+        const tasksByProject = countByProjectId(tasks);
+        const queueByProject = countByProjectId(queue);
+        const inspByProject = countByProjectId(inspItems);
         const lastScanIdx = buildLastScanIndex(scans);
-        return ok(res, rows.map(p => decorateProject(p, lastScanIdx)));
+        return ok(res, rows.map(p => {
+          const decorated = decorateProject(p, lastScanIdx);
+          const pid = String(p.id);
+          const hotScore = (commitsByProject.get(pid) || 0) + (tasksByProject.get(pid) || 0) +
+            (queueByProject.get(pid) || 0) + (inspByProject.get(pid) || 0);
+          return Object.assign(decorated, {
+            hot_score: hotScore,
+            last_edited_at: projectLastEditedAt(decorated)
+          });
+        }));
       }
       if (method === 'POST') {
         const b = await readBody(req);
@@ -2502,6 +2518,36 @@ function decorateProject(p, lastScanIdx) {
     rel_commit: relTime(p.last_commit_at),
     last_scan: lastScan
   });
+}
+
+/** 按项目 id 统计活动记录数（提交 + 任务 + 队列项 + 灵感条目 → hot_score / 最热门排序依据） */
+function countByProjectId(rows) {
+  const m = new Map();
+  for (const r of rows || []) {
+    const id = String((r && r.project_id) || '');
+    if (!id) continue;
+    m.set(id, (m.get(id) || 0) + 1);
+  }
+  return m;
+}
+/** 归一化日期字符串为 YYYY-MM-DD HH:mm:ss，便于按字典序比较 */
+function normalizeStamp(v) {
+  const s = String(v || '').trim();
+  if (!s) return '';
+  const m = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(s);
+  if (!m) return s;
+  const pad = (n) => String(n).padStart(2, '0');
+  return m[1] + '-' + pad(m[2]) + '-' + pad(m[3]) + ' ' + pad(m[4] || 0) + ':' + pad(m[5] || 0) + ':' + pad(m[6] || 0);
+}
+/** 最近编辑时间：最近提交 / 最近改动文件 mtime 取最大值；都没有时回退项目记录更新时间 */
+function projectLastEditedAt(p) {
+  const recent = Array.isArray(p && p.recent_files) ? p.recent_files : [];
+  let best = '';
+  const consider = (v) => { const s = normalizeStamp(v); if (s && s > best) best = s; };
+  consider(p && p.last_commit_at);
+  recent.forEach(f => consider(f && f.mtime));
+  if (best) return best;
+  return normalizeStamp((p && (p.updated_at || p.created_at)) || '');
 }
 
 function maskKey(k) {

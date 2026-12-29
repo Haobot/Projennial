@@ -114,6 +114,15 @@ function section(t) { console.log(`\n── ${t} ──`); }
   check('bootstrap 下发热点项目（刷新 / 重启后恢复）', r.body.data.settings.hot_project_id === 'p-hot-test', r.body.data.settings.hot_project_id);
   await req('POST', '/api/settings', { hot_project_id: '' });
 
+  // 3d 项目选择框排序：设置键 project_sort（recent / hot / name_asc / name_desc）
+  r = await req('GET', '/api/settings');
+  check('设置含 project_sort 默认值 recent', r.body.data && r.body.data.project_sort === 'recent', JSON.stringify(r.body.data && r.body.data.project_sort));
+  r = await req('POST', '/api/settings', { project_sort: 'name_desc' });
+  check('POST /api/settings 保存项目排序', r.body.ok && r.body.data.project_sort === 'name_desc', JSON.stringify(r.body).slice(0, 200));
+  r = await req('GET', '/api/bootstrap');
+  check('bootstrap 下发项目排序（重开 / 换 origin 后恢复）', r.body.data.settings.project_sort === 'name_desc', r.body.data.settings.project_sort);
+  await req('POST', '/api/settings', { project_sort: 'recent' });
+
   // 4 项目
   section('4. 项目 CRUD');
   r = await req('GET', '/api/projects');
@@ -151,6 +160,9 @@ function section(t) { console.log(`\n── ${t} ──`); }
   const scanned = r.body.data.find(p => p.id === testPid);
   check('扫描后文件数 > 0', scanned && scanned.file_count > 0, 'file_count=' + (scanned && scanned.file_count));
   check('扫描后健康度已计算', scanned && scanned.health >= 0 && scanned.health <= 100, 'health=' + (scanned && scanned.health));
+  check('项目下发 hot_score 与 last_edited_at（项目选择框排序依据）',
+    scanned && typeof scanned.hot_score === 'number' && typeof scanned.last_edited_at === 'string' && scanned.last_edited_at.length > 0,
+    scanned && (scanned.hot_score + ' / ' + scanned.last_edited_at));
   check('扫描后生成结论', scanned && String(scanned.auto_summary || '').length > 5, (scanned && scanned.auto_summary || '').slice(0, 80));
   // 曾经这里只断言"长度 > 5"，于是"路径无效，无法扫描。…"（22 字）能一路绿灯 ——
   // 而实际缺陷正是 buildSummary 取错字段名，把**每一次**扫描结论都写成了这句话。

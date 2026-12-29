@@ -84,6 +84,7 @@
       openMeetingId: '',
       selection: {}                 // meetingId -> 已勾选的待应用 change id 数组
     },
+    projectSort: 'recent', // 项目选择框排序方式：recent 最近编辑 / hot 最热门 / name_asc 名称升序 / name_desc 名称降序（localStorage pm_project_sort + settings.project_sort）
     // 用户反馈（v2.1）：提交的使用建议草稿 + 本机反馈收件箱列表
     feedback: { items: [], total: 0, draft: '', submitting: false, error: '', lastSubmittedAt: '', autofocus: false },
     // 跨机协作（M13）：status/inbox 来自 /api/peer/*；tab 为当前子页；pair/mcp 为一次性拉取结果
@@ -892,6 +893,93 @@
     } catch (e) { }
   }
 
+  // ---------------- 项目选择框排序 ----------------
+  // 排序方式：recent 最近编辑 / hot 最热门 / name_asc 名称升序 / name_desc 名称降序。
+  // 浮窗隐藏会卸载 iframe、桌面版重启后端口变化还会换 origin：
+  // localStorage pm_project_sort 做同源快速缓存，服务端 settings.project_sort 兜底跨 origin 恢复。
+  const LS_PROJECT_SORT = 'pm_project_sort';
+  const DEFAULT_PROJECT_SORT = 'recent';
+  const PROJECT_SORT_OPTIONS = [
+    { id: 'recent', label: '按最近编辑' },
+    { id: 'hot', label: '按最热门' },
+    { id: 'name_asc', label: '按名称升序' },
+    { id: 'name_desc', label: '按名称降序' }
+  ];
+  function normalizeProjectSort(v) {
+    const id = String(v || '');
+    return PROJECT_SORT_OPTIONS.some(o => o.id === id) ? id : DEFAULT_PROJECT_SORT;
+  }
+  function readProjectSort() {
+    try { return localStorage.getItem(LS_PROJECT_SORT) || ''; } catch (e) { return ''; }
+  }
+  function writeProjectSort(v) {
+    try { if (v) localStorage.setItem(LS_PROJECT_SORT, v); else localStorage.removeItem(LS_PROJECT_SORT); } catch (e) { }
+  }
+  function projectSortLabel(id) {
+    const hit = PROJECT_SORT_OPTIONS.find(o => o.id === normalizeProjectSort(id));
+    return hit ? hit.label : PROJECT_SORT_OPTIONS[0].label;
+  }
+  function projectStampMs(v) {
+    const s = String(v || '').trim();
+    if (!s) return 0;
+    const m = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(s);
+    if (m) return new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)).getTime();
+    const t = Date.parse(s.replace(' ', 'T'));
+    return isNaN(t) ? 0 : t;
+  }
+  /** 最近编辑时间：最近提交 / 最近改动文件 mtime 取最大值；都没有时回退项目记录更新时间（扫描会统一刷新 updated_at，不优先用） */
+  function projectLastEditedAt(p) {
+    if (!p) return 0;
+    let best = projectStampMs(p.last_edited_at);
+    const consider = (v) => { const t = projectStampMs(v); if (t > best) best = t; };
+    consider(p.last_commit_at);
+    const files = Array.isArray(p.recent_files) ? p.recent_files : [];
+    files.forEach(f => consider(f && f.mtime));
+    if (!best) consider(p.updated_at || p.created_at);
+    return best;
+  }
+  /** 最热门：服务端按项目累计活动量（提交 + 任务 + 队列项 + 灵感条目）下发 hot_score */
+  function projectHotScore(p) {
+    return p ? num(p.hot_score) : 0;
+  }
+  function projectNameCompare(a, b) {
+    const an = String((a && a.name) || ''), bn = String((b && b.name) || '');
+    return an.localeCompare(bn, 'zh-CN', { numeric: true, sensitivity: 'base' }) ||
+      an.localeCompare(bn, 'zh-CN') ||
+      String((a && a.id) || '').localeCompare(String((b && b.id) || ''));
+  }
+  /** 按当前排序方式返回新数组（不改动 state.projects 原顺序）；支持显式传入模式便于测试 */
+  function sortProjects(list, mode) {
+    const arr = (list || []).slice();
+    const m = normalizeProjectSort(mode === undefined ? state.projectSort : mode);
+    if (m === 'recent') {
+      arr.sort((a, b) => (projectLastEditedAt(b) - projectLastEditedAt(a)) || projectNameCompare(a, b));
+    } else if (m === 'hot') {
+      arr.sort((a, b) => (projectHotScore(b) - projectHotScore(a)) || projectNameCompare(a, b));
+    } else if (m === 'name_asc') {
+      arr.sort(projectNameCompare);
+    } else {
+      arr.sort((a, b) => projectNameCompare(b, a));
+    }
+    return arr;
+  }
+  /** 项目选择框的排序切换入口（与当前排序状态同步） */
+  function projectSortSelectHtml(id) {
+    const cur = normalizeProjectSort(state.projectSort);
+    return '<select class="select proj-sort-select" id="' + esc(id) + '" aria-label="项目排序方式" title="项目排序方式">' +
+      PROJECT_SORT_OPTIONS.map(o => '<option value="' + o.id + '"' + (o.id === cur ? ' selected' : '') + '>' + esc(o.label) + '</option>').join('') +
+      '</select>';
+  }
+  /** 切换排序：写内存 + localStorage + 服务端 settings（跨 origin / 重开恢复） */
+  function setProjectSort(v) {
+    const next = normalizeProjectSort(v);
+    state.projectSort = next;
+    writeProjectSort(next);
+    if (state.settings) state.settings.project_sort = next;
+    try { api('/api/settings', { method: 'POST', body: { project_sort: next } }).catch(() => { }); } catch (e) { }
+    return next;
+  }
+  const PROJECT_SORT_SELECT_IDS = ['insProjectSort', 'qProjectSort', 'archProjectSort', 'anProjectSort'];
   // ---------------- 项目收藏 ----------------
   // favorite=1 的项目在所有项目选择框中置顶，并在项目页收藏栏集中展示。
   function isFavoriteProject(p) {
@@ -903,8 +991,9 @@
       .sort((a, b) => ((isFavoriteProject(b.p) ? 1 : 0) - (isFavoriteProject(a.p) ? 1 : 0)) || (a.i - b.i))
       .map(x => x.p);
   }
+  /** 项目选择框选项：收藏置顶 + 当前排序方式 */
   function projectSelectOptions(projects, selectedId) {
-    return projectsFavoritesFirst(projects).map(p =>
+    return projectsFavoritesFirst(sortProjects(projects, state.projectSort)).map(p =>
       '<option value="' + esc(p.id) + '"' + (String(selectedId === undefined || selectedId === null ? '' : selectedId) === String(p.id) ? ' selected' : '') + '>' +
       (isFavoriteProject(p) ? '★ ' : '') + esc(p.name) + '</option>').join('');
   }
@@ -1609,7 +1698,7 @@
         '<span>显示已归档</span><span class="pill">' + archivedTasks.length + '</span></label>' : '') +
       (projects.length ? '<select class="select insp-project-select" id="insProject" aria-label="选择归档项目">' +
         projectSelectOptions(projects, pid) +
-        '</select>' : '') +
+        '</select>' + projectSortSelectHtml('insProjectSort') : '') +
       '<button type="button" class="btn ins-archive-btn" id="btnInsArchive" aria-label="查看归档">' +
       icon('archive', 16) +
       (archivedTasks.length ? '<span class="ins-archive-count">' + archivedTasks.length + '</span>' : '') +
@@ -2602,6 +2691,7 @@
       '<select class="select" id="qProject" style="min-width:170px;flex:0 0 auto">' +
       projectSelectOptions(projects, pid) +
       '</select>' +
+      projectSortSelectHtml('qProjectSort') +
       '<input class="input" id="qNewTitle" placeholder="新功能标题，如：支持导出 CSV 报表" style="flex:1.2;min-width:170px">' +
       '<input class="input" id="qNewDesc" placeholder="一句话描述（可选）" style="flex:2;min-width:200px">' +
       '<button class="btn btn-sm" id="btnQueueAdd">' + icon('plus', 15) + ' 添加</button>' +
@@ -2867,7 +2957,7 @@
       '</div><div class="head-actions">' +
       (projects.length ? '<select class="select" id="archProject">' +
         projectSelectOptions(projects, arch.projectId) +
-        '</select>' : '') +
+        '</select>' + projectSortSelectHtml('archProjectSort') : '') +
       '</div></div>';
 
     if (!projects.length) {
@@ -2985,7 +3075,7 @@
       '</div><div class="head-actions">' +
       (projects.length ? '<select class="select" id="anProject">' +
         projectSelectOptions(projects, an.projectId) +
-        '</select>' : '') +
+        '</select>' + projectSortSelectHtml('anProjectSort') : '') +
       '</div></div>';
 
     if (!projects.length) {
@@ -6745,6 +6835,13 @@
         return;
       }
       if (id === 'insProject') { state.inspiration.projectId = e.target.value; state.inspiration.selected = []; rememberHotProject(e.target.value); renderInspiration(); }
+      if (PROJECT_SORT_SELECT_IDS.indexOf(id) >= 0) {
+        setProjectSort(e.target.value);
+        if (id === 'insProjectSort') renderInspiration();
+        else if (id === 'qProjectSort') renderQueue();
+        else if (id === 'archProjectSort') renderArchitecture();
+        else if (id === 'anProjectSort') renderAnalysis();
+      }
       if (id === 'insShowArchived') { state.inspiration.showArchived = !!e.target.checked; renderInspiration(); }
     });
 
@@ -6856,6 +6953,10 @@
 
     // 热点项目：同源 localStorage 先还原（bootstrap 回来后若没有，再用服务端 settings.hot_project_id）
     state.hotProjectId = readHotProject();
+    // 项目选择框排序：同源 localStorage 先还原（bootstrap 回来后若没有合法缓存，再用服务端 settings.project_sort 兜底）
+    const cachedProjectSort = readProjectSort();
+    const hasCachedProjectSort = PROJECT_SORT_OPTIONS.some(o => o.id === cachedProjectSort);
+    state.projectSort = normalizeProjectSort(cachedProjectSort);
 
     // URL 参数：便于无交互场景定位视图与主题（不污染主流程）
     const qp = new URLSearchParams(location.search);
@@ -6883,6 +6984,10 @@
       if (!state.hotProjectId) {
         state.hotProjectId = String(state.settings.hot_project_id || '');
         if (state.hotProjectId) writeHotProject(state.hotProjectId);
+      }
+      if (!hasCachedProjectSort && state.settings.project_sort) {
+        state.projectSort = normalizeProjectSort(state.settings.project_sort);
+        writeProjectSort(state.projectSort);
       }
       // 界面语言：settings.ui_lang（默认 auto = 跟随系统）；解析后翻译 DOM
       state.uiLang = uiLangSetting(state.settings.ui_lang);

@@ -60,6 +60,7 @@ function section(t) { console.log('\n── ' + t + ' ──'); }
   ok('主 Slogan 英文词典不含 Nurture 旧译变体', !Object.keys(EN).some(k => /Nurture/i.test(EN[k])));
   ok('新增界面语言文案已翻译', I18N.translate('界面语言') !== '界面语言' && I18N.translate('跟随系统（自动）') !== '跟随系统（自动）');
   ok('「跟随系统」主题文案已翻译', I18N.translate('跟随系统') === 'Follow system' && I18N.translate('浅色 → 极简浅色 · 深色 → 年轮') === 'Light → Minimal Light · Dark → Projennial');
+  ok('项目选择框排序文案已翻译', I18N.translate('按最近编辑') === 'By recently edited' && I18N.translate('按最热门') === 'By most active' && I18N.translate('按名称升序') === 'Name ascending' && I18N.translate('按名称降序') === 'Name descending' && I18N.translate('项目排序方式') === 'Project sort order');
   ok('项目收藏文案已翻译', I18N.translate('收藏项目') === 'Favorite projects' && I18N.translate('收藏') === 'Favorite' && I18N.translate('取消收藏') === 'Remove favorite' && I18N.translate('已收藏：') === 'Favorited: ' && I18N.translate('已取消收藏：') === 'Removed from favorites: ' && I18N.translate('收藏操作失败：') === 'Favorite operation failed: ');
   ok('「跟随系统」切换提示已翻译（无中文残留）', I18N.translate('已随系统切换到「年轮」主题') === 'Switched to the “Projennial” theme following the system' && I18N.translate('已切换到「跟随系统」主题') === 'Switched to “Follow system” theme');
   ok('左下角版本号与更新提示文案已翻译', I18N.translate('版本') === 'Version' && I18N.translate('当前版本') === 'Current version' && I18N.translate('发现新版本可更新') === 'Update available');
