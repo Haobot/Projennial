@@ -271,6 +271,41 @@
     '在任务卡片或任务详情中点击「归档」，归档后的任务会出现在这里': 'Click “Archive” on a task card or in task details; archived tasks will appear here',
     '个（在「灵感」页查看归档）': '(view archive on the Inspiration page)'
   });
+  // 已连接 Harness 工具配置与 todo 执行面板
+  Object.assign(EN, {
+    'Harness 工具（已连接）': 'Harness tools (connected)',
+    '默认 Harness 工具': 'Default Harness tool',
+    '未设置（todo 沿用派发通道）': 'Not set (todo uses the dispatch channel)',
+    ' · 年轮插件已连接': ' · Projennial plugin connected',
+    'todo 执行时默认使用这个工具；在任务执行面板点击主按钮即可，点旁边的小三角可临时选用其他已连接的 Harness 工具。': 'Todo execution uses this tool by default. Click the main button in the task panel; use the small triangle next to it to temporarily run with another connected Harness tool.',
+    '暂未发现已连接的 Harness 工具。可安装本机 AI 编码 CLI，或在 Harness 宿主中安装 Projennial · 年轮插件（DSH / Kimi Code / ZCode / WorkBuddy）；连接后会自动出现在这里。': 'No connected Harness tools yet. Install a local AI coding CLI or install the Projennial plugin in a Harness host (DSH / Kimi Code / ZCode / WorkBuddy); connected tools appear here automatically.',
+    '已连接': 'Connected',
+    '已安装 CLI': 'CLI installed',
+    '年轮插件': 'Projennial plugin',
+    '默认': 'Default',
+    '在 todo 执行菜单中启用': 'Enable in todo execution menu',
+    '已启用': 'Enabled',
+    '已停用': 'Disabled',
+    '命令模板': 'Command template',
+    '已连接插件可直接执行（可选填 CLI 模板）': 'Connected plugin can execute directly (optional CLI template)',
+    '例如：claude -p': 'e.g. claude -p',
+    '默认模板：': 'Default template: ',
+    '已连接可执行插件，无需本机安装 CLI 也可执行。': 'Connected executable plugin can run without a local CLI installation.',
+    '尚未检测到可用的 CLI 命令，请填写命令模板或连接对应的年轮插件。': 'No usable CLI command detected yet; enter a command template or connect the matching Projennial plugin.',
+    '设为默认': 'Set as default',
+    '填入默认模板': 'Use default template',
+    '未连接：': 'Not connected: ',
+    '保存 Harness 设置': 'Save Harness settings',
+    '重新探测': 'Rescan',
+    'Harness 设置已保存': 'Harness settings saved',
+    '已重新探测 Harness 工具': 'Harness tools rescanned',
+    '选择其他已连接的 Harness 工具': 'Choose another connected Harness tool',
+    '正在加载已连接的 Harness 工具…': 'Loading connected Harness tools…',
+    '暂无已连接的 Harness 工具。请先到「设置 → Harness 工具」查看或配置。': 'No connected Harness tools. Check or configure them in Settings → Harness tools.',
+    '年轮插件已连接': 'Projennial plugin connected',
+    '把结果写回下一步计划': 'Write result to next-step plan',
+    '正在探测已连接的 Harness 工具…': 'Detecting connected Harness tools…'
+  });
   var api = { detectSystemLang: detectSystemLang, resolveLang: resolveLang, translate: translate, EN: EN };
   if (root) { root.PM_I18N_EN = EN; root.PM_I18N = api; }
   if (typeof module === 'object' && module.exports) module.exports = api;

@@ -408,6 +408,18 @@ async function detectAll() {
   return list;
 }
 
+/** 只探测单个已知 Harness（按 id）；未知 id 返回 null。 */
+async function probeById(harnessId) {
+  const def = HARNESS_DEFS.find((d) => d.id === harnessId);
+  if (!def) return null;
+  try { return await probeOne(def); } catch (e) {
+    return Object.assign({
+      id: def.id, name: def.name, vendor: def.vendor, docs: def.docs,
+      stdin: def.stdin, inline: def.inline, templates: def.templates
+    }, { installed: false, version: '', binPath: '', status: 'error', error: String((e && e.message) || e) });
+  }
+}
+
 /**
  * 连通性实测：用极简提示词真实调用一次，判断鉴权/配额是否正常。
  * ⚠️ 会消耗少量 token，只在用户手动点"测试"时调用。
@@ -487,4 +499,4 @@ function defaultTemplate(harnessId) {
   return Object.assign({}, t, { cmd: String(t.cmd).split('{bin}').join(launcher) });
 }
 
-module.exports = { detectAll, testConnect, defaultTemplate, HARNESS_DEFS };
+module.exports = { detectAll, probeById, testConnect, defaultTemplate, HARNESS_DEFS };

@@ -19,6 +19,7 @@
     "test:inspiration": "node tests/inspiration-unit.js",
     "test:gantt": "node tests/gantt-unit.js",
     "test:archive": "node tests/task-archive-test.js",
+    "test:harness": "node tests/harness-connection.js",
     "test:cloudbase": "node tests/cloudbase-feedback-function.js",
     "test:copy-prompt": "node tests/copy-prompt-e2e.js",
     "test:brand": "node tests/brand-check.js",

@@ -600,6 +600,37 @@ function startInspirationBridge(ctx, instanceFile) {
   });
 }
 
+/** 调桌面实例的 JSON API（本机回环，超时收敛为 { ok:false }）。 */
+function desktopJson(method, urlStr, body, timeoutMs) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const fin = (v) => { if (!settled) { settled = true; resolve(v); } };
+    let u;
+    try { u = new URL(urlStr); } catch (e) { return fin({ ok: false, error: '地址不合法' }); }
+    const payload = body === undefined ? null : Buffer.from(JSON.stringify(body), 'utf8');
+    const headers = { Accept: 'application/json' };
+    if (payload) { headers['Content-Type'] = 'application/json'; headers['Content-Length'] = payload.length; }
+    let req;
+    try {
+      req = http.request(u, { method: method || 'GET', headers }, (res) => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', (c) => { text += c; if (text.length > 256 * 1024) { try { req.destroy(); } catch (e) { } fin({ ok: false, error: '响应过大' }); } });
+        res.on('end', () => {
+          let j = null;
+          try { j = JSON.parse(text); } catch (e) { j = null; }
+          if (res.statusCode >= 200 && res.statusCode < 300 && j && j.ok) fin({ ok: true, data: j.data });
+          else fin({ ok: false, status: res.statusCode, error: (j && j.error) || ('HTTP ' + res.statusCode) });
+        });
+      });
+    } catch (e) { return fin({ ok: false, error: String((e && e.message) || e) }); }
+    req.setTimeout(timeoutMs || 2000, () => { try { req.destroy(); } catch (e) { } fin({ ok: false, error: 'timeout' }); });
+    req.on('error', (e) => fin({ ok: false, error: String((e && e.message) || e) }));
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
 export function apply(ctx, config) {
   ctx.effect(() => {
     const cfg = config || {};
@@ -610,6 +641,28 @@ export function apply(ctx, config) {
 
     const bridgeState = { phase: 'starting', url: '', error: '', available: false, provider: '', model: '', reason: '' };
     let bridgeHandle = null;
+
+    // 向桌面实例注册「已连接的 Harness 插件」并定期心跳，供客户端设置页与 todo 执行面板使用。
+    // 即使本机没有安装 dsh CLI，客户端也能通过 /pm/harness-job/* 把任务派发到 DSH 任务窗口。
+    let harnessHeartbeatTimer = null;
+    let harnessRegisteredUrl = '';
+    const harnessConnectBody = () => ({
+      id: 'dsh', name: 'DeepSeek Harness', plugin: 'dsh-projennial', version: PLUGIN_VERSION,
+      pid: process.pid, capabilities: { execute: true, mode: 'poll', context: true }
+    });
+    const heartbeatHarness = async () => {
+      try {
+        const rec = readInstanceRecord(instanceFile);
+        if (!rec.ok) return;
+        const r = await desktopJson('POST', rec.url + '/api/harness/connect', harnessConnectBody(), 1500);
+        if (r && r.ok) harnessRegisteredUrl = rec.url;
+      } catch (e) { /* 桌面版未启动时静默等待下次心跳 */ }
+    };
+    heartbeatHarness();
+    if (typeof setInterval === 'function') {
+      harnessHeartbeatTimer = setInterval(heartbeatHarness, 15000);
+      if (harnessHeartbeatTimer && typeof harnessHeartbeatTimer.unref === 'function') harnessHeartbeatTimer.unref();
+    }
 
     const bridgeStarted = (async () => {
       try {
@@ -651,6 +704,53 @@ export function apply(ctx, config) {
             if (url.pathname === '/pm/info' || url.pathname === '/pm/info/') {
               res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
               res.end(JSON.stringify(infoPayload(snap, bridgeState), null, 2));
+              return;
+            }
+
+            // 供客户端插件半侧轮询「以 DSH 执行」的任务（同源代理，跨机打开 DSH 也可用）
+            if (url.pathname === '/pm/harness-job/next' && req.method === 'GET') {
+              if (isRemoteClient(req)) {
+                res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+                res.end(JSON.stringify({ ok: false, error: '只能在 DSH 所在的本机领取任务' }));
+                return;
+              }
+              if (snap.phase !== 'ready') {
+                res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+                res.end(JSON.stringify({ ok: false, error: snap.error || '桌面实例未连接' }));
+                return;
+              }
+              const r = await desktopJson('GET', snap.url + '/api/harness/jobs/next?harness=dsh&pid=' + encodeURIComponent(String(process.pid)), undefined, 2000);
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+              res.end(JSON.stringify(r && r.ok ? { ok: true, data: { job: (r.data && r.data.job) || null } } : { ok: false, error: (r && r.error) || '无法拉取任务' }));
+              return;
+            }
+            if (url.pathname === '/pm/harness-job/complete' && req.method === 'POST') {
+              if (isRemoteClient(req)) {
+                res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+                res.end(JSON.stringify({ ok: false, error: '只能在 DSH 所在的本机回执任务' }));
+                return;
+              }
+              if (snap.phase !== 'ready') {
+                res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+                res.end(JSON.stringify({ ok: false, error: snap.error || '桌面实例未连接' }));
+                return;
+              }
+              let body = null;
+              try {
+                const chunks = [];
+                let size = 0;
+                for await (const c of req) { size += c.length; if (size > 512 * 1024) break; chunks.push(c); }
+                body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+              } catch (e) { body = null; }
+              const jid = body && body.id ? String(body.id) : '';
+              if (!jid) {
+                res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+                res.end(JSON.stringify({ ok: false, error: '缺少任务 id' }));
+                return;
+              }
+              const r = await desktopJson('POST', snap.url + '/api/harness/jobs/' + encodeURIComponent(jid) + '/complete', body, 3000);
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+              res.end(JSON.stringify(r && r.ok ? { ok: true, data: r.data } : { ok: false, error: (r && r.error) || '回执失败' }));
               return;
             }
 
@@ -715,6 +815,10 @@ export function apply(ctx, config) {
 
     return async () => {
       try { if (typeof disposeRoute === 'function') disposeRoute(); } catch (e) { }
+      try { if (harnessHeartbeatTimer) clearInterval(harnessHeartbeatTimer); } catch (e) { }
+      try {
+        if (harnessRegisteredUrl) await desktopJson('POST', harnessRegisteredUrl + '/api/harness/disconnect', { id: 'dsh', pid: process.pid }, 1200);
+      } catch (e) { }
       try { await bridgeStarted; } catch (e) { }
       try { if (bridgeHandle) await bridgeHandle.close(); } catch (e) { }
     };

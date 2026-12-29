@@ -231,7 +231,7 @@ localStorage。地址 `/pm/` 仍可直接访问。
 
 ### 3. 管理与调度
 - 任务看板（待办 / 进行中 / 已完成 / 阻塞），支持优先级 P0-P2、到期日、验收标准；任务卡片与详情抽屉均可手动归档（归档任务不进入看板列，可在灵感页查看归档并恢复到待办）。
-- **AI Harness 探测器**（v1.2 核心）：自动探测本机已安装的 AI 编码 CLI（Claude Code / CodeBuddy / Zcode / Kimi Code / Codex / Gemini / Qwen / Aider / DeepSeek Harness），列出每个 Harness 的预设命令模板，一键选用并自动切到 CLI 派发通道。**Projennial 不自己写代码** —— 它负责编排、上下文组装、提示词生成，然后把执行交给本机最强的 Harness，让 Agent 循环、上下文压缩、代码库索引与错误恢复都跑在最好的实现上。Zcode（智谱 Bigmodel / GLM 系）作为 Electron 应用单独处理 —— 探测器自动定位 `C:\Program Files\ZCode\resources\glm\zcode.cjs` 绝对路径并用 node 引导执行。DeepSeek Harness 走 `dsh --profile headless` 一次性执行模式派发。
+- **AI Harness 探测器 / 已连接 Harness 工具**（v1.2 核心）：自动探测本机已安装的 AI 编码 CLI（Claude Code / CodeBuddy / Zcode / Kimi Code / Codex / Gemini / Qwen / Aider / DeepSeek Harness），列出每个 Harness 的预设命令模板，一键选用并自动切到 CLI 派发通道。各 Harness 对应的年轮插件（DSH / Kimi Code / ZCode / WorkBuddy）也会向客户端注册连接心跳；「设置 → Harness 工具」可查看已连接工具、选择默认 Harness 工具并配置启用状态和命令模板（持久化到 settings）。todo 执行面板默认使用默认工具，旁边的小三角可临时选择其他已连接的 Harness 工具；DSH 插件联动时即使未安装 `dsh` CLI 也能通过 DSH 任务窗口执行。**Projennial 不自己写代码** —— 它负责编排、上下文组装、提示词生成，然后把执行交给本机最强的 Harness，让 Agent 循环、上下文压缩、代码库索引与错误恢复都跑在最好的实现上。Zcode（智谱 Bigmodel / GLM 系）作为 Electron 应用单独处理 —— 探测器自动定位 `C:\Program Files\ZCode\resources\glm\zcode.cjs` 绝对路径并用 node 引导执行。DeepSeek Harness 走 `dsh --profile headless` 一次性执行模式派发。
 - **提示词自动生成**：把「任务 + 项目上下文（路径、分支、最近提交、下一步计划、最近改动文件）+ 验收标准」拼成可直接粘贴给任意 AI 编码工具的提示词。三种风格：续作型 / 实现型 / 巡检型。
 - **派发执行**：三种通道
   | 通道 | 说明 | 默认 |

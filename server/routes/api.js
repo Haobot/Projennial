@@ -28,6 +28,7 @@ const crypto = require('crypto');
 const inspiration = require('../lib/inspiration');
 const gantt = require('../lib/gantt');
 const harness = require('../lib/harness');
+const harnessHub = require('../lib/harnessHub');
 const peerApi = require('./peer-api');
 const dshBridge = require('../lib/dshBridge');
 const taskArchive = require('../lib/taskArchive');
@@ -64,6 +65,8 @@ const DEFAULT_SETTINGS = {
   memory_scan_interval_min: '60',
   dispatch_channel: 'manual',
   cli_command: '',
+  harness_default: '',
+  harness_config: '',
   cli_timeout_min: '20',
   api_base_url: '',
   api_model: '',
@@ -206,6 +209,7 @@ async function syncConfig(app) {
     apiModel: s.api_model,
     apiTimeoutMin: toInt(s.api_timeout_min, 10)
   };
+  app.config.harness = harnessHub.readConfig(s);
   app.config.ui = { theme: s.theme, density: s.density };
   app.config.rulesync = {
     checkIntervalMin: toInt(s.rulesync_check_interval_min, 30)
@@ -332,11 +336,149 @@ function dispatchOnce(app, settings, opts) {
     config: app.config,
     configLocal: app.configLocal,
     apiKey: (app.configLocal || {}).apiKey,
-    cliCommand: settings.cli_command,
+    cliCommand: opts.cliCommand !== undefined ? opts.cliCommand : settings.cli_command,
     apiBaseUrl: settings.api_base_url,
     apiModel: settings.api_model,
     timeoutMin: toInt(settings.cli_timeout_min, 20)
   });
+}
+
+// ---------------- 已连接 Harness 工具 ----------------
+/** 把探测结果、插件连接与用户配置合并成前端可直接展示的一项。 */
+function decorateHarnessItem(it, cfg) {
+  const id = String(it.id || '');
+  const tool = (cfg.tools && cfg.tools[id]) || {};
+  const plugin = harnessHub.pluginSummary(id);
+  const templates = Array.isArray(it.templates) ? it.templates : [];
+  const configuredCmd = String(tool.cmd || '').trim();
+  const defaultCmd = templates[0] && templates[0].cmd ? String(templates[0].cmd) : '';
+  const pluginExec = !!(plugin && plugin.execute);
+  const hasCli = !!it.installed || !!configuredCmd;
+  return Object.assign({}, it, {
+    templates,
+    installed: !!it.installed,
+    connected: !!it.installed || !!plugin,
+    plugin,
+    pluginConnected: !!plugin,
+    pluginCanExecute: pluginExec,
+    canExecute: hasCli || pluginExec,
+    enabled: tool.enabled !== undefined ? tool.enabled : true,
+    command: configuredCmd || defaultCmd,
+    configuredCommand: configuredCmd,
+    isDefault: cfg.default === id,
+    sources: [it.installed ? 'cli' : '', plugin ? 'plugin' : ''].filter(Boolean)
+  });
+}
+
+async function buildHarnessItems(settings) {
+  const cfg = harnessHub.readConfig(settings);
+  const list = (await harness.detectAll()).map((it) => decorateHarnessItem(it, cfg));
+  const seen = new Set(list.map((x) => x.id));
+  for (const conn of harnessHub.listConnections()) {
+    if (seen.has(conn.id)) continue;
+    seen.add(conn.id);
+    list.push(decorateHarnessItem({
+      id: conn.id,
+      name: conn.name || conn.id,
+      vendor: conn.plugin || 'Projennial 插件',
+      docs: '',
+      stdin: false,
+      inline: true,
+      installed: false,
+      version: conn.version || '',
+      status: 'plugin',
+      templates: []
+    }, cfg));
+  }
+  return { cfg, items: list };
+}
+
+/**
+ * 以指定 Harness 执行一次任务：
+ *  - 已连接且声明可执行的插件优先（拉取任务协议；超时且有 CLI 时回退 CLI）；
+ *  - 否则走本机 CLI 模板（已安装 CLI 或用户在设置里填写的自定义命令模板）。
+ */
+async function runHarnessTask(app, settings, harnessId, opts) {
+  const o = opts || {};
+  const id = String(harnessId || '').trim();
+  const startedAt = nowStr();
+  const t0 = Date.now();
+  const cfg = harnessHub.readConfig(settings);
+  const tool = (cfg.tools && cfg.tools[id]) || {};
+  if (!id) {
+    return { ok: false, channel: 'harness', harness: '', startedAt, finishedAt: nowStr(), durationMs: 0, output: '', error: '未选择 Harness 工具' };
+  }
+  if (tool.enabled === false) {
+    return { ok: false, channel: 'harness', harness: id, startedAt, finishedAt: nowStr(), durationMs: Date.now() - t0, output: '', error: '该 Harness 工具已在设置中停用' };
+  }
+  const def = harness.HARNESS_DEFS.find((d) => d.id === id) || null;
+  let probed = null;
+  if (def) { try { probed = await harness.probeById(id); } catch (e) { probed = null; } }
+  const name = (probed && probed.name) || (def && def.name) || (harnessHub.pluginSummary(id) || {}).displayName || (harnessHub.pluginSummary(id) || {}).name || id;
+  const templates = (probed && Array.isArray(probed.templates) && probed.templates.length)
+    ? probed.templates
+    : (harness.defaultTemplate(id) ? [harness.defaultTemplate(id)] : []);
+  const configuredCmd = String(tool.cmd || '').trim();
+  const cmd = configuredCmd || (templates[0] && templates[0].cmd ? String(templates[0].cmd) : '');
+  const hasCli = !!(probed && probed.installed) || !!configuredCmd;
+
+  if (harnessHub.pluginExecutable(id)) {
+    const job = harnessHub.enqueueJob(id, {
+      prompt: o.prompt || '',
+      cwd: o.cwd || '',
+      taskId: (o.task && o.task.id) || '',
+      taskTitle: (o.task && o.task.title) || '',
+      projectName: (o.project && o.project.name) || '',
+      sessionId: (o.task && o.task.session_id) || '',
+      style: o.style || ''
+    });
+    const ack = await harnessHub.waitJob(job, 6000);
+    if (ack) {
+      const output = ack.output || (ack.ok ? ('已在 ' + name + ' 插件中启动执行' + (ack.sessionId ? '（会话 ' + ack.sessionId + '）' : '')) : '');
+      return {
+        ok: !!ack.ok,
+        channel: 'plugin',
+        harness: id,
+        harnessName: name,
+        startedAt,
+        finishedAt: nowStr(),
+        durationMs: Date.now() - t0,
+        output,
+        error: ack.ok ? '' : (ack.error || '插件执行失败'),
+        sessionId: ack.sessionId || '',
+        workspaceId: ack.workspaceId || '',
+        workspacePath: ack.workspacePath || '',
+        workspaceTitle: ack.workspaceTitle || '',
+        reusedSession: !!ack.reusedSession,
+        alreadyRunning: !!ack.alreadyRunning
+      };
+    }
+    harnessHub.cancelJob(job.id);
+    if (!hasCli || !cmd) {
+      return {
+        ok: false, channel: 'plugin', harness: id, harnessName: name,
+        startedAt, finishedAt: nowStr(), durationMs: Date.now() - t0, output: '',
+        error: '已连接的「' + name + '」插件没有响应执行请求：请确认对应 Harness 窗口已打开，或在「设置 → Harness 工具」中为该工具配置 CLI 命令模板。'
+      };
+    }
+  }
+
+  if (!hasCli || !cmd) {
+    return {
+      ok: false, channel: 'cli', harness: id, harnessName: name,
+      startedAt, finishedAt: nowStr(), durationMs: Date.now() - t0, output: '',
+      error: '「' + name + '」未连接：未检测到可用的 CLI 命令模板，请在「设置 → Harness 工具」中配置命令模板或连接对应的年轮插件。'
+    };
+  }
+  const r = await dispatchOnce(app, settings, {
+    channel: 'cli',
+    prompt: o.prompt || '',
+    cwd: o.cwd,
+    project: o.project || null,
+    task: o.task || null,
+    cliCommand: cmd
+  });
+  return Object.assign({}, r, { harness: id, harnessName: name });
 }
 
 // ---------------- 项目分析（v1.8）----------------
@@ -1023,17 +1165,74 @@ async function handle(req, res, app, urlObj) {
 
     // ============ AI Harness 探测与适配 ============
     if (pathname === '/api/harness' && method === 'GET') {
-      const list = await harness.detectAll();
       const s = await getSettings(app);
+      const built = await buildHarnessItems(s);
+      const list = built.items;
       return ok(res, {
         items: list,
         installedCount: list.filter(x => x.installed).length,
+        connectedCount: list.filter(x => x.connected).length,
+        default: built.cfg.default,
+        config: built.cfg,
         current: {
           channel: s.dispatch_channel || 'manual',
-          harness: s.dispatch_harness || '',
-          cliCommand: s.cli_command || s.dispatch_cli_command || ''
+          harness: s.dispatch_harness || built.cfg.default || '',
+          cliCommand: s.cli_command || s.dispatch_cli_command || '',
+          defaultHarness: built.cfg.default
         }
       });
+    }
+    // 保存 Harness 工具配置（默认工具 + 每个工具的启用状态 / 命令模板），持久化到 settings.csv
+    if (pathname === '/api/harness/config' && method === 'POST') {
+      const b = await readBody(req);
+      const cur = await getSettings(app);
+      const patched = harnessHub.applyConfigPatch(cur, b);
+      const defId = patched.config.default;
+      if (defId) {
+        const known = harness.HARNESS_DEFS.some(d => d.id === defId);
+        const connectedPlugin = harnessHub.listConnections().some(c => c.id === defId);
+        if (!known && !connectedPlugin) return fail(res, '未知 Harness 工具：' + defId);
+      }
+      await saveSettings(app, patched.settingsPatch);
+      await syncConfig(app);
+      return ok(res, {
+        default: patched.config.default,
+        tools: patched.config.tools
+      });
+    }
+    // 年轮插件注册连接 / 心跳（仅本机）：插件侧带 pid，90 秒未续期自动视为断开
+    if (pathname === '/api/harness/connect' && method === 'POST') {
+      const remote = (req.socket && req.socket.remoteAddress) || '';
+      if (!folderPicker.isLoopback(remote)) return fail(res, '只能在本机连接 Harness 插件', 403);
+      const b = await readBody(req);
+      try {
+        const rec = harnessHub.registerConnection(b);
+        return ok(res, rec);
+      } catch (e) {
+        return fail(res, String((e && e.message) || e));
+      }
+    }
+    if (pathname === '/api/harness/disconnect' && method === 'POST') {
+      const remote = (req.socket && req.socket.remoteAddress) || '';
+      if (!folderPicker.isLoopback(remote)) return fail(res, '只能在本机断开 Harness 插件', 403);
+      const b = await readBody(req);
+      return ok(res, { removed: harnessHub.disconnectConnection(b) });
+    }
+    // 插件拉取待执行的 Harness 任务（仅本机）
+    if (pathname === '/api/harness/jobs/next' && method === 'GET') {
+      const remote = (req.socket && req.socket.remoteAddress) || '';
+      if (!folderPicker.isLoopback(remote)) return fail(res, '只能在本机拉取 Harness 任务', 403);
+      const hid = String(urlObj.searchParams.get('harness') || '').trim();
+      if (!harnessHub.cleanId(hid)) return fail(res, '缺少合法的 harness 参数');
+      return ok(res, { job: harnessHub.nextJob(hid) });
+    }
+    if (seg[0] === 'api' && seg[1] === 'harness' && seg[2] === 'jobs' && seg[3] && seg[4] === 'complete' && method === 'POST') {
+      const remote = (req.socket && req.socket.remoteAddress) || '';
+      if (!folderPicker.isLoopback(remote)) return fail(res, '只能在本机回执 Harness 任务', 403);
+      const b = await readBody(req).catch(() => ({}));
+      const done = harnessHub.completeJob(decodeURIComponent(seg[3]), b);
+      if (!done) return fail(res, '任务不存在或已结束', 404);
+      return ok(res, { completed: true });
     }
     if (pathname === '/api/harness/test' && method === 'POST') {
       const b = await readBody(req);
@@ -1054,9 +1253,19 @@ async function handle(req, res, app, urlObj) {
         dispatch_harness: String(b.harness || '').trim(),
         cli_command: tpl
       });
+      // 同步写入该 Harness 的工具配置（不改变默认工具；默认工具由「设置 → Harness 工具」管理）
+      const curCfg = harnessHub.readConfig(s);
+      const hid = String(b.harness || '').trim();
+      if (harnessHub.cleanId(hid)) {
+        const toolsPatch = {};
+        toolsPatch[hid] = { cmd: tpl, enabled: true };
+        const patched = harnessHub.applyConfigPatch(s, { tools: toolsPatch });
+        await saveSettings(app, patched.settingsPatch);
+      }
       await syncConfig(app);
       return ok(res, maskSettings(s));
     }
+
 
     // ============ 项目 ============
     if (pathname === '/api/projects') {
@@ -1506,16 +1715,24 @@ async function handle(req, res, app, urlObj) {
       if (sub === 'dispatch' && method === 'POST') {
         const b = await readBody(req).catch(() => ({}));
         const style = b.style || 'continue';
-        // 设置只读一次（原先前半句里偷读一遍、后面又读一遍）
         const settings = await getSettings(app);
+        const hcfg = harnessHub.readConfig(settings);
+        const explicitHarness = String(b.harness || '').trim();
+        // 未显式指定 channel 时，优先使用设置中的默认 Harness 工具；
+        // 显式传入 channel（旧 UI / 测试）保持原来的 manual / cli / api 行为。
+        const harnessId = explicitHarness || (b.channel === undefined ? hcfg.default : '');
         const channel = b.channel || task.dispatch_channel || settings.dispatch_channel || 'manual';
         const projects = await app.store.read('projects');
         const project = projects.find(p => p.id === task.project_id);
         if (!project) return fail(res, '任务关联的项目不存在');
         const built = promptLib.buildPrompt(task, project, style, settings);
-        const res2 = await dispatchOnce(app, settings, {
-          channel, prompt: built.prompt, cwd: project.folder_path, project, task
-        });
+        const res2 = harnessId
+          ? await runHarnessTask(app, settings, harnessId, {
+              prompt: built.prompt, cwd: project.folder_path, project, task, style
+            })
+          : await dispatchOnce(app, settings, {
+              channel, prompt: built.prompt, cwd: project.folder_path, project, task
+            });
         const summary = dispatcher.summarizeResult(res2);
         const patch = {
           last_run_at: nowStr(),

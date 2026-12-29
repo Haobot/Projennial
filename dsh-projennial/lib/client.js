@@ -690,6 +690,51 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /* ---------------- 已连接 Harness 执行桥（桌面实例 → DSH 任务窗口） ----------------
+     * 桌面实例通过 /pm/harness-job/next 暴露由 DSH 执行的 todo（设置里默认工具或小三角选择 DSH），
+     * 这里领取后用 wakeDshTask 在 DSH 窗口里启动，并立即回执（与「在 DSH 中执行」同一语义）。
+     * 不依赖本机安装 dsh CLI：只要 DSH 窗口打开、插件已加载即可。
+     */
+    let harnessPollBusy = false;
+    async function pollHarnessJob(ctx) {
+      if (harnessPollBusy) return;
+      if (typeof fetch !== 'function') return;
+      const info = state.info;
+      if (!info || !info.healthy) return;
+      try { if (typeof document !== 'undefined' && document.hidden) return; } catch (e) { }
+      harnessPollBusy = true;
+      try {
+        const r = await fetch('/pm/harness-job/next', { cache: 'no-store' });
+        if (!r || !r.ok) return;
+        const j = await r.json().catch(() => null);
+        const job = j && j.ok && j.data && j.data.job;
+        if (!job || !job.id) return;
+        const payload = job.payload || {};
+        let res;
+        try {
+          res = await wakeDshTask(ctx, {
+            prompt: payload.prompt || '', title: payload.taskTitle || '',
+            folderPath: payload.cwd || '', sessionId: payload.sessionId || ''
+          });
+        } catch (e) { res = { ok: false, error: errText(e) }; }
+        const ok = !!(res && res.ok);
+        const output = ok
+          ? ('已在 DSH 任务窗口中启动' + (res.sessionId ? '（会话 ' + res.sessionId + '）' : ''))
+          : '';
+        await fetch('/pm/harness-job/complete', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: job.id, ok: ok, error: ok ? '' : ((res && res.error) || 'DSH 任务窗口没有接受这次执行'),
+            output: output, sessionId: (res && res.sessionId) || '',
+            workspaceId: (res && res.workspaceId) || '', workspacePath: (res && res.workspacePath) || '',
+            workspaceTitle: (res && res.workspaceTitle) || '',
+            reusedSession: !!(res && res.reusedSession), alreadyRunning: !!(res && res.alreadyRunning)
+          })
+        }).catch(() => { });
+      } catch (e) { /* 轮询失败不影响抽屉与其它功能 */ }
+      finally { harnessPollBusy = false; }
+    }
+
     /* ---------------- 插件入口 ---------------- */
     function apply(ctx) {
       ensureCss();
@@ -701,6 +746,14 @@ window.__ModuleLoader__.load({
         const tick = () => { if (alive) probeInfo(); };
         tick();
         const timer = typeof setInterval === 'function' ? setInterval(tick, 20000) : null;
+        return () => { alive = false; if (timer) clearInterval(timer); };
+      });
+
+      // 常驻轮询桌面实例的 Harness 执行任务（DSH 插件联动：无需安装 dsh CLI 也能执行 todo）
+      ctx.effect(() => {
+        let alive = true;
+        const tick = () => { if (alive) { pollHarnessJob(ctx).catch(() => { }); } };
+        const timer = typeof setInterval === 'function' ? setInterval(tick, 1500) : null;
         return () => { alive = false; if (timer) clearInterval(timer); };
       });
 

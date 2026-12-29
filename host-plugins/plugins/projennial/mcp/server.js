@@ -151,6 +151,45 @@ function apiRequest(method, apiPath, body, timeoutMs) {
   });
 }
 
+// ---------------- 向年轮实例注册「已连接的 Harness 插件」 ----------------
+// 插件被宿主加载后带心跳上报，客户端「设置 → Harness 工具」即可看到对应 Harness 已连接，
+// 与 DSH 插件（dsh-projennial）使用同一份连接协议。
+const HOST_HARNESS_MAP = {
+  'kimi-code': { id: 'kimi', name: 'Kimi Code' },
+  'zcode': { id: 'zcode', name: 'Zcode' },
+  'workbuddy': { id: 'codebuddy', name: 'CodeBuddy Code' }
+};
+
+function startPresenceRegistration() {
+  const host = String(process.env.PROJENNIAL_HOST || '').trim();
+  const cur = HOST_HARNESS_MAP[host];
+  if (!cur) return null;
+  const payload = {
+    id: cur.id, name: cur.name, plugin: 'projennial-host-plugin', version: SERVER_VERSION,
+    pid: process.pid, capabilities: { execute: false, context: true }
+  };
+  let alive = true;
+  const beat = () => {
+    if (!alive) return;
+    try {
+      const p = apiRequest('POST', '/api/harness/connect', payload, 3000);
+      if (p && typeof p.catch === 'function') p.catch(() => { });
+    } catch (e) { /* 年轮实例未启动：等下一次心跳 */ }
+  };
+  beat();
+  const timer = setInterval(beat, 30000);
+  if (timer && typeof timer.unref === 'function') timer.unref();
+  return () => {
+    if (!alive) return;
+    alive = false;
+    clearInterval(timer);
+    try {
+      const p = apiRequest('POST', '/api/harness/disconnect', { id: cur.id, pid: process.pid }, 1500);
+      if (p && typeof p.catch === 'function') p.catch(() => { });
+    } catch (e) { }
+  };
+}
+
 function bridgeErrorText(e) {
   if (e instanceof BridgeError) {
     if (e.code === 'no-instance' || e.code === 'bad-instance') {
@@ -1024,6 +1063,7 @@ async function handleLine(line) {
 }
 
 function startStdio() {
+  const stopPresence = startPresenceRegistration();
   let buf = '';
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (chunk) => {
@@ -1036,7 +1076,10 @@ function startStdio() {
       if (line) handleLine(line);
     }
   });
-  process.stdin.on('end', () => { if (buf.trim()) handleLine(buf.trim()); });
+  process.stdin.on('end', () => {
+    if (buf.trim()) handleLine(buf.trim());
+    if (stopPresence) stopPresence();
+  });
   process.stdin.resume();
 }
 

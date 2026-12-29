@@ -23,6 +23,8 @@
     navOrderEditing: false,
     navOrderSaving: false,
     settings: {},
+    harnessInfo: null,         // /api/harness 缓存：已连接 Harness 工具 + 默认工具
+    activeHarnessRun: null,    // 任务执行抽屉里的「用指定 Harness 执行」回调
     cap: {},          // 服务端能力（bootstrap 下发），如 pickFolder 能否唤起系统选择窗口
     themes: [],
     dashboard: null,
@@ -4117,6 +4119,44 @@
     $('#dscrim').onclick = (ev) => { if (ev.target.id === 'dscrim') close(); };
   }
 
+  // ---------------- 已连接 Harness 工具（设置 / todo 执行面板共用） ----------------
+  async function fetchHarnessInfo(force) {
+    if (!force && state.harnessInfo) return state.harnessInfo;
+    try {
+      const d = await api('/api/harness');
+      state.harnessInfo = d || { items: [] };
+    } catch (e) {
+      if (!state.harnessInfo) state.harnessInfo = { items: [], default: '' };
+    }
+    return state.harnessInfo;
+  }
+  function harnessItems() {
+    const arr = state.harnessInfo && Array.isArray(state.harnessInfo.items) ? state.harnessInfo.items : [];
+    return arr;
+  }
+  function harnessIsConnected(it) {
+    return !!(it && (it.installed || it.connected || it.plugin || it.pluginConnected || (Array.isArray(it.sources) && it.sources.length)));
+  }
+  function harnessCanRun(it) {
+    if (!it || it.enabled === false) return false;
+    if (it.canExecute === true) return true;
+    if (it.canExecute === false) return false;
+    if (harnessIsConnected(it)) return true;
+    return !!(it.templates && it.templates.length);
+  }
+  function configuredDefaultHarness() {
+    const info = state.harnessInfo;
+    if (info && info.default !== undefined) return String(info.default || '').trim();
+    return String((state.settings || {}).harness_default || '').trim();
+  }
+  function harnessDisplayName(id) {
+    const it = harnessItems().find(x => x && x.id === id);
+    return (it && it.name) || id;
+  }
+  function executableHarnesses() {
+    return harnessItems().filter(x => x && harnessIsConnected(x) && harnessCanRun(x));
+  }
+
   function renderSettings() {
     const host = $('#view-settings');
     const s = state.settings || {};
@@ -4217,10 +4257,10 @@
     }
     html += '</div>';
 
-    // AI Harness 探测器（异步填充）
-    html += '<div class="glass set-group"><div class="set-title">' + icon('chip', 17) + 'AI Harness 探测器</div>' +
-      '<div class="set-desc"><b>Projennial 不替你写代码，也不替你做决定。</b>它负责记住上下文、把发现变成下一步、组装提示词，然后把执行交给你信赖的 AI 编码 Harness；写回与派发始终由你确认。下面列出本机已探测到的 Harness，点「选用」即可一键接入。</div>' +
-      '<div id="harnessBox"><div class="empty">正在探测本机已安装的 AI 编码工具…</div></div>' +
+    // Harness 工具（异步填充：已连接的 CLI / 年轮插件 + 默认工具配置）
+    html += '<div class="glass set-group"><div class="set-title">' + icon('chip', 17) + 'Harness 工具（已连接）</div>' +
+      '<div class="set-desc"><b>Projennial 不替你写代码，也不替你做决定。</b>它负责记住上下文、把发现变成下一步、组装提示词，然后把执行交给你信赖的 AI 编码 Harness。下面列出已连接的 Harness 工具（本机 CLI 与写入心跳的年轮插件），可配置默认工具、启用状态和命令模板，配置会持久保存在服务端设置中。</div>' +
+      '<div id="harnessBox"><div class="empty">正在探测已连接的 Harness 工具…</div></div>' +
       '</div>';
 
     // AI 派发
@@ -4286,53 +4326,77 @@
     loadHarnessPanel();
   }
 
-  /** 异步探测本机 AI Harness 并渲染面板（探测要跑 where/--version，不能阻塞首屏） */
-  async function loadHarnessPanel() {
+  /** 异步探测已连接的 Harness（CLI + 年轮插件）并渲染配置面板（不阻塞首屏） */
+  async function loadHarnessPanel(force) {
     const box = $('#harnessBox');
     if (!box) return;
-    let data = null;
-    try { data = await api('/api/harness'); } catch (e) {
-      box.innerHTML = '<div class="empty">探测失败：' + esc(e.message) + '</div>';
+    const data = await fetchHarnessInfo(!!force);
+    if (!data) {
+      box.innerHTML = '<div class="empty">探测失败，请稍后重试</div>';
       return;
     }
-    const items = data.items || [];
-    const installed = items.filter(x => x.installed);
-    const missing = items.filter(x => !x.installed);
+    const items = Array.isArray(data.items) ? data.items : [];
+    const connected = items.filter(harnessIsConnected);
+    const missing = items.filter(x => !harnessIsConnected(x));
+    const cfgTools = (data.config && data.config.tools) || {};
+    const dflt = configuredDefaultHarness();
 
-    let h = '';
-    if (!installed.length) {
-      h += '<div class="empty">未检测到已安装的 AI 编码 CLI。可安装其一后点上方刷新：' +
-        '<div class="mono" style="margin-top:8px;font-size:12px">npm i -g @anthropic-ai/claude-code</div></div>';
+    let h = '<div class="field"><label class="field-label" for="set_harness_default">默认 Harness 工具</label>' +
+      '<select class="select" id="set_harness_default">' +
+      '<option value=""' + (!dflt ? ' selected' : '') + '>未设置（todo 沿用派发通道）</option>' +
+      connected.map(it => '<option value="' + esc(it.id) + '"' + (dflt === it.id ? ' selected' : '') + '>' +
+        esc(it.name || it.id) + (it.plugin && (it.plugin.connected || it.plugin.connected === undefined) ? ' · 年轮插件已连接' : '') + '</option>').join('') +
+      '</select><div class="hint">todo 执行时默认使用这个工具；在任务执行面板点击主按钮即可，点旁边的小三角可临时选用其他已连接的 Harness 工具。</div></div>';
+
+    if (!connected.length) {
+      h += '<div class="empty">暂未发现已连接的 Harness 工具。可安装本机 AI 编码 CLI，或在 Harness 宿主中安装 Projennial · 年轮插件（DSH / Kimi Code / ZCode / WorkBuddy）；连接后会自动出现在这里。</div>';
     }
-    for (const it of installed) {
-      const cur = data.current && data.current.cliCommand;
-      h += '<div class="harness-item" style="border:1px solid var(--stroke);border-radius:12px;padding:12px 14px;margin-bottom:10px">' +
+    for (const it of connected) {
+      const plugin = it.plugin || null;
+      const tool = cfgTools[it.id] || {};
+      const enabled = tool.enabled !== undefined ? tool.enabled !== false : it.enabled !== false;
+      const cmdVal = tool.cmd !== undefined ? tool.cmd : (it.configuredCommand || '');
+      const defaultCmd = (it.templates && it.templates[0] && it.templates[0].cmd) || it.command || '';
+      const badges = ['<span class="harness-status" style="font-size:12px;color:var(--ok)">已连接</span>'];
+      if (it.installed) badges.push('<span class="pill">已安装 CLI</span>');
+      if (plugin) badges.push('<span class="pill pill-accent">年轮插件' + (plugin.name ? ' · ' + esc(plugin.name) : '') + (plugin.version ? ' v' + esc(plugin.version) : '') + '</span>');
+      if (dflt === it.id) badges.push('<span class="pill pill-ok" data-default-badge="' + esc(it.id) + '">默认</span>');
+      h += '<div class="harness-item" data-harness-id="' + esc(it.id) + '" style="border:1px solid var(--stroke);border-radius:12px;padding:12px 14px;margin-bottom:10px">' +
         '<div class="row" style="justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">' +
         '<div>' +
-        '<div style="font-weight:600;font-size:14px">' + esc(it.name) + ' <span class="muted" style="font-weight:400;font-size:12px">· ' + esc(it.vendor) + '</span></div>' +
-        '<div class="muted" style="font-size:12px;margin-top:3px">' + esc(it.version || '版本未知') + '</div>' +
-        '<div class="muted" style="font-size:11.5px;margin-top:2px;word-break:break-all">' + esc(it.binPath || '') + '</div>' +
+        '<div style="font-weight:600;font-size:14px">' + esc(it.name || it.id) + ' <span class="muted" style="font-weight:400;font-size:12px">· ' + esc(it.vendor || 'Harness') + '</span></div>' +
+        '<div class="muted" style="font-size:12px;margin-top:3px">' + esc(it.version || (plugin && plugin.version) || '版本未知') + '</div>' +
+        (it.binPath ? '<div class="muted" style="font-size:11.5px;margin-top:2px;word-break:break-all">' + esc(it.binPath) + '</div>' : '') +
         '</div>' +
-        '<div class="harness-status" style="font-size:12px;color:var(--ok)">已安装</div>' +
+        '<div class="row" style="gap:6px;flex-wrap:wrap">' + badges.join('') + '</div>' +
+        '</div>' +
+        '<div class="field-row mt8">' +
+        '<div class="field" style="flex:0 0 auto"><label class="field-label" for="harnessEn_' + esc(it.id) + '">在 todo 执行菜单中启用</label>' +
+        '<label class="row" style="gap:6px;align-items:center"><input type="checkbox" id="harnessEn_' + esc(it.id) + '"' + (enabled ? ' checked' : '') + '> <span class="muted" style="font-size:12px">' + (enabled ? '已启用' : '已停用') + '</span></label></div>' +
+        '<div class="field" style="flex:1;min-width:220px"><label class="field-label" for="harnessCmd_' + esc(it.id) + '">命令模板</label>' +
+        '<input class="input mono" id="harnessCmd_' + esc(it.id) + '" placeholder="' + esc(defaultCmd || (plugin && plugin.execute ? '已连接插件可直接执行（可选填 CLI 模板）' : '例如：claude -p')) + '" value="' + esc(cmdVal) + '"></div>' +
+        '</div>' +
+        (defaultCmd || (plugin && plugin.execute)
+          ? '<div class="hint mt8">' + (defaultCmd ? '默认模板：<code>' + esc(defaultCmd) + '</code>' : '') +
+            (plugin && plugin.execute ? (defaultCmd ? ' · ' : '') + '已连接可执行插件，无需本机安装 CLI 也可执行。' : '') + '</div>'
+          : '<div class="hint mt8">尚未检测到可用的 CLI 命令，请填写命令模板或连接对应的年轮插件。</div>') +
+        '<div class="row mt8" style="gap:8px;flex-wrap:wrap">' +
+        '<button class="btn btn-sm btn-primary" data-harness-default="' + esc(it.id) + '">设为默认</button>' +
+        (defaultCmd ? '<button class="btn btn-sm" data-harness-tpl="' + esc(it.id) + '" data-harness-tpl-val="' + esc(defaultCmd) + '">填入默认模板</button>' : '') +
+        (it.installed || cmdVal
+          ? '<button class="btn btn-sm" data-harness-test="' + esc(cmdVal || defaultCmd) + '" data-harness-id="' + esc(it.id) + '">测试连通</button>'
+          : '') +
+        '</div>' +
         '</div>';
-      for (const t of (it.templates || [])) {
-        const isCur = cur && cur === t.cmd;
-        h += '<div style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--stroke)">' +
-          '<div style="font-size:12.5px;font-weight:500">' + esc(t.label) + (isCur ? ' <span style="color:var(--ok)">·当前</span>' : '') + '</div>' +
-          '<div class="mono" style="font-size:11.5px;margin:5px 0;padding:6px 8px;background:var(--surface-2);border-radius:6px;word-break:break-all">' +
-          esc(t.cmd) + (t.stdin ? ' <span style="color:var(--accent)">&lt;&lt; 提示词经管道传入</span>' : '') + '</div>' +
-          '<div class="muted" style="font-size:11.5px;margin-bottom:7px">' + esc(t.note || '') + '</div>' +
-          '<div class="row" style="gap:8px">' +
-          '<button class="btn btn-sm btn-primary" data-harness-use="' + esc(t.cmd) + '" data-harness-id="' + esc(it.id) + '">选用</button>' +
-          '<button class="btn btn-sm" data-harness-test="' + esc(t.cmd) + '" data-harness-id="' + esc(it.id) + '">测试连通</button>' +
-          '</div></div>';
-      }
-      h += '</div>';
     }
     if (missing.length) {
-      h += '<div class="muted" style="font-size:12px;margin-top:12px">未安装：' +
-        missing.map(m => esc(m.name)).join(' · ') + '</div>';
+      h += '<div class="muted" style="font-size:12px;margin-top:12px">未连接：' +
+        missing.map(m => esc(m.name || m.id)).join(' · ') + '</div>';
     }
+    h += '<div class="row mt12" style="gap:8px;flex-wrap:wrap">' +
+      '<button class="btn btn-primary btn-sm" id="btnSaveHarness">' + icon('save', 15) + ' 保存 Harness 设置</button>' +
+      '<button class="btn btn-sm" id="btnRefreshHarness">' + icon('refresh', 15) + ' 重新探测</button>' +
+      '</div>';
     box.innerHTML = h;
   }
 
@@ -4843,6 +4907,8 @@
     state.promptState = { style: 'continue', prompt: '', result: null };
     // DSH 抽屉内走「原窗口任务」；独立桌面 / 命令行版继续使用原有派发通道（manual / cli / api）。
     const inDsh = dshBridgeNested();
+    const defaultHarnessId = configuredDefaultHarness();
+    const defaultHarnessName = harnessDisplayName(defaultHarnessId);
 
     const html = '<div class="scrim" id="dscrim" style="justify-content:flex-end;padding:0">' +
       '<div class="drawer" id="drawer">' +
@@ -4867,13 +4933,19 @@
       '<button class="btn btn-sm" id="btnCopyPrompt">' + icon('copy', 15) + ' 复制提示词</button>' +
       (inDsh
         ? '<span class="pill pill-accent" title="在 DSH 原窗口里执行，不在 Projennial 内直接运行">' + icon('chip', 15) + ' DSH 任务窗口</span>' +
-          '<button class="btn btn-primary btn-sm" id="btnDispatch">' + icon('play', 15) + ' 在 DSH 中执行</button>'
-        : '<select class="select" id="chSelect" style="width:auto;font-size:14px">' + chanOpts((state.settings || {}).dispatch_channel || 'manual') + '</select>' +
-          '<button class="btn btn-primary btn-sm" id="btnDispatch">' + icon('play', 15) + ' 执行</button>') +
+          '<button class="btn btn-primary btn-sm" id="btnDispatch">' + icon('play', 15) + (defaultHarnessId && defaultHarnessId !== 'dsh' ? ' 用 ' + esc(defaultHarnessName) + ' 执行' : ' 在 DSH 中执行') + '</button>'
+        : (defaultHarnessId
+            ? '<span class="pill pill-accent" id="defaultHarnessPill" title="默认 Harness 工具">' + icon('chip', 15) + ' 默认 · ' + esc(defaultHarnessName) + '</span>'
+            : '<select class="select" id="chSelect" style="width:auto;font-size:14px">' + chanOpts((state.settings || {}).dispatch_channel || 'manual') + '</select>') +
+          '<button class="btn btn-primary btn-sm" id="btnDispatch">' + icon('play', 15) + (defaultHarnessId ? ' 用 ' + esc(defaultHarnessName) + ' 执行' : ' 执行') + '</button>') +
+      '<button class="btn btn-sm" id="btnHarnessMenu" type="button" data-harness-menu="1" aria-label="选择其他已连接的 Harness 工具" title="选择其他已连接的 Harness 工具" style="padding-left:9px;padding-right:9px">▾</button>' +
       '</div>' +
+      '<div id="harnessMenu" style="display:none;margin-top:8px;border:1px solid var(--stroke);border-radius:10px;padding:6px;background:var(--surface-2)"></div>' +
       (inDsh
-        ? '<div class="hint mt8">「执行」会在本项目对应的 DSH 工作区中新建/唤醒任务窗口并发送提示词；Projennial 只记录和展示状态，不在插件内直接执行。</div>'
-        : '<div class="hint mt8">「执行」会按所选通道真正派发。默认「仅生成提示词」不做任何外部调用；命令行与 API 通道需在设置中配置后才会真正执行。</div>') +
+        ? '<div class="hint mt8">' + (defaultHarnessId && defaultHarnessId !== 'dsh' ? '默认使用「' + esc(defaultHarnessName) + '」执行；' : '') + '「执行」会在本项目对应的 DSH 工作区中新建/唤醒任务窗口并发送提示词；Projennial 只记录和展示状态，不在插件内直接执行。点旁边的小三角可临时改用其他已连接的 Harness 工具。</div>'
+        : '<div class="hint mt8">' + (defaultHarnessId
+            ? '默认使用「' + esc(defaultHarnessName) + '」；点旁边的小三角可临时选择其他已连接的 Harness 工具执行。'
+            : '「执行」会按所选通道真正派发。默认「仅生成提示词」不做任何外部调用；命令行与 API 通道需在设置中配置后才会真正执行。点旁边的小三角可直接选择已连接的 Harness 工具。') + '</div>') +
 
       '<div id="resultArea"></div>' +
       '<div id="dshTaskBlock"></div>' +
@@ -4893,9 +4965,88 @@
       '</div></div>';
     $('#drawerHost').innerHTML = html;
 
-    const close = () => { stopDshStatusPolling(); $('#drawerHost').innerHTML = ''; };
+    const close = () => { stopDshStatusPolling(); state.activeHarnessRun = null; $('#drawerHost').innerHTML = ''; };
     $('#dClose').onclick = close;
     $('#dscrim').onclick = (e) => { if (e.target.id === 'dscrim') close(); };
+
+    let forceDshPick = false;
+    function dispatchLabel() {
+      const id = configuredDefaultHarness();
+      const nm = harnessDisplayName(id);
+      if (inDsh && (!id || id === 'dsh')) return icon('play', 15) + ' 在 DSH 中执行';
+      return icon('play', 15) + (id ? ' 用 ' + esc(nm) + ' 执行' : ' 执行');
+    }
+    /** 通过服务端派发：指定 harness 时以该工具执行；未指定时沿用通道下拉框 / 设置里的派发通道。 */
+    async function serverDispatch(btn, harnessId) {
+      const area = $('#resultArea');
+      if (!btn || !area || btn.disabled) return;
+      btn.disabled = true; btn.textContent = '执行中…';
+      area.innerHTML = '<div class="card-head mt16">' + icon('play', 17) + '<span class="card-title">执行结果</span></div>' +
+        '<div class="result-box">执行中，请稍候…</div>';
+      try {
+        const body = { style: state.promptState.style };
+        if (harnessId) body.harness = harnessId;
+        else {
+          const sel = $('#chSelect');
+          const channel = sel ? sel.value : ((state.settings || {}).dispatch_channel || 'manual');
+          body.channel = channel;
+        }
+        const r = await api('/api/tasks/' + t.id + '/dispatch', { method: 'POST', body });
+        state.promptState.result = r.result;
+        // 派发接口会回传更新后的任务，同步会话 ID 以便本次抽屉内直接可见
+        if (r.task && r.task.session_id) t.session_id = r.task.session_id;
+        const okk = r.result && r.result.ok;
+        area.innerHTML = '<div class="card-head mt16">' + icon(okk ? 'check' : 'alert', 17) +
+          '<span class="card-title">执行结果</span><span class="spacer"></span>' +
+          '<span class="pill ' + (okk ? 'pill-ok' : 'pill-danger') + '">' + (okk ? '成功' : '失败') + '</span>' +
+          (r.result.harness ? '<span class="pill pill-accent">' + esc(r.result.harnessName || r.result.harness) + '</span>' : '') +
+          '<span class="pill">' + esc(r.result.channel) + ' · ' + Math.round((r.result.durationMs || 0) / 1000) + 's</span>' +
+          (r.result.sessionId ? '<span class="pill pill-accent">会话 ' + esc(r.result.sessionId) + '</span>' : '') +
+          '</div>' +
+          '<div class="result-box">' + esc(okk ? (r.result.output || '（无输出）') : (r.result.error || '未知错误')) + '</div>' +
+          (okk ? '<div class="row mt8"><button class="btn btn-sm" id="btnWriteBack2">' + icon('save', 15) + ' 把结果写回下一步计划</button></div>' : '');
+        toast(okk ? '执行成功' : '执行失败', okk ? 'ok' : 'err');
+        const wb2 = $('#btnWriteBack2');
+        if (wb2) wb2.onclick = () => writeBack(r.result);
+        refreshAll();
+      } catch (e) {
+        area.innerHTML = '<div class="result-box" style="color:var(--danger)">派发失败：' + esc(e.message) + '</div>';
+        toast('派发失败：' + e.message, 'err');
+      } finally {
+        btn.disabled = false; btn.innerHTML = dispatchLabel();
+      }
+    }
+    /** 三角菜单中选中某个已连接 Harness 后，以该工具执行当前任务（不改变默认工具）。 */
+    async function runWithHarness(hid) {
+      const menu = $('#harnessMenu');
+      if (menu) menu.style.display = 'none';
+      const btn = $('#btnDispatch');
+      if (!btn || btn.disabled) return;
+      if (inDsh && hid === 'dsh') {
+        forceDshPick = true;
+        try { await btn.onclick(); } finally { forceDshPick = false; }
+        return;
+      }
+      await serverDispatch(btn, hid);
+    }
+    state.activeHarnessRun = runWithHarness;
+
+    const menuBtn = $('#btnHarnessMenu');
+    if (menuBtn) menuBtn.onclick = async () => {
+      const menu = $('#harnessMenu');
+      if (!menu) return;
+      if (menu.style.display !== 'none') { menu.style.display = 'none'; return; }
+      menu.style.display = 'block';
+      menu.innerHTML = '<div class="hint">正在加载已连接的 Harness 工具…</div>';
+      await fetchHarnessInfo();
+      const list = executableHarnesses();
+      if (!list.length) {
+        menu.innerHTML = '<div class="hint">暂无已连接的 Harness 工具。请先到「设置 → Harness 工具」查看或配置。</div>';
+        return;
+      }
+      const defId = configuredDefaultHarness();
+      menu.innerHTML = list.map(it => '<button type="button" class="btn btn-sm" data-harness-run="' + esc(it.id) + '" id="harnessRun_' + esc(it.id) + '" style="display:flex;width:100%;justify-content:space-between;margin:4px 0"><span>' + esc(it.name || it.id) + '</span><span class="muted">' + (it.id === defId ? '默认' : (it.plugin && (it.plugin.connected || it.plugin.connected === undefined) ? '年轮插件已连接' : '已连接')) + '</span></button>').join('');
+    };
 
     async function loadPrompt(style) {
       state.promptState.style = style;
@@ -4981,40 +5132,14 @@
       const area = $('#resultArea');
 
       if (!inDsh) {
-        // 独立版（桌面 / 命令行 / 浏览器）：按设置的通道走服务端派发。
-        // 派发可能跑几十秒，期间抽屉可能被 ESC / 点遮罩关掉（close() 清空 #drawerHost）。
-        // 把要写的节点在 await 之前抓在手里：关掉后它们只是脱离文档，赋值安全且无副作用。
-        btn.disabled = true; btn.textContent = '执行中…';
-        area.innerHTML = '<div class="card-head mt16">' + icon('play', 17) + '<span class="card-title">执行结果</span></div>' +
-          '<div class="result-box">执行中，请稍候…</div>';
-        try {
-          const sel = $('#chSelect');
-          const channel = sel ? sel.value : ((state.settings || {}).dispatch_channel || 'manual');
-          const r = await api('/api/tasks/' + t.id + '/dispatch', {
-            method: 'POST', body: { style: state.promptState.style, channel }
-          });
-          state.promptState.result = r.result;
-          // 派发接口会回传更新后的任务，同步会话 ID 以便本次抽屉内直接可见
-          if (r.task && r.task.session_id) t.session_id = r.task.session_id;
-          const okk = r.result && r.result.ok;
-          area.innerHTML = '<div class="card-head mt16">' + icon(okk ? 'check' : 'alert', 17) +
-            '<span class="card-title">执行结果</span><span class="spacer"></span>' +
-            '<span class="pill ' + (okk ? 'pill-ok' : 'pill-danger') + '">' + (okk ? '成功' : '失败') + '</span>' +
-            '<span class="pill">' + esc(r.result.channel) + ' · ' + Math.round((r.result.durationMs || 0) / 1000) + 's</span>' +
-            (r.result.sessionId ? '<span class="pill pill-accent">会话 ' + esc(r.result.sessionId) + '</span>' : '') +
-            '</div>' +
-            '<div class="result-box">' + esc(okk ? (r.result.output || '（无输出）') : (r.result.error || '未知错误')) + '</div>' +
-            (okk ? '<div class="row mt8"><button class="btn btn-sm" id="btnWriteBack2">' + icon('save', 15) + ' 把结果写回下一步计划</button></div>' : '');
-          toast(okk ? '执行成功' : '执行失败', okk ? 'ok' : 'err');
-          const wb2 = $('#btnWriteBack2');
-          if (wb2) wb2.onclick = () => writeBack(r.result);
-          refreshAll();
-        } catch (e) {
-          area.innerHTML = '<div class="result-box" style="color:var(--danger)">派发失败：' + esc(e.message) + '</div>';
-          toast('派发失败：' + e.message, 'err');
-        } finally {
-          btn.disabled = false; btn.innerHTML = icon('play', 15) + ' 执行';
-        }
+        // 独立版（桌面 / 命令行 / 浏览器）：指定了默认 Harness 时以默认工具执行，否则按通道下拉框派发。
+        await serverDispatch(btn, configuredDefaultHarness());
+        return;
+      }
+      // DSH 抽屉内：若设置里配置了非 DSH 的默认 Harness，则走服务端派发；否则唤醒 DSH 任务窗口。
+      const defId = configuredDefaultHarness();
+      if (defId && defId !== 'dsh' && !forceDshPick) {
+        await serverDispatch(btn, defId);
         return;
       }
 
@@ -5076,6 +5201,16 @@
         btn.disabled = false; btn.innerHTML = icon('play', 15) + ' 在 DSH 中执行';
       }
     };
+
+    // 后台刷新已连接 Harness 列表，用于按钮文案和三角菜单（不阻塞抽屉打开）
+    fetchHarnessInfo().then(() => {
+      if (state.detail !== t) return;
+      const b = $('#btnDispatch');
+      if (b && !b.disabled) b.innerHTML = dispatchLabel();
+      const id = configuredDefaultHarness();
+      const pill = $('#defaultHarnessPill');
+      if (pill && id) pill.innerHTML = icon('chip', 15) + ' 默认 · ' + esc(harnessDisplayName(id));
+    }).catch(() => { });
 
     async function writeBack(result) {
       if (!proj.id) return toast('任务未关联项目', 'err');
@@ -6012,6 +6147,14 @@
       const t = e.target;
       const el = (sel) => t.closest ? t.closest(sel) : null;
 
+      // 任务执行面板：点击小三角菜单中的某个已连接 Harness → 以该工具执行
+      const harnessRunBtn = el('[data-harness-run]');
+      if (harnessRunBtn) {
+        const hid = harnessRunBtn.getAttribute('data-harness-run') || '';
+        if (hid && typeof state.activeHarnessRun === 'function') await state.activeHarnessRun(hid);
+        return;
+      }
+
       // 记忆中心（M12.1，只读）
       if (el('#btnMemScan')) {
         const btn = el('#btnMemScan');
@@ -6579,10 +6722,57 @@
         } catch (err) { toast(err.message, 'err'); }
         return;
       }
+      const hDefault = e.target.closest && e.target.closest('[data-harness-default]');
+      if (hDefault) {
+        const hid = hDefault.getAttribute('data-harness-default') || '';
+        try {
+          await api('/api/harness/config', { method: 'POST', body: { default: hid } });
+          toast('默认 Harness 工具已设为「' + harnessDisplayName(hid) + '」', 'ok');
+          state.harnessInfo = null;
+          refreshAll('settings');
+        } catch (err) { toast(err.message, 'err'); }
+        return;
+      }
+      const hTpl = e.target.closest && e.target.closest('[data-harness-tpl]');
+      if (hTpl) {
+        const hid = hTpl.getAttribute('data-harness-tpl') || '';
+        const inp = $('#harnessCmd_' + hid);
+        if (inp) inp.value = hTpl.getAttribute('data-harness-tpl-val') || '';
+        return;
+      }
+      if (el('#btnSaveHarness')) {
+        try {
+          const tools = {};
+          const connected = harnessItems().filter(harnessIsConnected);
+          for (const it of connected) {
+            const en = $('#harnessEn_' + it.id);
+            const cmdEl = $('#harnessCmd_' + it.id);
+            const enabled = en ? (typeof en.checked === 'boolean' ? !!en.checked : (it.enabled !== false)) : (it.enabled !== false);
+            tools[it.id] = {
+              enabled: enabled,
+              cmd: cmdEl ? String(cmdEl.value || '') : ''
+            };
+          }
+          const defSel = $('#set_harness_default');
+          const def = defSel ? String(defSel.value || '') : configuredDefaultHarness();
+          await api('/api/harness/config', { method: 'POST', body: { default: def, tools } });
+          toast('Harness 设置已保存', 'ok');
+          state.harnessInfo = null;
+          refreshAll('settings');
+        } catch (err) { toast('保存失败：' + err.message, 'err'); }
+        return;
+      }
+      if (el('#btnRefreshHarness')) {
+        state.harnessInfo = null;
+        await loadHarnessPanel(true);
+        toast('已重新探测 Harness 工具', 'ok');
+        return;
+      }
       const hTest = e.target.closest && e.target.closest('[data-harness-test]');
       if (hTest) {
-        const cmd = hTest.getAttribute('data-harness-test');
         const hid = hTest.getAttribute('data-harness-id') || '';
+        const cmdInput = $('#harnessCmd_' + hid);
+        const cmd = (cmdInput && cmdInput.value) ? cmdInput.value : hTest.getAttribute('data-harness-test');
         hTest.disabled = true;
         const old = hTest.innerHTML;
         hTest.innerHTML = '测试中…';
