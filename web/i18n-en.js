@@ -125,6 +125,44 @@
     '已随系统切换到「年轮」主题': 'Switched to the “Projennial” theme following the system',
     '已随系统切换到「极简浅色」主题': 'Switched to the “Minimal Light” theme following the system'
   });
+  // 团队反馈（v2.2）
+  Object.assign(EN, {
+    '团队反馈': 'Team feedback',
+    '团队': 'Team',
+    '提交一条团队反馈': 'Post team feedback',
+    '快速提交工作进展和遇到的问题，所有访问这个年轮工作台的团队成员都能查看，一起同步信息、识别风险、把握机遇。': 'Quickly share work progress and issues. Every team member using this Projennial workspace can see them, so you can stay in sync, spot risks, and seize opportunities.',
+    '写下当前的工作进展，或遇到的具体问题、风险与机遇。提交后会立即出现在下方团队反馈墙，团队成员都能看到。': 'Share your current progress, or a specific problem, risk, or opportunity you have run into. Once submitted it appears on the team board below for everyone to see.',
+    '反馈类型': 'Feedback type',
+    '工作进展': 'Progress',
+    '遇到问题': 'Issue',
+    '风险信号': 'Risk',
+    '机遇': 'Opportunity',
+    '全部': 'All',
+    '成员（可选）': 'Member (optional)',
+    '你的名字，方便团队对接': 'Your name, so teammates can follow up',
+    '相关项目（可选）': 'Related project (optional)',
+    '例如：Projennial': 'e.g. Projennial',
+    '进展或问题': 'Progress or issue',
+    '例如：本周完成了……；目前遇到……，需要……支持。': 'e.g. This week we finished…; we are blocked on… and need…',
+    '提交团队反馈': 'Post feedback',
+    '提交后会立刻显示在下方，团队成员刷新即可看到': 'It appears below right away; teammates can refresh to see it',
+    '团队反馈墙': 'Team board',
+    '按提交时间倒序排列，最新提交的在最前。所有访问这个年轮工作台的团队成员（桌面版 / 局域网访问 / DSH 抽屉）共享这份列表。': 'Newest first. Every team member using this Projennial workspace (desktop / LAN access / DSH drawer) shares this list.',
+    '需要关注：': 'Needs attention: ',
+    '条问题': 'issues',
+    '条风险': 'risks',
+    '按类型筛选团队反馈': 'Filter team feedback by type',
+    '还没有团队反馈': 'No team feedback yet',
+    '在上面的输入框写下第一条工作进展或问题。': 'Use the form above to post the first progress update or issue.',
+    '这个分类下还没有反馈': 'No feedback in this category yet',
+    '切换到「全部」查看其他团队成员的反馈。': 'Switch to “All” to see feedback from other teammates.',
+    '团队成员': 'Team member',
+    '团队反馈内容不能为空': 'Team feedback content cannot be empty',
+    '团队反馈内容不能超过 2000 个字符': 'Team feedback content cannot exceed 2000 characters',
+    '成员名称不能超过 40 个字符': 'Member name cannot exceed 40 characters',
+    '相关项目不能超过 80 个字符': 'Related project cannot exceed 80 characters',
+    '团队反馈已提交，团队成员都能看到了': 'Team feedback posted; your teammates can see it now'
+  });
   var api = { detectSystemLang: detectSystemLang, resolveLang: resolveLang, translate: translate, EN: EN };
   if (root) { root.PM_I18N_EN = EN; root.PM_I18N = api; }
   if (typeof module === 'object' && module.exports) module.exports = api;

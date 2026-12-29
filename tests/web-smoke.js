@@ -148,6 +148,7 @@ function defaultRoute(url) {
   if (u.startsWith('/api/memory/overview') || u.startsWith('/api/memory/scan')) return { data: { ok: true, data: MEMORY } };
   if (u.startsWith('/api/memory/items/')) return { data: { ok: true, data: Object.assign({}, MEMORY.items[0], { body: '# 提交与推送\n\n正文内容' }) } };
   if (u.startsWith('/api/feedback')) return { data: { ok: true, data: { items: [], total: 0 } } };
+  if (u.startsWith('/api/team-feedback')) return { data: { ok: true, data: { items: [], total: 0, counts: { progress: 0, issue: 0, risk: 0, opportunity: 0 } } } };
   if (u.startsWith('/api/settings')) return { data: { ok: true, data: SETTINGS } };
   if (u.startsWith('/api/night/runs')) return { data: { ok: true, data: [] } };
   if (u.startsWith('/api/peer/status')) return { data: { ok: true, data: {
@@ -378,8 +379,8 @@ async function waitFor(fn, ms) {
 
 (async () => {
   // ---------- 1. 九个视图渲染冒烟 ----------
-  console.log('\n── 1. 十三个视图渲染冒烟 ──');
-  const views = ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'feedback', 'settings'];
+  console.log('\n── 1. 十四个视图渲染冒烟 ──');
+  const views = ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'team', 'feedback', 'settings'];
   for (const v of views) {
     globalErrors.length = 0;
     const env = makeEnv({ search: '?view=' + v });
@@ -923,6 +924,117 @@ async function waitFor(fn, ms) {
     await sleep(60);
     check('空内容不发请求且显示明确提示', fbPosts.length === 3 && env.htmlLog.some(x => x.html.includes('反馈内容不能为空')));
     check('反馈视图测试无未处理异常', globalErrors.length === 0, globalErrors[0]);
+  }
+
+  // ---------- 8b. 团队反馈（v2.2）：统一入口 / 提交 / 共享列表 / 筛选 / 风险提示 ----------
+  console.log('\n── 8b. 团队反馈：入口 / 提交 / 团队列表 / 筛选 ──');
+  {
+    globalErrors.length = 0;
+    const tfList = [
+      { id: 'tf0', kind: 'progress', content: '已完成团队反馈接口设计', author: '小林', project: 'Projennial', source: 'web', created_at: '2026-12-29 10:00:00' },
+      { id: 'tf_issue', kind: 'issue', content: '局域网访问时偶发登录失效', author: '小周', project: '', source: 'web', created_at: '2026-12-29 09:30:00' },
+      { id: 'tf_risk', kind: 'risk', content: '发布前缺少回滚演练', author: '小陈', project: 'Projennial', source: 'dsh', created_at: '2026-12-29 09:00:00' }
+    ];
+    const tfPosts = [];
+    let tfFail = false;
+    let tfGets = 0;
+    const tfRoute = (u, init) => {
+      if (u === '/api/team-feedback' && init && init.method === 'POST') {
+        let b = {};
+        try { b = JSON.parse(init.body); } catch (e) { }
+        tfPosts.push(b);
+        if (tfFail) return { status: 400, data: { ok: false, error: '团队反馈内容不能超过 2000 个字符' } };
+        const row = { id: 'tf' + (tfPosts.length + 10), kind: b.kind || 'progress', content: b.content, author: b.author || '', project: b.project || '', source: b.source || 'web', created_at: '2026-12-29 11:30:00' };
+        tfList.unshift(row);
+        return { data: { ok: true, data: row } };
+      }
+      if (u.startsWith('/api/team-feedback')) {
+        tfGets++;
+        const qs = new URLSearchParams(u.split('?')[1] || '');
+        const kind = qs.get('kind');
+        const items = kind ? tfList.filter(x => x.kind === kind) : tfList.slice();
+        return { data: { ok: true, data: { items, total: items.length, counts: { progress: 1, issue: 1, risk: 1, opportunity: 0 } } } };
+      }
+      return defaultRoute(u, init);
+    };
+    const env = makeEnv({ search: '?view=team', route: tfRoute });
+    run(env);
+    await waitFor(() => { const h = env.registry.get('view-team'); return h && h.innerHTML.includes('已完成团队反馈接口设计'); }, 4000);
+    let html = env.registry.get('view-team').innerHTML;
+    check('团队反馈入口：导航含 team，视图有输入框 #tfContent 与提交按钮 #btnTfSubmit',
+      HTML_SRC.includes('data-view="team"') && HTML_SRC.includes('id="view-team"') && html.includes('id="tfContent"') && html.includes('id="btnTfSubmit"'));
+    check('团队反馈列表渲染所有成员的进展与问题（作者 / 项目 / 时间 / 正文）',
+      html.includes('已完成团队反馈接口设计') && html.includes('小林') && html.includes('Projennial') && html.includes('2026-12-29 10:00:00')
+      && html.includes('局域网访问时偶发登录失效') && html.includes('发布前缺少回滚演练'));
+    check('风险提示汇总问题与风险数量', html.includes('id="tfAttention"') && html.includes('1 条问题') && html.includes('1 条风险'));
+    check('类型筛选按钮带各分类数量', html.includes('data-tf-filter="all"') && html.includes('data-tf-filter="risk"') && html.includes('data-tf-filter="opportunity"'));
+    check('团队反馈正文与作者标记 data-i18n-skip（英文界面不误翻用户内容）',
+      html.includes('tf-item-content') && html.includes('data-i18n-skip') && html.includes('tf-item-author'));
+    check('DSH 抽屉 hold 的文字判定包含团队反馈草稿 #tfContent',
+      APP_SRC.includes("document.getElementById('tfContent')") && APP_SRC.includes('state.team.draft'));
+
+    const ta = env.registry.get('tfContent');
+    ta.value = '  本周完成团队反馈入口，遇到一个问题  ';
+    fire(env, 'input', { target: ta });
+    await sleep(20);
+    check('输入团队反馈实时更新字数', env.registry.get('tfCount').textContent === String(ta.value.length), env.registry.get('tfCount').textContent);
+    const au = env.registry.get('tfAuthor'); au.value = ' 小王 '; fire(env, 'input', { target: au });
+    const pj = env.registry.get('tfProject'); pj.value = 'Projennial'; fire(env, 'input', { target: pj });
+    fire(env, 'change', { target: { id: 'tfKind', value: 'issue' } });
+
+    const tfBtn = () => ({ closest: (sel) => (sel === '#btnTfSubmit' ? {} : null) });
+    fire(env, 'click', { target: tfBtn(), preventDefault() {} });
+    await waitFor(() => tfPosts.length === 1, 3000);
+    await sleep(40);
+    check('点击提交：POST /api/team-feedback 携带类型、去空白正文、成员与项目',
+      tfPosts.length === 1 && tfPosts[0].kind === 'issue' && tfPosts[0].content === '本周完成团队反馈入口，遇到一个问题'
+      && tfPosts[0].author === '小王' && tfPosts[0].project === 'Projennial' && tfPosts[0].source === 'web', JSON.stringify(tfPosts));
+    html = env.registry.get('view-team').innerHTML;
+    check('提交成功后团队反馈墙立即出现新内容', html.includes('本周完成团队反馈入口，遇到一个问题') && html.includes('2026-12-29 11:30:00'));
+    check('提交成功后清空输入框并保留成员名', env.registry.get('tfContent').value === '' && html.includes('value="小王"'));
+    check('提交成功 toast 提示', env.htmlLog.some(x => x.html.includes('团队反馈已提交')));
+
+    const filterTarget = (key) => ({ closest: (sel) => (sel === '[data-tf-filter]' ? { getAttribute: (a) => (a === 'data-tf-filter' ? key : null) } : null) });
+    fire(env, 'click', { target: filterTarget('risk'), preventDefault() {} });
+    html = env.registry.get('view-team').innerHTML;
+    check('按类型筛选：只看风险信号', html.includes('发布前缺少回滚演练') && !html.includes('已完成团队反馈接口设计'));
+    fire(env, 'click', { target: filterTarget('opportunity'), preventDefault() {} });
+    html = env.registry.get('view-team').innerHTML;
+    check('空分类显示空态提示', html.includes('这个分类下还没有反馈'));
+    fire(env, 'click', { target: filterTarget('all'), preventDefault() {} });
+
+    const getsBefore = tfGets;
+    fire(env, 'click', { target: { closest: (sel) => (sel === '#btnTfRefresh' ? {} : null) }, preventDefault() {} });
+    await waitFor(() => tfGets > getsBefore, 3000);
+    check('刷新按钮重新拉取团队反馈列表', tfGets > getsBefore);
+
+    const ta2 = env.registry.get('tfContent');
+    ta2.value = '这条会提交失败';
+    fire(env, 'input', { target: ta2 });
+    tfFail = true;
+    fire(env, 'click', { target: tfBtn(), preventDefault() {} });
+    await waitFor(() => tfPosts.length === 2, 3000);
+    await sleep(40);
+    html = env.registry.get('view-team').innerHTML;
+    check('提交失败显示明确错误提示（行内 + toast）',
+      html.includes('id="tfError"') && html.includes('提交失败：团队反馈内容不能超过 2000 个字符')
+      && env.htmlLog.some(x => x.html.includes('提交失败：团队反馈内容不能超过 2000 个字符')), html.slice(0, 200));
+    check('提交失败保留用户已输入内容（可重试）', html.includes('这条会提交失败'));
+
+    tfFail = false;
+    fire(env, 'click', { target: tfBtn(), preventDefault() {} });
+    await waitFor(() => tfPosts.length === 3, 3000);
+    await sleep(40);
+    html = env.registry.get('view-team').innerHTML;
+    check('失败后重试成功并追加列表', tfPosts.length === 3 && tfPosts[2].content === '这条会提交失败' && html.includes('这条会提交失败') && !html.includes('id="tfError"'));
+
+    const ta3 = env.registry.get('tfContent');
+    ta3.value = '   ';
+    fire(env, 'input', { target: ta3 });
+    fire(env, 'click', { target: tfBtn(), preventDefault() {} });
+    await sleep(60);
+    check('空内容不发请求且显示明确提示', tfPosts.length === 3 && env.htmlLog.some(x => x.html.includes('团队反馈内容不能为空')));
+    check('团队反馈视图测试无未处理异常', globalErrors.length === 0, globalErrors[0]);
   }
 
   // ---------- 9. 热点项目：激活后持久化，跨标签 / 重载 / 重启恢复 ----------

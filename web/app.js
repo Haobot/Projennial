@@ -8,8 +8,8 @@
   'use strict';
 
   // 导航标签：顺序可在「调整标签顺序」中修改，持久化到 settings.nav_order
-  const DEFAULT_NAV_ORDER = ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'feedback', 'settings'];
-  const NAV_LABELS = { dashboard: '总览', projects: '项目', commits: '提交', tasks: '任务', inspiration: '灵感', queue: '目标队列', architecture: '架构', analysis: '分析', rules: '规则', memory: '记忆', peer: '协作', feedback: '反馈', settings: '设置' };
+  const DEFAULT_NAV_ORDER = ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'team', 'feedback', 'settings'];
+  const NAV_LABELS = { dashboard: '总览', projects: '项目', commits: '提交', tasks: '任务', inspiration: '灵感', queue: '目标队列', architecture: '架构', analysis: '分析', rules: '规则', memory: '记忆', peer: '协作', team: '团队反馈', feedback: '反馈', settings: '设置' };
   // 首屏加载期间用户是否已手动点过导航：是则 bootstrap 返回后不再用默认落地页覆盖
   let userPickedView = false;
 
@@ -68,6 +68,13 @@
     hotProjectId: '',     // 最近激活的热点项目：持久化到 localStorage pm_hot_project + settings.hot_project_id
     // 用户反馈（v2.1）：提交的使用建议草稿 + 本机反馈收件箱列表
     feedback: { items: [], total: 0, draft: '', submitting: false, error: '', lastSubmittedAt: '', autofocus: false },
+    // 团队反馈（v2.2）：团队共享的工作进展 / 问题 / 风险 / 机遇墙
+    team: {
+      items: [], total: 0,
+      counts: { progress: 0, issue: 0, risk: 0, opportunity: 0 },
+      kind: 'progress', author: '', project: '', draft: '',
+      filter: 'all', submitting: false, error: ''
+    },
     // 跨机协作（M13）：status/inbox 来自 /api/peer/*；tab 为当前子页；pair/mcp 为一次性拉取结果
     peer: {
       tab: 'overview',        // overview | inbox | handoff | board | settings
@@ -478,7 +485,8 @@
       cube: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>',
       brain: '<path d="M9 4.5a3 3 0 0 0-3 3V9a3 3 0 0 0-1 5.4V16a3 3 0 0 0 3 3h1V4.5H9z"/><path d="M15 4.5a3 3 0 0 1 3 3V9a3 3 0 0 1 1 5.4V16a3 3 0 0 1-3 3h-1V4.5h0z"/><path d="M12 4.5v15"/>',
       bulb: '<path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.4 1 1.1 1 1.8V17h6v-.5c0-.7.4-1.4 1-1.8A7 7 0 0 0 12 2z"/>',
-      feedback: '<path d="M21 12a8 8 0 0 1-8 8H8l-4 3V12a8 8 0 0 1 16 0z"/><path d="M8.5 10h8M8.5 14h5"/>'
+      feedback: '<path d="M21 12a8 8 0 0 1-8 8H8l-4 3V12a8 8 0 0 1 16 0z"/><path d="M8.5 10h8M8.5 14h5"/>',
+      team: '<circle cx="9" cy="8" r="3"/><path d="M3 20v-1.5A4.5 4.5 0 0 1 7.5 14h3A4.5 4.5 0 0 1 15 18.5V20"/><path d="M16.5 5.3a3 3 0 0 1 0 5.4M17 14.2a4.5 4.5 0 0 1 4 4.5V20"/>'
     };
     return P + (M[name] || '') + '</svg>';
   }
@@ -627,6 +635,18 @@
         state.feedback.items = (f && f.items) || [];
         state.feedback.total = num(f && f.total);
         renderFeedback();
+      } else if (v === 'team') {
+        const [tf, p] = await Promise.all([
+          api('/api/team-feedback?limit=200'),
+          api('/api/projects').catch(() => [])
+        ]);
+        if (stale()) return;
+        applyTeamFeedbackData(tf);
+        if (Array.isArray(p)) state.projects = p;
+        if (!state.team.author) {
+          try { state.team.author = localStorage.getItem('pm_team_author') || ''; } catch (e) { }
+        }
+        renderTeam();
       } else if (v === 'settings') {
         const [s, n] = await Promise.all([api('/api/settings'), api('/api/night/runs')]);
         if (stale()) return;
@@ -980,7 +1000,7 @@
   function applyViewChrome(v) {
     $$('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === v));
     $$('.tab-item').forEach(n => n.classList.toggle('active', n.dataset.view === v));
-    ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'feedback', 'settings'].forEach(k => {
+    ['dashboard', 'projects', 'commits', 'tasks', 'inspiration', 'queue', 'architecture', 'analysis', 'rules', 'memory', 'peer', 'team', 'feedback', 'settings'].forEach(k => {
       const el = $('#view-' + k);
       if (el) el.classList.toggle('hide', k !== v);
     });
@@ -1724,6 +1744,169 @@
       fb.error = '提交失败：' + ((e && e.message) || '未知错误');
       renderFeedback();
       toast(fb.error, 'err');
+    }
+  }
+
+  // ---------------- 渲染：团队反馈（v2.2） ----------------
+  // 团队共享的工作进展 / 问题 / 风险 / 机遇墙。所有访问同一工作台实例的成员（本机 / 局域网 /
+  // DSH 抽屉）读写同一份 data/team_feedback.csv；不新增账户体系，沿用服务边界。
+  const TEAM_KIND_LABEL = { progress: '工作进展', issue: '遇到问题', risk: '风险信号', opportunity: '机遇' };
+  const TEAM_KIND_PILL = { progress: 'pill-ok', issue: 'pill-info', risk: 'pill-danger', opportunity: 'pill-accent' };
+  const TEAM_FILTERS = [
+    ['all', '全部'],
+    ['progress', '工作进展'],
+    ['issue', '遇到问题'],
+    ['risk', '风险信号'],
+    ['opportunity', '机遇']
+  ];
+
+  function teamKindOf(k) { return Object.prototype.hasOwnProperty.call(TEAM_KIND_LABEL, k) ? k : 'progress'; }
+  function teamKindLabel(k) { return TEAM_KIND_LABEL[teamKindOf(k)]; }
+  function teamCountsOf(items) {
+    const c = { progress: 0, issue: 0, risk: 0, opportunity: 0 };
+    (items || []).forEach(x => { const k = x && x.kind; if (Object.prototype.hasOwnProperty.call(c, k)) c[k]++; });
+    return c;
+  }
+  function applyTeamFeedbackData(tf) {
+    const items = (tf && Array.isArray(tf.items)) ? tf.items : [];
+    state.team.items = items;
+    state.team.total = num(tf && tf.total);
+    state.team.counts = teamCountsOf(items);
+  }
+
+  function renderTeam() {
+    const host = $('#view-team');
+    if (!host) return;
+    const tf = state.team || {};
+    const draft = String(tf.draft || '');
+    const items = Array.isArray(tf.items) ? tf.items : [];
+    const counts = teamCountsOf(items);
+    const filter = TEAM_FILTERS.some(x => x[0] === tf.filter) ? tf.filter : 'all';
+    const shown = filter === 'all' ? items : items.filter(x => x && teamKindOf(x.kind) === filter);
+    const attention = counts.issue + counts.risk;
+
+    let html = '<div class="page-head"><div>' +
+      '<div class="page-title">团队反馈</div>' +
+      '<div class="page-sub">快速提交工作进展和遇到的问题，所有访问这个年轮工作台的团队成员都能查看，一起同步信息、识别风险、把握机遇。</div>' +
+      '</div></div>';
+
+    html += '<div class="glass set-group"><div class="set-title">' + icon('team', 17) + '提交一条团队反馈</div>' +
+      '<div class="set-desc">写下当前的工作进展，或遇到的具体问题、风险与机遇。提交后会立即出现在下方团队反馈墙，团队成员都能看到。</div>' +
+      '<div class="field-row">' +
+      '<div class="field"><label class="field-label" for="tfKind">反馈类型</label>' +
+      '<select class="select" id="tfKind">' +
+      TEAM_FILTERS.slice(1).map(x => '<option value="' + x[0] + '"' + (teamKindOf(tf.kind) === x[0] ? ' selected' : '') + '>' + x[1] + '</option>').join('') +
+      '</select></div>' +
+      '<div class="field"><label class="field-label" for="tfAuthor">成员（可选）</label>' +
+      '<input class="input" id="tfAuthor" maxlength="40" placeholder="你的名字，方便团队对接" value="' + esc(tf.author || '') + '"></div>' +
+      '</div>' +
+      '<div class="field"><label class="field-label" for="tfProject">相关项目（可选）</label>' +
+      '<input class="input" id="tfProject" maxlength="80" list="tfProjectOptions" placeholder="例如：Projennial" value="' + esc(tf.project || '') + '">' +
+      '<datalist id="tfProjectOptions">' + ((state.projects || []).map(p => '<option value="' + esc(p.name || '') + '"></option>').join('')) + '</datalist></div>' +
+      '<div class="field"><label class="field-label" for="tfContent">进展或问题</label>' +
+      '<textarea class="textarea" id="tfContent" maxlength="2000" rows="5" placeholder="例如：本周完成了……；目前遇到……，需要……支持。">' +
+      '\n' + esc(draft) + '</textarea>' +
+      '<div class="hint"><span id="tfCount">' + draft.length + '</span> / 2000</div></div>' +
+      (tf.error ? '<div class="fb-error" id="tfError" role="alert">' + icon('alert', 15) + '<span>' + esc(tf.error) + '</span></div>' : '') +
+      '<div class="row-wrap mt8">' +
+      '<button class="btn btn-primary" id="btnTfSubmit" type="button"' + (tf.submitting ? ' disabled' : '') + '>' +
+      icon('team', 15) + (tf.submitting ? ' 提交中…' : ' 提交团队反馈') + '</button>' +
+      '<span class="hint" style="margin:0">提交后会立刻显示在下方，团队成员刷新即可看到</span>' +
+      '</div></div>';
+
+    html += '<div class="glass set-group"><div class="set-title">' + icon('list', 17) + '团队反馈墙' +
+      '<span class="pill" style="margin-left:6px">' + items.length + '</span>' +
+      '<span class="spacer"></span><button class="btn btn-sm" id="btnTfRefresh" type="button">' + icon('refresh', 14) + ' 刷新</button></div>' +
+      '<div class="set-desc">按提交时间倒序排列，最新提交的在最前。所有访问这个年轮工作台的团队成员（桌面版 / 局域网访问 / DSH 抽屉）共享这份列表。</div>';
+    if (attention > 0) {
+      html += '<div class="tf-attention" id="tfAttention">' + icon('alert', 15) + '<span>需要关注：' + counts.issue + ' 条问题 · ' + counts.risk + ' 条风险</span></div>';
+    }
+    html += '<div class="tf-filters" role="group" aria-label="按类型筛选团队反馈">' +
+      TEAM_FILTERS.map(x => '<button type="button" class="tf-filter' + (filter === x[0] ? ' active' : '') + '" data-tf-filter="' + x[0] + '" aria-pressed="' + (filter === x[0] ? 'true' : 'false') + '">' +
+        x[1] + '<span class="tf-filter-count">' + (x[0] === 'all' ? items.length : (counts[x[0]] || 0)) + '</span></button>').join('') +
+      '</div>';
+
+    if (!items.length) {
+      html += '<div class="empty">' + icon('team', 30) +
+        '<div class="empty-text">还没有团队反馈</div><div class="hint">在上面的输入框写下第一条工作进展或问题。</div></div>';
+    } else if (!shown.length) {
+      html += '<div class="empty">' + icon('team', 30) +
+        '<div class="empty-text">这个分类下还没有反馈</div><div class="hint">切换到「全部」查看其他团队成员的反馈。</div></div>';
+    } else {
+      shown.forEach(it => {
+        const k = teamKindOf(it.kind);
+        html += '<div class="fb-item tf-item tf-item-' + k + '">' +
+          '<div class="fb-item-meta">' +
+          '<span class="pill ' + TEAM_KIND_PILL[k] + '">' + teamKindLabel(k) + '</span>' +
+          '<span class="tf-item-author" data-i18n-skip="1">' + esc(it.author || '团队成员') + '</span>' +
+          (it.project ? '<span class="pill" data-i18n-skip="1">' + esc(it.project) + '</span>' : '') +
+          '<span class="fb-item-time">' + esc(it.created_at || '') + '</span>' +
+          '</div>' +
+          '<div class="fb-item-content tf-item-content" data-i18n-skip="1">' + esc(it.content || '') + '</div>' +
+          '</div>';
+      });
+    }
+    html += '</div>';
+
+    renderInto(host, html);
+  }
+
+  async function submitTeamFeedback() {
+    const tf = state.team;
+    if (!tf || tf.submitting) return;
+    const contentEl = $('#tfContent');
+    const kindEl = $('#tfKind');
+    const authorEl = $('#tfAuthor');
+    const projectEl = $('#tfProject');
+    const content = String((contentEl && contentEl.value) || (tf.draft || '')).trim();
+    const kindRaw = String((kindEl && kindEl.value) || (tf.kind || 'progress'));
+    const kind = teamKindOf(kindRaw);
+    const author = String((authorEl && authorEl.value) || (tf.author || '')).trim();
+    const project = String((projectEl && projectEl.value) || (tf.project || '')).trim();
+    if (!content) {
+      tf.error = '团队反馈内容不能为空';
+      renderTeam();
+      toast(tf.error, 'err');
+      return;
+    }
+    if (content.length > 2000) {
+      tf.error = '团队反馈内容不能超过 2000 个字符';
+      renderTeam();
+      toast(tf.error, 'err');
+      return;
+    }
+    if (author.length > 40) {
+      tf.error = '成员名称不能超过 40 个字符';
+      renderTeam();
+      toast(tf.error, 'err');
+      return;
+    }
+    if (project.length > 80) {
+      tf.error = '相关项目不能超过 80 个字符';
+      renderTeam();
+      toast(tf.error, 'err');
+      return;
+    }
+    tf.submitting = true;
+    tf.error = '';
+    tf.kind = kind; tf.author = author; tf.project = project; tf.draft = content;
+    renderTeam();
+    try {
+      const row = await api('/api/team-feedback', { method: 'POST', body: { kind: kind, content: content, author: author, project: project, source: dshBridgeNested() ? 'dsh' : 'web' } });
+      tf.submitting = false;
+      tf.draft = '';
+      tf.items = [row].concat((tf.items || []).filter(x => x && x.id !== row.id));
+      tf.total = num(tf.total) + 1;
+      tf.counts = teamCountsOf(tf.items);
+      try { if (author) localStorage.setItem('pm_team_author', author); } catch (e) { }
+      renderTeam();
+      toast('团队反馈已提交，团队成员都能看到了', 'ok');
+      reportDshHold();
+    } catch (e) {
+      tf.submitting = false;
+      tf.error = '提交失败：' + ((e && e.message) || '未知错误');
+      renderTeam();
+      toast(tf.error, 'err');
     }
   }
 
@@ -5418,6 +5601,18 @@
       if (ot) { openTaskDrawer(ot.dataset.openTask); return; }
       // 用户反馈：提交
       if (el('#btnFbSubmit')) { submitFeedback(); return; }
+      // 团队反馈：提交 / 刷新 / 类型筛选
+      if (el('#btnTfSubmit')) { submitTeamFeedback(); return; }
+      if (el('#btnTfRefresh')) { refreshAll('team'); return; }
+      const tfFilter = el('[data-tf-filter]');
+      if (tfFilter) {
+        const key = tfFilter.getAttribute('data-tf-filter');
+        if (['all', 'progress', 'issue', 'risk', 'opportunity'].includes(key)) {
+          state.team.filter = key;
+          renderTeam();
+        }
+        return;
+      }
       // 灵感捕捉：提交 / 分类切换 / 重试 / 打开任务 / 删除备注
       if (el('#btnInsSubmit')) { submitInspiration(); return; }
       const insTab = el('[data-ins-tab]');
@@ -5672,6 +5867,15 @@
         reportDshHold();
         return;
       }
+      if (id === 'tfContent') {
+        state.team.draft = e.target.value;
+        const tfCnt = $('#tfCount');
+        if (tfCnt) tfCnt.textContent = String(e.target.value.length);
+        reportDshHold();
+        return;
+      }
+      if (id === 'tfAuthor') { state.team.author = e.target.value; return; }
+      if (id === 'tfProject') { state.team.project = e.target.value; return; }
       if (id === 'fProjectKw' || id === 'fCommitQ' || id === 'fCommitAuthor') {
         clearTimeout(timer);
         const val = e.target.value;
@@ -5687,6 +5891,7 @@
     });
     document.addEventListener('change', (e) => {
       const id = e.target.id;
+      if (id === 'tfKind') { state.team.kind = ['progress', 'issue', 'risk', 'opportunity'].includes(e.target.value) ? e.target.value : 'progress'; return; }
       if (id === 'set_ui_lang') {
         const v = uiLangSetting(e.target.value);
         api('/api/settings', { method: 'POST', body: { ui_lang: v } }).then(() => {
@@ -5919,8 +6124,10 @@
     if (!dshBridgeNested()) return;
     const ta = document.getElementById('insText');
     const fbTa = document.getElementById('fbContent');
+    const tfTa = document.getElementById('tfContent');
     const text = (ta ? String(ta.value || '') : String((state.inspiration && state.inspiration.draft) || '')) +
-      (fbTa ? String(fbTa.value || '') : String((state.feedback && state.feedback.draft) || ''));
+      (fbTa ? String(fbTa.value || '') : String((state.feedback && state.feedback.draft) || '')) +
+      (tfTa ? String(tfTa.value || '') : String((state.team && state.team.draft) || ''));
     const hold = {
       focus: typeof document.hasFocus === 'function' ? !!document.hasFocus() : false,
       pointer: !!dshPointerIn,

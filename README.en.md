@@ -303,7 +303,15 @@ Prerequisites: a running Projennial instance and Node.js ≥ 18 on PATH. Install
 - **Developer feedback admin console**: public web page **`https://projennial-backend-247789-8-1329978361.sh.run.tcloudbase.com/admin`** (independent of the local service and not part of the user UI). Normal user feedback pages and navigation have no link to it; without a token the page only shows a developer login form. The admin token is the CloudRun env `FEEDBACK_ADMIN_TOKEN` (developer’s local note: gitignored `config.local.json` → `feedback.adminToken`) and is kept only in this tab’s sessionStorage after login. It offers status stats, search/filter, a detail drawer for status/priority/tags/internal notes, bulk actions and CSV export.
 
 
-### 11. Long-Term Roadmap (Not Implemented in This Release)
+### 11. Team Feedback (v2.2)
+- A new Team feedback page in the sidebar / bottom tab (`?view=team`): one unified entry to quickly post **work progress / issues / risks / opportunities**, with an optional member name and related project. Submissions appear immediately on the Team board below.
+- Shared with the team: the board lists every member's posts newest-first (type, member, related project, time, content). All team members using the same workspace instance (desktop / LAN access / DSH drawer) see the same list. It supports type filters with per-type counts, and shows a “Needs attention: N issues · M risks” banner with colour-coded progress / issue / risk / opportunity cards.
+- Stored locally in `data/team_feedback.csv` (`id / kind / content / author / project / source / created_at`); anonymous, no sign-in, same service boundary (loopback only; `--lan` still needs the passcode); never writes any AI tool files. Export / import include the table.
+- Server APIs: `POST /api/team-feedback` (`content` 1–2000 chars, `kind` must be `progress / issue / risk / opportunity`, `author` ≤40, `project` ≤80, invalid input → explicit 400) and `GET /api/team-feedback?limit=&kind=` (newest first, returns `items / total / counts`).
+- Typing in the team feedback box keeps the DSH drawer open (`reportDshHold` includes `#tfContent`).
+
+
+### 12. Long-Term Roadmap (Not Implemented in This Release)
 Task complexity evaluation + model orchestration (strong models for design, cheap models for coding) → see `docs/05-远期规划-模型编排.md`.
 
 ---
@@ -354,6 +362,7 @@ Task complexity evaluation + model orchestration (strong models for design, chea
 | `inspiration_items.csv` | Inspiration classification items (Bug / ToDo / note, project, rationale, target id) |
 | `project_notes.csv` | Project notes (title, body, source inspiration) |
 | `feedback.csv` | User feedback (content, source, submission time) |
+| `team_feedback.csv` | Team feedback (type, content, member, related project, source, submission time) |
 | `settings.csv` | Application settings (key-value table) |
 
 Writes use **atomic writes** (temp file → fsync → rename), and automatically keep backups in `backups/` (at most 50 per table, throttled to 30 minutes).
@@ -516,7 +525,7 @@ node tests/memory-smoke.js
 npm run test:copy-prompt
 ```
 
-`api-test.js` has 40 sections in total: health check, startup onboarding, settings read/write, project CRUD, path validation, scan engine, submission search, concurrent deduplication, tasks and prompts, dispatch execution, nightly scheduling, overview dashboard, data export, cleanup, error paths, AI Harness probing, Harness selection, session ID, end-to-end write-back, directory scan import, scan conclusion generation, system directory picker, scanner exclusion rules, scheduler failure reporting, target queue, project analysis, rule sync pure functions, rule sync end-to-end (sandboxed HOME, without touching the real `~/.claude` `~/.codebuddy` `~/.zcode`), memory inventory (read-only overview/scan/details/404/cap), memory library (CRUD/adoption/project view/export), memory distribution (preview/confirm write/drift detection/source cache), suggestion decisions and removal distribution, checkup trends and rule library bridge, inspiration capture (isolated instance + injected fake DSH AI).
+`api-test.js` has 42 sections in total: health check, startup onboarding, settings read/write, project CRUD, path validation, scan engine, submission search, concurrent deduplication, tasks and prompts, dispatch execution, nightly scheduling, overview dashboard, data export, cleanup, error paths, AI Harness probing, Harness selection, session ID, end-to-end write-back, directory scan import, scan conclusion generation, system directory picker, scanner exclusion rules, scheduler failure reporting, target queue, project analysis, rule sync pure functions, rule sync end-to-end (sandboxed HOME, without touching the real `~/.claude` `~/.codebuddy` `~/.zcode`), memory inventory (read-only overview/scan/details/404/cap), memory library (CRUD/adoption/project view/export), memory distribution (preview/confirm write/drift detection/source cache), suggestion decisions and removal distribution, checkup trends and rule library bridge, inspiration capture (isolated instance + injected fake DSH AI), user feedback (isolated instance), team feedback (isolated instance: submission validation / type filters / shared list / persistence / export-import).
 
 > macOS packaging and on-device acceptance: after `npm run dist:mac`, you can run `dist/mac-arm64/Projennial.app` directly;
 > on macOS, `node tests/desktop-main-smoke.js` additionally runs title bar / menu bar template images / app menu / Dock activation /

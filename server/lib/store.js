@@ -113,6 +113,8 @@ const SCHEMA = {
   ],
   // 用户反馈（v2.1）：插件 / 网页端提交的使用建议，匿名、只存正文与来源
   feedback: ['id', 'content', 'source', 'created_at'],
+  // 团队反馈（v2.2）：团队成员提交的工作进展 / 问题 / 风险 / 机遇，团队共享查看
+  team_feedback: ['id', 'kind', 'content', 'author', 'project', 'source', 'created_at'],
   settings: ['key', 'value', 'updated_at']
 };
 
@@ -136,6 +138,7 @@ const TABLE_FILE = {
   inspiration_items: 'inspiration_items.csv',
   project_notes: 'project_notes.csv',
   feedback: 'feedback.csv',
+  team_feedback: 'team_feedback.csv',
   settings: 'settings.csv'
 };
 

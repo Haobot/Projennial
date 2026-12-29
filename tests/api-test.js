@@ -2242,6 +2242,123 @@ function section(t) { console.log(`\n── ${t} ──`); }
     }
   }
 
+  // 42 团队反馈（v2.2）—— 隔离实例：统一入口提交 / 类型筛选 / 团队共享列表 / 持久化 / 导出导入
+  section('42 团队反馈');
+  {
+    const tfTmp = insFs.mkdtempSync(PATH_MOD.join(insOs.tmpdir(), 'pm-team-feedback-api-'));
+    const tfReq = (port) => (method, pth, body) => new Promise((resolve, reject) => {
+      const data = body !== undefined ? Buffer.from(JSON.stringify(body)) : null;
+      const q = http.request({
+        host: '127.0.0.1', port, path: pth, method,
+        headers: data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}
+      }, (res) => {
+        let d = '';
+        res.on('data', c => d += c);
+        res.on('end', () => {
+          let j = null;
+          try { j = JSON.parse(d); } catch (e) { j = { _raw: d.slice(0, 300) }; }
+          resolve({ status: res.statusCode, body: j });
+        });
+      });
+      q.on('error', reject);
+      if (data) q.write(data);
+      q.end();
+    });
+    let tfSrv = await createInsServer({ baseDir: tfTmp, port: 0, host: '127.0.0.1', noBrowser: true, quiet: true });
+    let tfReqPort = tfReq(tfSrv.port);
+    try {
+      r = await tfReqPort('GET', '/api/team-feedback');
+      check('团队反馈列表初始为空且各类型计数归零',
+        r.status === 200 && r.body.ok && r.body.data.total === 0 && r.body.data.items.length === 0
+        && r.body.data.counts.progress === 0 && r.body.data.counts.issue === 0 && r.body.data.counts.risk === 0 && r.body.data.counts.opportunity === 0,
+        JSON.stringify(r.body).slice(0, 200));
+
+      r = await tfReqPort('POST', '/api/team-feedback', { content: '   ' });
+      check('空白团队反馈被拒绝并给出明确错误', r.status === 400 && r.body.ok === false && r.body.error === '团队反馈内容不能为空', JSON.stringify(r.body).slice(0, 200));
+
+      r = await tfReqPort('POST', '/api/team-feedback', { content: 123 });
+      check('非字符串内容被拒绝', r.status === 400 && r.body.ok === false, JSON.stringify(r.body).slice(0, 200));
+
+      r = await tfReqPort('POST', '/api/team-feedback', { content: 'x'.repeat(2001) });
+      check('团队反馈超过 2000 个字符被拒绝并说明上限', r.status === 400 && /2000/.test(String(r.body.error)), String(r.body.error));
+
+      r = await tfReqPort('POST', '/api/team-feedback', { content: '内容', kind: 'bogus' });
+      check('非法反馈类型被拒绝', r.status === 400 && /类型/.test(String(r.body.error)), String(r.body.error));
+
+      r = await tfReqPort('POST', '/api/team-feedback', { content: '内容', author: 'a'.repeat(41) });
+      check('成员名称超过 40 个字符被拒绝', r.status === 400 && /40/.test(String(r.body.error)), String(r.body.error));
+
+      r = await tfReqPort('POST', '/api/team-feedback', { content: '内容', project: 'p'.repeat(81) });
+      check('相关项目超过 80 个字符被拒绝', r.status === 400 && /80/.test(String(r.body.error)), String(r.body.error));
+
+      r = await tfReqPort('GET', '/api/team-feedback');
+      check('校验失败不会写入团队反馈', r.body.data.total === 0 && r.body.data.items.length === 0, JSON.stringify(r.body.data).slice(0, 120));
+
+      r = await tfReqPort('POST', '/api/team-feedback', { content: '  默认类型：搭建团队反馈入口  ' });
+      const tf1 = (r.body.data || {});
+      check('POST /api/team-feedback 默认类型 progress 并返回记录',
+        r.status === 200 && r.body.ok && !!tf1.id && tf1.kind === 'progress' && tf1.content === '默认类型：搭建团队反馈入口'
+        && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(String(tf1.created_at)) && tf1.source === 'web',
+        JSON.stringify(r.body).slice(0, 240));
+
+      r = await tfReqPort('POST', '/api/team-feedback', { content: '遇到问题：局域网偶发登录失效', kind: 'issue', author: '小周', project: 'Projennial', source: 'dsh' });
+      const tf2 = (r.body.data || {});
+      check('提交遇到问题：保留类型 / 成员 / 项目 / 来源',
+        r.body.ok && tf2.kind === 'issue' && tf2.author === '小周' && tf2.project === 'Projennial' && tf2.source === 'dsh', JSON.stringify(tf2));
+
+      r = await tfReqPort('POST', '/api/team-feedback', { content: '风险：发布前缺少回滚演练', kind: 'risk', author: '小陈' });
+      const tf3 = (r.body.data || {});
+      check('提交风险信号成功', r.body.ok && tf3.kind === 'risk' && tf3.content === '风险：发布前缺少回滚演练', JSON.stringify(tf3));
+
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      r = await tfReqPort('POST', '/api/team-feedback', { content: '机遇：可以和 DSH 插件联动', kind: 'opportunity', author: '小林' });
+      const tf4 = (r.body.data || {});
+      check('提交机遇成功', r.body.ok && tf4.kind === 'opportunity', JSON.stringify(tf4));
+
+      r = await tfReqPort('GET', '/api/team-feedback');
+      check('团队反馈列表按时间倒序（最新在前）且包含各成员提交',
+        r.body.ok && r.body.data.total === 4 && r.body.data.items.length === 4
+        && r.body.data.items[0].id === tf4.id && r.body.data.items[0].content === '机遇：可以和 DSH 插件联动'
+        && r.body.data.items[3].id === tf1.id && r.body.data.items[3].content === '默认类型：搭建团队反馈入口',
+        JSON.stringify(r.body.data).slice(0, 400));
+      check('GET 返回全量类型计数（四类各 1 条）',
+        r.body.data.counts.progress === 1 && r.body.data.counts.issue === 1 && r.body.data.counts.risk === 1 && r.body.data.counts.opportunity === 1,
+        JSON.stringify(r.body.data.counts));
+
+      r = await tfReqPort('GET', '/api/team-feedback?kind=issue');
+      check('按类型筛选：只返回该类型，total 为匹配数，counts 仍为全量',
+        r.body.ok && r.body.data.items.length === 1 && r.body.data.items[0].id === tf2.id && r.body.data.total === 1
+        && r.body.data.counts.progress === 1 && r.body.data.counts.risk === 1, JSON.stringify(r.body.data).slice(0, 300));
+
+      r = await tfReqPort('GET', '/api/team-feedback?limit=2');
+      check('团队反馈列表支持 limit 并返回匹配总数', r.body.ok && r.body.data.items.length === 2 && r.body.data.total === 4, JSON.stringify(r.body.data).slice(0, 200));
+
+      r = await tfReqPort('GET', '/api/team-feedback?kind=bogus');
+      check('非法类型筛选返回 400', r.status === 400 && r.body.ok === false, JSON.stringify(r.body).slice(0, 200));
+
+      const tfFile = PATH_MOD.join(tfTmp, 'data', 'team_feedback.csv');
+      const tfCsv = insFs.existsSync(tfFile) ? insFs.readFileSync(tfFile, 'utf8') : '';
+      check('team_feedback.csv 已落盘且含类型 / 正文 / 成员 / 项目（持久化）',
+        tfCsv.includes('risk') && tfCsv.includes('发布前缺少回滚演练') && tfCsv.includes('小陈') && tfCsv.includes('Projennial') && tfCsv.includes('created_at'), tfCsv.slice(0, 240));
+
+      r = await tfReqPort('GET', '/api/export');
+      check('导出包含 team_feedback 表', r.body.ok && Array.isArray(r.body.data.team_feedback) && r.body.data.team_feedback.length === 4, JSON.stringify(Object.keys(r.body.data || {})).slice(0, 240));
+
+      await tfSrv.close();
+      tfSrv = await createInsServer({ baseDir: tfTmp, port: 0, host: '127.0.0.1', noBrowser: true, quiet: true });
+      tfReqPort = tfReq(tfSrv.port);
+      r = await tfReqPort('GET', '/api/team-feedback');
+      check('重启后团队反馈仍在（团队共享持久化）', r.body.ok && r.body.data.total === 4 && r.body.data.items[0].content === '机遇：可以和 DSH 插件联动', JSON.stringify(r.body.data).slice(0, 200));
+
+      r = await tfReqPort('POST', '/api/import', { team_feedback: [{ id: 't'.repeat(32), kind: 'progress', content: '导入的团队反馈', author: '导入成员', project: '', source: 'web', created_at: '2026-12-29 12:00:00' }] });
+      check('导入支持 team_feedback 表', r.status === 200 && r.body.ok && r.body.data.imported === 1, JSON.stringify(r.body).slice(0, 200));
+      r = await tfReqPort('GET', '/api/team-feedback');
+      check('导入后的团队反馈可从列表读回', r.body.ok && r.body.data.total === 5 && r.body.data.items.some(x => x.id === 't'.repeat(32) && x.content === '导入的团队反馈'), JSON.stringify(r.body.data).slice(0, 240));
+    } finally {
+      try { await tfSrv.close(); } catch (e) { }
+      try { insFs.rmSync(tfTmp, { recursive: true, force: true }); } catch (e) { }
+    }
+  }
   // 汇总
   console.log(`通过 ${pass} 项，失败 ${fail} 项`);
   if (failures.length) {

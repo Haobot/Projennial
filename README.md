@@ -303,7 +303,15 @@ localStorage。地址 `/pm/` 仍可直接访问。
 - **开发者反馈管理台**：公网网页 **`https://projennial-backend-247789-8-1329978361.sh.run.tcloudbase.com/admin`**（不依赖本地服务、不属于用户界面）。普通用户的反馈页和侧栏没有任何入口；页面未登录只显示开发者登录框。管理口令是云托管环境变量 `FEEDBACK_ADMIN_TOKEN` 的值（开发者本地笔记：gitignored 的 `config.local.json` → `feedback.adminToken`），登录后仅存当前标签页的 sessionStorage。功能：状态统计、全文搜索与筛选、详情抽屉编辑状态/优先级/标签/内部备注、批量操作、CSV 导出。
 
 
-### 11. 远期规划（本期未实现）
+### 11. 团队反馈（v2.2）
+- 侧栏 / 底部 Tab 新增「团队反馈」页（`?view=team` 直达）：一个统一入口快速提交**工作进展 / 遇到问题 / 风险信号 / 机遇**，填写成员（可选）与相关项目（可选），提交后立即出现在下方「团队反馈墙」。
+- 团队共享查看：反馈墙按提交时间倒序展示所有成员提交的内容（类型、成员、相关项目、时间、正文），所有访问同一工作台实例的团队成员（桌面版 / 局域网访问 / DSH 抽屉）看到同一份列表；支持类型筛选与四类计数，存在问题 / 风险时显示「需要关注：N 条问题 · M 条风险」提示，并用不同色条区分进展 / 问题 / 风险 / 机遇。
+- 数据存本机 `data/team_feedback.csv`（`id / kind / content / author / project / source / created_at`），匿名、无需登录，沿用服务边界（仅回环，`--lan` 需口令），不写任何 AI 工具文件；导出 / 导入包含该表。
+- 服务端 `POST /api/team-feedback`（`content` 1–2000 字，`kind` 仅 `progress / issue / risk / opportunity`，`author` ≤40、`project` ≤80，非法输入 400 明确报错）与 `GET /api/team-feedback?limit=&kind=`（倒序，返回 `items / total / counts`）。
+- DSH 抽屉在团队反馈输入框里打字时不会自动隐藏（`reportDshHold` 文本判定纳入 `#tfContent`）。
+
+
+### 12. 远期规划（本期未实现）
 任务复杂度评估 + 模型编排（方案设计用强模型、编码用便宜模型）→ 见 `docs/05-远期规划-模型编排.md`。
 
 ---
@@ -354,6 +362,7 @@ localStorage。地址 `/pm/` 仍可直接访问。
 | `inspiration_items.csv` | 灵感归类条目（Bug / ToDo / 备注、项目、理由、目标 id） |
 | `project_notes.csv` | 项目备注（标题、正文、来源灵感） |
 | `feedback.csv` | 用户反馈（正文、来源、提交时间） |
+| `team_feedback.csv` | 团队反馈（类型、正文、成员、相关项目、来源、提交时间） |
 | `settings.csv` | 应用设置（键值表） |
 
 写入采用**原子写**（临时文件 → fsync → rename），并在 `backups/` 自动留存备份（每表最多 50 份，30 分钟节流）。
@@ -517,7 +526,7 @@ node tests/memory-smoke.js
 npm run test:copy-prompt
 ```
 
-`api-test.js` 共 40 节：健康检查、启动引导、设置读写、项目 CRUD、路径校验、扫描引擎、提交检索、并发去重、任务与提示词、派发执行、夜间调度、总览仪表盘、数据导出、清理、异常路径、AI Harness 探测、Harness 选用、会话 ID、端到端回写、目录扫描导入、扫描结论生成、系统目录选择器、扫描器排除规则、调度器失败上报、目标队列、项目分析、规则同步纯函数、规则同步端到端（沙箱 HOME，不触碰真实 `~/.claude` `~/.codebuddy` `~/.zcode`）、记忆盘点（只读总览/扫描/详情/404/cap）、记忆库（CRUD/纳管/项目视角/导出）、记忆分发（预览/确认写入/漂移检测/来源缓存）、建议决策与移除分发、体检趋势与规则库桥接、灵感捕捉（隔离实例 + 注入假 DSH AI）。
+`api-test.js` 共 42 节：健康检查、启动引导、设置读写、项目 CRUD、路径校验、扫描引擎、提交检索、并发去重、任务与提示词、派发执行、夜间调度、总览仪表盘、数据导出、清理、异常路径、AI Harness 探测、Harness 选用、会话 ID、端到端回写、目录扫描导入、扫描结论生成、系统目录选择器、扫描器排除规则、调度器失败上报、目标队列、项目分析、规则同步纯函数、规则同步端到端（沙箱 HOME，不触碰真实 `~/.claude` `~/.codebuddy` `~/.zcode`）、记忆盘点（只读总览/扫描/详情/404/cap）、记忆库（CRUD/纳管/项目视角/导出）、记忆分发（预览/确认写入/漂移检测/来源缓存）、建议决策与移除分发、体检趋势与规则库桥接、灵感捕捉（隔离实例 + 注入假 DSH AI）、用户反馈（隔离实例）、团队反馈（隔离实例：提交校验 / 类型筛选 / 共享列表 / 持久化 / 导出导入）。
 
 > macOS 打包与真机验收：`npm run dist:mac` 后可直接运行 `dist/mac-arm64/Projennial.app`；
 > `node tests/desktop-main-smoke.js` 在 macOS 上会额外跑标题栏 / 菜单栏模板图 / 应用菜单 / Dock 激活 /

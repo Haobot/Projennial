@@ -80,6 +80,11 @@ const QUEUE_STATUS = ['draft', 'evaluated', 'confirmed', 'doing', 'dismissed'];
 const QUEUE_PRIORITY = ['P0', 'P1', 'P2'];
 // 用户反馈（v2.1）：正文长度上限，与前端 #fbContent 的 maxlength 保持一致
 const FEEDBACK_MAX = 2000;
+// 团队反馈（v2.2）：类型白名单与字段上限（与前端团队反馈表单的 maxlength 保持一致）
+const TEAM_FEEDBACK_KINDS = ['progress', 'issue', 'risk', 'opportunity'];
+const TEAM_FEEDBACK_MAX = 2000;
+const TEAM_FEEDBACK_AUTHOR_MAX = 40;
+const TEAM_FEEDBACK_PROJECT_MAX = 80;
 
 // ---------------- 工具 ----------------
 function ok(res, data) { json(res, 200, { ok: true, data: data === undefined ? null : data }); }
@@ -2053,10 +2058,44 @@ async function handle(req, res, app, urlObj) {
       return ok(res, row);
     }
 
+    // ============ 团队反馈（v2.2）============
+    // 团队共享的工作进展 / 问题 / 风险 / 机遇墙：提交后写入本机 data/team_feedback.csv，
+    // 所有访问同一工作台实例的成员（本机 / 局域网访问 / DSH 抽屉）都能在「团队反馈」视图看到。
+    // 匿名、无登录，权限沿用服务边界（仅回环 / 局域网模式口令），不写任何 AI 工具文件。
+    if (pathname === '/api/team-feedback' && method === 'GET') {
+      const limit = Math.min(500, Math.max(1, toInt(urlObj.searchParams.get('limit'), 200)));
+      const kindFilter = String(urlObj.searchParams.get('kind') || '').trim();
+      if (kindFilter && !TEAM_FEEDBACK_KINDS.includes(kindFilter)) return fail(res, '不支持的反馈类型：' + kindFilter);
+      const rows = await app.store.read('team_feedback');
+      const counts = { progress: 0, issue: 0, risk: 0, opportunity: 0 };
+      rows.forEach(x => { if (counts[x.kind] !== undefined) counts[x.kind]++; });
+      const sorted = rows.slice().reverse().sort((a, b) =>
+        String(b.created_at || '').localeCompare(String(a.created_at || '')));
+      const filtered = kindFilter ? sorted.filter(x => x.kind === kindFilter) : sorted;
+      return ok(res, { items: filtered.slice(0, limit), total: filtered.length, counts });
+    }
+
+    if (pathname === '/api/team-feedback' && method === 'POST') {
+      const b = await readBody(req, 64 * 1024);
+      const content = typeof b.content === 'string' ? b.content.trim() : '';
+      if (!content) return fail(res, '团队反馈内容不能为空');
+      if (content.length > TEAM_FEEDBACK_MAX) return fail(res, '团队反馈内容不能超过 ' + TEAM_FEEDBACK_MAX + ' 个字符');
+      const kind = b.kind === undefined || b.kind === null || b.kind === '' ? 'progress' : String(b.kind);
+      if (!TEAM_FEEDBACK_KINDS.includes(kind)) return fail(res, '反馈类型不合法（progress / issue / risk / opportunity）');
+      const author = typeof b.author === 'string' ? b.author.trim() : '';
+      if (author.length > TEAM_FEEDBACK_AUTHOR_MAX) return fail(res, '成员名称不能超过 ' + TEAM_FEEDBACK_AUTHOR_MAX + ' 个字符');
+      const project = typeof b.project === 'string' ? b.project.trim() : '';
+      if (project.length > TEAM_FEEDBACK_PROJECT_MAX) return fail(res, '相关项目不能超过 ' + TEAM_FEEDBACK_PROJECT_MAX + ' 个字符');
+      const source = b.source === 'dsh' ? 'dsh' : 'web';
+      const row = { id: newId(), kind, content, author, project, source, created_at: nowStr() };
+      await app.store.append('team_feedback', [row]);
+      return ok(res, row);
+    }
+
     // ============ 数据管理 ============
     if (pathname === '/api/export' && method === 'GET') {
       const out = {};
-      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'architectures', 'analyses', 'feature_queue', 'rules', 'rule_syncs', 'inspirations', 'inspiration_items', 'project_notes', 'feedback', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'memory_health', 'settings']) {
+      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'architectures', 'analyses', 'feature_queue', 'rules', 'rule_syncs', 'inspirations', 'inspiration_items', 'project_notes', 'feedback', 'team_feedback', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'memory_health', 'settings']) {
         out[t] = await app.store.read(t);
       }
       const settings = await getSettings(app);
@@ -2068,7 +2107,7 @@ async function handle(req, res, app, urlObj) {
     if (pathname === '/api/import' && method === 'POST') {
       const b = await readBody(req, 20 * 1024 * 1024);
       let n = 0;
-      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'feature_queue', 'inspirations', 'inspiration_items', 'project_notes', 'feedback', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'memory_health']) {
+      for (const t of ['projects', 'tasks', 'commits', 'scans', 'night_runs', 'feature_queue', 'inspirations', 'inspiration_items', 'project_notes', 'feedback', 'team_feedback', 'memory_items', 'memory_targets', 'memory_sources', 'memory_suggestions', 'memory_health']) {
         if (Array.isArray(b[t]) && b[t].length) { await app.store.append(t, b[t]); n += b[t].length; }
       }
       return ok(res, { imported: n });
