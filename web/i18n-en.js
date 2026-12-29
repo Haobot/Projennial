@@ -140,6 +140,15 @@
     '项失败：': 'items failed: ',
     '标记失败：': 'Mark failed: '
   });
+  // 项目收藏
+  Object.assign(EN, {
+    '收藏项目': 'Favorite projects',
+    '收藏': 'Favorite',
+    '取消收藏': 'Remove favorite',
+    '已收藏：': 'Favorited: ',
+    '已取消收藏：': 'Removed from favorites: ',
+    '收藏操作失败：': 'Favorite operation failed: '
+  });
   var api = { detectSystemLang: detectSystemLang, resolveLang: resolveLang, translate: translate, EN: EN };
   if (root) { root.PM_I18N_EN = EN; root.PM_I18N = api; }
   if (typeof module === 'object' && module.exports) module.exports = api;

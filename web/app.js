@@ -481,7 +481,8 @@
       cube: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>',
       brain: '<path d="M9 4.5a3 3 0 0 0-3 3V9a3 3 0 0 0-1 5.4V16a3 3 0 0 0 3 3h1V4.5H9z"/><path d="M15 4.5a3 3 0 0 1 3 3V9a3 3 0 0 1 1 5.4V16a3 3 0 0 1-3 3h-1V4.5h0z"/><path d="M12 4.5v15"/>',
       bulb: '<path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.4 1 1.1 1 1.8V17h6v-.5c0-.7.4-1.4 1-1.8A7 7 0 0 0 12 2z"/>',
-      feedback: '<path d="M21 12a8 8 0 0 1-8 8H8l-4 3V12a8 8 0 0 1 16 0z"/><path d="M8.5 10h8M8.5 14h5"/>'
+      feedback: '<path d="M21 12a8 8 0 0 1-8 8H8l-4 3V12a8 8 0 0 1 16 0z"/><path d="M8.5 10h8M8.5 14h5"/>',
+      star: '<path d="M12 3l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.8 6.2 20.9l1.1-6.5L2.6 9.8l6.5-.9z"/>'
     };
     return P + (M[name] || '') + '</svg>';
   }
@@ -789,6 +790,36 @@
     try {
       api('/api/settings', { method: 'POST', body: { hot_project_id: pid } }).catch(() => { });
     } catch (e) { }
+  }
+
+  // ---------------- 项目收藏 ----------------
+  // favorite=1 的项目在所有项目选择框中置顶，并在项目页收藏栏集中展示。
+  function isFavoriteProject(p) {
+    return !!p && (p.favorite === 1 || p.favorite === '1' || p.favorite === true || p.favorite === 'true');
+  }
+  /** 稳定排序：收藏项目在前，其余保持原本顺序 */
+  function projectsFavoritesFirst(list) {
+    return (list || []).map((p, i) => ({ p, i }))
+      .sort((a, b) => ((isFavoriteProject(b.p) ? 1 : 0) - (isFavoriteProject(a.p) ? 1 : 0)) || (a.i - b.i))
+      .map(x => x.p);
+  }
+  function projectSelectOptions(projects, selectedId) {
+    return projectsFavoritesFirst(projects).map(p =>
+      '<option value="' + esc(p.id) + '"' + (String(selectedId === undefined || selectedId === null ? '' : selectedId) === String(p.id) ? ' selected' : '') + '>' +
+      (isFavoriteProject(p) ? '★ ' : '') + esc(p.name) + '</option>').join('');
+  }
+  async function toggleFavoriteProject(id) {
+    const p = (state.projects || []).find(x => x.id === id);
+    if (!p) return;
+    const willFav = !isFavoriteProject(p);
+    try {
+      await api('/api/projects/' + p.id, { method: 'PUT', body: { favorite: willFav ? 1 : 0 } });
+      p.favorite = willFav ? 1 : 0;
+      toast((willFav ? '已收藏：' : '已取消收藏：') + p.name, 'ok');
+      refreshAll();
+    } catch (e) {
+      toast('收藏操作失败：' + e.message, 'err');
+    }
   }
 
   // ---------------- 导航标签排序模式（原界面内拖动把手） ----------------
@@ -1166,6 +1197,14 @@
       ['P0', 'P1', 'P2'].map(p => '<option value="' + p + '"' + (state.filters.projectPriority === p ? ' selected' : '') + '>' + p + '</option>').join('') +
       '</select></div>';
 
+    const favs = (state.projects || []).filter(isFavoriteProject);
+    if (favs.length) {
+      html += '<div class="glass card quick-favs" aria-label="收藏项目">' +
+        '<span class="quick-favs-label">' + icon('star', 14) + ' 收藏项目</span>' +
+        favs.map(p => '<a class="quick-favs-chip" href="#proj-' + esc(p.id) + '" title="' + esc(p.name) + '">' + esc(p.name) + '</a>').join('') +
+        '</div>';
+    }
+
     if (!list.length) {
       html += '<div class="glass card">' + emptyState(
         (state.projects || []).length ? '没有匹配的项目' : '还没有配置项目',
@@ -1179,11 +1218,13 @@
     list.forEach(p => {
       const hc = num(p.health) >= 80 ? 'var(--ok)' : num(p.health) >= 60 ? 'var(--info)' : num(p.health) >= 40 ? 'var(--warn)' : 'var(--danger)';
       const recent = p.recent_files || [];
-      html += '<div class="glass proj-card glass-hover">' +
+      const fav = isFavoriteProject(p);
+      html += '<div class="glass proj-card glass-hover' + (fav ? ' is-fav' : '') + '" id="proj-' + esc(p.id) + '">' +
         '<div class="proj-top">' +
         '<div class="proj-name ellipsis">' + esc(p.name) + '</div>' +
         '<span class="pill pill-' + (p.priority === 'P0' ? 'p0' : p.priority === 'P1' ? 'p1' : 'p2') + '">' + esc(p.priority) + '</span>' +
         '<div class="proj-actions">' +
+        '<button class="btn btn-icon btn-sm fav-btn' + (fav ? ' active' : '') + '" data-fav="' + esc(p.id) + '" title="' + (fav ? '取消收藏' : '收藏') + '" aria-label="' + (fav ? '取消收藏' : '收藏') + '" aria-pressed="' + (fav ? 'true' : 'false') + '">' + icon('star', 15) + '</button>' +
         '<button class="btn btn-icon btn-sm" data-scan="' + esc(p.id) + '" title="立即扫描" aria-label="扫描">' + icon('scan', 15) + '</button>' +
         '<button class="btn btn-icon btn-sm" data-edit="' + esc(p.id) + '" title="编辑" aria-label="编辑">' + icon('edit', 15) + '</button>' +
         '<button class="btn btn-icon btn-sm" data-del="' + esc(p.id) + '" title="删除" aria-label="删除">' + icon('trash', 15) + '</button>' +
@@ -1247,7 +1288,7 @@
       '<input class="input" id="fCommitQ" style="padding-left:36px" placeholder="搜索提交信息 / hash" value="' + esc(state.filters.commitQuery) + '">' +
       '</div>' +
       '<select class="select" id="fCommitProj"><option value="">全部项目</option>' +
-      (state.projects || []).map(p => '<option value="' + esc(p.id) + '"' + (state.filters.commitProject === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') +
+      projectSelectOptions(state.projects || [], state.filters.commitProject) +
       '</select>' +
       '<input class="input" id="fCommitAuthor" style="min-width:120px" placeholder="作者" value="' + esc(state.filters.commitAuthor) + '">' +
       '<input class="input" type="date" id="fCommitFrom" value="' + esc(state.filters.commitFrom) + '">' +
@@ -1416,7 +1457,7 @@
       '<div class="insp-hint-field"><label class="field-label" for="insHint">归属项目</label>' +
       '<select class="select" id="insHint">' +
       '<option value="">自动识别（按项目名称与内容匹配）</option>' +
-      projects.map(p => '<option value="' + esc(p.id) + '"' + (ins.hint === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') +
+      projectSelectOptions(projects, ins.hint) +
       '</select></div>' +
       '<button type="button" class="btn btn-primary insp-submit" id="btnInsSubmit"' + (canSubmit ? '' : ' disabled') + '>' +
       icon('wand', 16) + (ins.submitting ? ' AI 解析中…' : ' 解析并归档') + '</button>' +
@@ -1460,7 +1501,7 @@
         '<input type="checkbox" id="insShowArchived"' + (ins.showArchived ? ' checked' : '') + '>' +
         '<span>显示已归档</span><span class="pill">' + archivedTasks.length + '</span></label>' : '') +
       (projects.length ? '<select class="select insp-project-select" id="insProject" aria-label="选择归档项目">' +
-        projects.map(p => '<option value="' + esc(p.id) + '"' + (p.id === pid ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') +
+        projectSelectOptions(projects, pid) +
         '</select>' : '') +
       '</div>' +
       '</div>';
@@ -1865,7 +1906,7 @@
     // 工具条：项目选择 + 添加功能
     html += '<div class="searchbar">' +
       '<select class="select" id="qProject" style="min-width:170px;flex:0 0 auto">' +
-      projects.map(p => '<option value="' + esc(p.id) + '"' + (p.id === pid ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') +
+      projectSelectOptions(projects, pid) +
       '</select>' +
       '<input class="input" id="qNewTitle" placeholder="新功能标题，如：支持导出 CSV 报表" style="flex:1.2;min-width:170px">' +
       '<input class="input" id="qNewDesc" placeholder="一句话描述（可选）" style="flex:2;min-width:200px">' +
@@ -2131,7 +2172,7 @@
       '<div class="page-sub">收集项目中的 Markdown 文档，评估系统架构与功能组成，生成 Mermaid 架构图</div>' +
       '</div><div class="head-actions">' +
       (projects.length ? '<select class="select" id="archProject">' +
-        projects.map(p => '<option value="' + esc(p.id) + '"' + (arch.projectId === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') +
+        projectSelectOptions(projects, arch.projectId) +
         '</select>' : '') +
       '</div></div>';
 
@@ -2249,7 +2290,7 @@
       '<div class="page-sub">评估每个项目的当前软件（技术栈）、程序功能、安全、执行效率与相关指标</div>' +
       '</div><div class="head-actions">' +
       (projects.length ? '<select class="select" id="anProject">' +
-        projects.map(p => '<option value="' + esc(p.id) + '"' + (an.projectId === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') +
+        projectSelectOptions(projects, an.projectId) +
         '</select>' : '') +
       '</div></div>';
 
@@ -3089,7 +3130,7 @@
       '</div>' +
       '<div class="field" id="memProjectField"' + (cur.scope === 'project' ? '' : ' style="display:none"') + '><label class="field-label">所属项目</label><select class="select" id="memProject">' +
       '<option value="">（选择项目）</option>' +
-      (projects || []).map((p) => '<option value="' + esc(p.id) + '"' + (cur.project_id === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') +
+      projectSelectOptions(projects || [], cur.project_id) +
       '</select></div>' +
       '<div class="field-row">' +
       '<div class="field"><label class="field-label">标签（逗号分隔）</label><input class="input" id="memTags" value="' + esc(cur.tags || '') + '"></div>' +
@@ -3943,7 +3984,7 @@
       '<span class="spacer"></span><button class="btn btn-icon btn-sm" id="mClose" aria-label="关闭">' + icon('close', 16) + '</button></div>' +
       '<div class="field"><label class="field-label">任务标题 *</label><input class="input" id="t_title" placeholder="要做什么" value="' + esc(t.title || '') + '"></div>' +
       '<div class="field"><label class="field-label">所属项目 *</label><select class="select" id="t_project">' +
-      (state.projects || []).map(p => '<option value="' + esc(p.id) + '"' + ((t.project_id || '') === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') +
+      projectSelectOptions(state.projects || [], t.project_id || '') +
       '</select></div>' +
       '<div class="field-row">' +
       '<div class="field"><label class="field-label">类型</label><select class="select" id="t_type">' +
@@ -4685,7 +4726,7 @@
       '<div class="field"><label class="field-label">交付物（一行一条）</label><textarea class="textarea" id="peerComposeDeliverables" placeholder="例如：安装包路径、构建日志摘要"></textarea></div>' +
       '<div class="field"><label class="field-label">关联项目（可选）</label>' +
       '<select class="select" id="peerComposeProject"><option value="">不关联项目</option>' +
-      proj.map(pj => '<option value="' + esc(pj.uid || pj.id || '') + '">' + esc(pj.name || pj.id || '') + '</option>').join('') +
+      projectsFavoritesFirst(proj).map(pj => '<option value="' + esc(pj.uid || pj.id || '') + '">' + (isFavoriteProject(pj) ? '★ ' : '') + esc(pj.name || pj.id || '') + '</option>').join('') +
       '</select><div class="hint">关联只会带上项目名/标识，不会发送本机绝对路径。</div></div>' +
       '<label class="peer-auto"><input type="checkbox" id="peerComposeAutoDispatch" disabled> 自动派发（M15 上线，当前默认人工确认）</label>' +
       '<div class="row-wrap mt8">' +
@@ -5487,6 +5528,12 @@
           try { await api('/api/rules/' + rid, { method: 'DELETE' }); toast('已删除', 'ok'); refreshAll('rules'); }
           catch (err) { toast('删除失败：' + err.message, 'err'); }
         }, '确定删除');
+        return;
+      }
+      // 收藏 / 取消收藏项目
+      const favBtn = el('[data-fav]');
+      if (favBtn) {
+        await toggleFavoriteProject(favBtn.getAttribute('data-fav') || (favBtn.dataset && favBtn.dataset.fav));
         return;
       }
       // 编辑 / 删除项目

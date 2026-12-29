@@ -2242,6 +2242,72 @@ function section(t) { console.log(`\n── ${t} ──`); }
     }
   }
 
+  // 43 项目收藏：PUT favorite 持久化到 CSV，重启后仍在，导出保留
+  section('43 项目收藏');
+  {
+    const favFs = require('fs');
+    const favOs = require('os');
+    const favPath = require('path');
+    const csvMod = require('../server/lib/csv');
+    const { createServer: createFavServer } = require('../server/server');
+    const favTmp = favFs.mkdtempSync(favPath.join(favOs.tmpdir(), 'pm-fav-'));
+    let favSrv = null;
+    const favReq = (method, pth, body) => new Promise((resolve, reject) => {
+      const data = body ? Buffer.from(JSON.stringify(body)) : null;
+      const q = http.request({
+        host: '127.0.0.1', port: favSrv.port, path: pth, method,
+        headers: data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}
+      }, (res) => {
+        let d = '';
+        res.on('data', c => d += c);
+        res.on('end', () => {
+          let j = null;
+          try { j = JSON.parse(d); } catch (e) { j = { _raw: d.slice(0, 300) }; }
+          resolve({ status: res.statusCode, body: j });
+        });
+      });
+      q.on('error', reject);
+      if (data) q.write(data);
+      q.end();
+    });
+    try {
+      favSrv = await createFavServer({ baseDir: favTmp, port: 0, host: '127.0.0.1', noBrowser: true, quiet: true });
+      let fr = await favReq('POST', '/api/projects', { name: '收藏测试项目', folder_path: PROJ_WEB, priority: 'P1' });
+      const favId = fr.body && fr.body.data && fr.body.data.id;
+      check('隔离实例创建项目用于收藏测试', !!favId);
+      fr = await favReq('GET', '/api/projects');
+      let favRow = fr.body.data.find(p => p.id === favId);
+      check('新项目 favorite 默认 0', !!favRow && favRow.favorite === 0, JSON.stringify(favRow).slice(0, 200));
+      fr = await favReq('PUT', '/api/projects/' + favId, { favorite: 1 });
+      check('PUT /api/projects/:id 收藏成功（favorite=1）', fr.status === 200 && fr.body.ok && String(fr.body.data.favorite) === '1', JSON.stringify(fr.body).slice(0, 200));
+      fr = await favReq('GET', '/api/projects');
+      favRow = fr.body.data.find(p => p.id === favId);
+      check('GET /api/projects 回读 favorite=1', !!favRow && favRow.favorite === 1, JSON.stringify(favRow).slice(0, 200));
+      const favCsvPath = favPath.join(favTmp, 'data', 'projects.csv');
+      const favCsvText = favFs.existsSync(favCsvPath) ? favFs.readFileSync(favCsvPath, 'utf8') : '';
+      const favTable = csvMod.parse(favCsvText);
+      const favHi = favTable[0] ? favTable[0].indexOf('favorite') : -1;
+      const favCsvRow = favTable.find((row, i) => i > 0 && row[1] === '收藏测试项目');
+      check('projects.csv 落盘 favorite 列且该行为 1', favHi >= 0 && !!favCsvRow && favCsvRow[favHi] === '1', JSON.stringify(favCsvRow || []).slice(0, 200));
+      fr = await favReq('PUT', '/api/projects/' + favId, { favorite: 'bad-value' });
+      check('非 0/1 收藏值归一化为 0', fr.body.ok && String(fr.body.data.favorite) === '0', JSON.stringify(fr.body).slice(0, 160));
+      fr = await favReq('PUT', '/api/projects/' + favId, { favorite: 1 });
+      await favSrv.close();
+      favSrv = await createFavServer({ baseDir: favTmp, port: 0, host: '127.0.0.1', noBrowser: true, quiet: true });
+      fr = await favReq('GET', '/api/projects');
+      favRow = fr.body.data.find(p => p.id === favId);
+      check('重启服务后收藏状态仍保留（favorite=1）', !!favRow && favRow.favorite === 1, JSON.stringify(favRow).slice(0, 200));
+      fr = await favReq('GET', '/api/export');
+      const expFav = (fr.body.data.projects || []).find(p => p.id === favId);
+      check('导出备份包含 favorite 字段', fr.body.ok && !!expFav && String(expFav.favorite) === '1', JSON.stringify(expFav).slice(0, 200));
+      fr = await favReq('PUT', '/api/projects/' + favId, { favorite: 0 });
+      check('取消收藏后 favorite=0', fr.body.ok && String(fr.body.data.favorite) === '0', JSON.stringify(fr.body).slice(0, 160));
+    } finally {
+      if (favSrv) { try { await favSrv.close(); } catch (e) { } }
+      try { favFs.rmSync(favTmp, { recursive: true, force: true }); } catch (e) { }
+    }
+  }
+
   // 汇总
   console.log(`通过 ${pass} 项，失败 ${fail} 项`);
   if (failures.length) {

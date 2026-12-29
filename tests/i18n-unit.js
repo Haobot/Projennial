@@ -60,6 +60,7 @@ function section(t) { console.log('\n── ' + t + ' ──'); }
   ok('主 Slogan 英文词典不含 Nurture 旧译变体', !Object.keys(EN).some(k => /Nurture/i.test(EN[k])));
   ok('新增界面语言文案已翻译', I18N.translate('界面语言') !== '界面语言' && I18N.translate('跟随系统（自动）') !== '跟随系统（自动）');
   ok('「跟随系统」主题文案已翻译', I18N.translate('跟随系统') === 'Follow system' && I18N.translate('浅色 → 极简浅色 · 深色 → 年轮') === 'Light → Minimal Light · Dark → Projennial');
+  ok('项目收藏文案已翻译', I18N.translate('收藏项目') === 'Favorite projects' && I18N.translate('收藏') === 'Favorite' && I18N.translate('取消收藏') === 'Remove favorite' && I18N.translate('已收藏：') === 'Favorited: ' && I18N.translate('已取消收藏：') === 'Removed from favorites: ' && I18N.translate('收藏操作失败：') === 'Favorite operation failed: ');
   ok('「跟随系统」切换提示已翻译（无中文残留）', I18N.translate('已随系统切换到「年轮」主题') === 'Switched to the “Projennial” theme following the system' && I18N.translate('已切换到「跟随系统」主题') === 'Switched to “Follow system” theme');
   ok('「中文」不再被片段误译为 Medium文', I18N.translate('中文') !== 'Medium文', JSON.stringify(I18N.translate('中文')));
   ok('灵感归档区多选 / 批量标记文案已翻译', I18N.translate('选择此任务') === 'Select this task' && I18N.translate('取消选择') === 'Clear selection' && I18N.translate('批量操作') === 'Batch actions' && I18N.translate('已选 2 / 5') === 'Selected 2 / 5' && I18N.translate('已标记完成 2 项') === 'Marked complete 2 items');

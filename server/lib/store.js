@@ -25,7 +25,7 @@ const SCHEMA = {
     'branch', 'dirty_count', 'ahead', 'behind',
     'file_count', 'code_lines', 'last_modified_files',
     'is_git', 'path_valid',
-    'created_at', 'updated_at'
+    'created_at', 'updated_at', 'favorite'
   ],
   tasks: [
     'id', 'project_id', 'title', 'type', 'priority', 'status',

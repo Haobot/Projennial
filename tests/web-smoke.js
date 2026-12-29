@@ -1435,6 +1435,117 @@ async function waitFor(fn, ms) {
     check('归档区多选与批量标记无未处理异常', globalErrors.length === 0, globalErrors[0]);
   }
 
+  // ---------- 16. 项目收藏：卡片按钮切换、收藏栏、选择框置顶、重开后保留 ----------
+  console.log('\n── 16. 项目收藏（置顶 + 收藏栏 + 持久化）──');
+  {
+    globalErrors.length = 0;
+    const favProjects16 = [
+      Object.assign({}, P1, { favorite: 0 }),
+      Object.assign({}, P2, { favorite: 0 })
+    ];
+    const favPuts16 = [];
+    const favRoute16 = (u, init) => {
+      if (u.startsWith('/api/bootstrap')) {
+        return { data: { ok: true, data: { version: '2.0.1', settings: Object.assign({}, SETTINGS, { hot_project_id: '' }), counts: {}, hasProjects: true, themes: [{ id: 'oled', name: '纯黑', dark: true }], cap: { pickFolder: { supported: false } } } } };
+      }
+      if (u.startsWith('/api/projects/') && init && init.method === 'PUT') {
+        const id = u.split('/')[3];
+        const body = JSON.parse(init.body);
+        favPuts16.push({ id, body });
+        const p = favProjects16.find(x => x.id === id);
+        if (p) Object.assign(p, body);
+        return { data: { ok: true, data: p } };
+      }
+      if (u === '/api/projects' && (!init || !init.method || init.method === 'GET')) {
+        return { data: { ok: true, data: favProjects16.map(p => Object.assign({}, p)) } };
+      }
+      return defaultRoute(u, init);
+    };
+    const envFav16 = makeEnv({ search: '?view=projects', route: favRoute16 });
+    run(envFav16);
+    await waitFor(() => {
+      const h = envFav16.registry.get('view-projects');
+      return h && h.innerHTML.includes('data-fav="p1"');
+    }, 4000);
+    await sleep(60);
+    const projHtml16 = () => envFav16.registry.get('view-projects').innerHTML;
+    check('项目卡片渲染收藏星标按钮（默认未收藏 aria-pressed=false）',
+      projHtml16().includes('fav-btn" data-fav="p1" title="收藏" aria-label="收藏" aria-pressed="false"'));
+    check('没有收藏项目时不显示收藏栏', !projHtml16().includes('quick-favs'));
+    const favTarget16 = (id) => ({ closest: (sel) => (sel === '[data-fav]' ? { dataset: { fav: id }, getAttribute: () => id } : null) });
+    fire(envFav16, 'click', { target: favTarget16('p2'), preventDefault() {} });
+    await waitFor(() => projHtml16().includes('quick-favs') && projHtml16().includes('data-fav="p2"'), 4000);
+    await sleep(60);
+    check('点击收藏：PUT /api/projects/p2 {favorite:1}',
+      favPuts16.some(x => x.id === 'p2' && x.body.favorite === 1), JSON.stringify(favPuts16));
+    check('收藏后出现专属收藏栏并列出该项目',
+      projHtml16().includes('class="glass card quick-favs"')
+      && /quick-favs-chip[^>]*href="#proj-p2"[^>]*>第二个项目<\/a>/.test(projHtml16()));
+    check('收藏后星标按钮高亮且 aria-pressed=true',
+      projHtml16().includes('fav-btn active" data-fav="p2" title="取消收藏" aria-label="取消收藏" aria-pressed="true"'));
+    check('收藏成功后 toast 提示项目名', envFav16.htmlLog.some(x => x.html.includes('已收藏：第二个项目')));
+
+    const favSelects16 = [
+      ['inspiration', 'insProject'], ['inspiration', 'insHint'], ['queue', 'qProject'],
+      ['architecture', 'archProject'], ['analysis', 'anProject'], ['commits', 'fCommitProj']
+    ];
+    for (const pair16 of favSelects16) {
+      const view16 = pair16[0], selId16 = pair16[1];
+      const envSel16 = makeEnv({ search: '?view=' + view16, route: favRoute16 });
+      run(envSel16);
+      let selHtml16 = '';
+      const gotSel16 = await waitFor(() => {
+        const h = envSel16.registry.get('view-' + view16);
+        if (!h) return false;
+        const m = new RegExp('<select[^>]*id="' + selId16 + '"[^>]*>([\\s\\S]*?)</select>').exec(h.innerHTML);
+        if (!m) return false;
+        selHtml16 = m[1];
+        return true;
+      }, 4000);
+      const favIdx16 = selHtml16.search(/<option value="p2"[^>]*>★ 第二个项目<\/option>/);
+      const plainIdx16 = selHtml16.search(/<option value="p1"/);
+      check('「' + view16 + '」#' + selId16 + ' 把收藏项目置顶并标星，未收藏项目排在其后',
+        gotSel16 && favIdx16 >= 0 && plainIdx16 > favIdx16, selHtml16.slice(0, 220));
+    }
+
+    fire(envFav16, 'click', { target: favTarget16('p2'), preventDefault() {} });
+    await waitFor(() => !projHtml16().includes('quick-favs') && projHtml16().includes('data-fav="p2" title="收藏"'), 4000);
+    await sleep(60);
+    check('再次点击取消收藏：PUT /api/projects/p2 {favorite:0}',
+      favPuts16.some(x => x.id === 'p2' && x.body.favorite === 0), JSON.stringify(favPuts16));
+    check('取消收藏后收藏栏消失、星标恢复未选中',
+      !projHtml16().includes('quick-favs') && projHtml16().includes('data-fav="p2" title="收藏" aria-label="收藏" aria-pressed="false"'));
+    check('取消收藏成功后 toast 提示', envFav16.htmlLog.some(x => x.html.includes('已取消收藏：第二个项目')));
+
+    // 重新打开应用（无 localStorage）：从服务端项目数据恢复收藏栏与选择框置顶
+    favProjects16[1].favorite = 1;
+    const envReload16 = makeEnv({ search: '?view=projects', route: favRoute16 });
+    run(envReload16);
+    await waitFor(() => {
+      const h = envReload16.registry.get('view-projects');
+      return h && h.innerHTML.includes('quick-favs');
+    }, 4000);
+    await sleep(60);
+    const reloadHtml16 = envReload16.registry.get('view-projects').innerHTML;
+    check('重新打开应用后收藏状态仍然保留（收藏栏 + 星标高亮）',
+      reloadHtml16.includes('quick-favs') && reloadHtml16.includes('fav-btn active" data-fav="p2"'));
+    const envReloadSel16 = makeEnv({ search: '?view=queue', route: favRoute16 });
+    run(envReloadSel16);
+    let reloadSelHtml16 = '';
+    await waitFor(() => {
+      const h = envReloadSel16.registry.get('view-queue');
+      if (!h) return false;
+      const m = /<select[^>]*id="qProject"[^>]*>([\s\S]*?)<\/select>/.exec(h.innerHTML);
+      if (!m) return false;
+      reloadSelHtml16 = m[1];
+      return true;
+    }, 4000);
+    check('重新打开后项目选择框仍将收藏项目置顶',
+      /<option value="p2"[^>]*>★ 第二个项目<\/option>/.test(reloadSelHtml16)
+      && reloadSelHtml16.search(/<option value="p2"[^>]*>★ 第二个项目<\/option>/) < reloadSelHtml16.search(/<option value="p1"/));
+    check('项目收藏测试无未处理异常', globalErrors.length === 0, globalErrors[0]);
+  }
+
   console.log('\n==============================================');
   console.log('通过 ' + pass + ' 项，失败 ' + fail + ' 项');
   if (failures.length) console.log('失败：\n  - ' + failures.join('\n  - '));

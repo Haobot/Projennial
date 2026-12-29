@@ -706,6 +706,17 @@ html[lang="en"] .brand-about-en-slogan { display: none; }
 }
 .proj-next-label { font-size: 11px; color: var(--accent); font-weight: 600; display: block; margin-bottom: 3px; }
 
+/* 项目收藏：卡片星标按钮 + 项目页收藏栏 */
+.fav-btn { color: var(--text-3); }
+.fav-btn:hover { color: var(--accent); }
+.fav-btn.active { color: var(--accent); }
+.fav-btn.active svg path { fill: currentColor; }
+.proj-card.is-fav { border-color: color-mix(in srgb, var(--accent) 38%, var(--glass-brd)); }
+.quick-favs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 14px; }
+.quick-favs-label { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 650; color: var(--accent); white-space: nowrap; }
+.quick-favs-chip { display: inline-flex; align-items: center; max-width: 100%; padding: 4px 11px; border-radius: 999px; font-size: 12.5px; color: var(--text-1); text-decoration: none; border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); background: var(--accent-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quick-favs-chip:hover { border-color: var(--accent); }
+
 /* 健康环 */
 .health-ring { flex: 0 0 40px; position: relative; width: 40px; height: 40px; }
 .health-ring svg { display: block; }

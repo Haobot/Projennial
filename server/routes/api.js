@@ -1084,6 +1084,7 @@ async function handle(req, res, app, urlObj) {
         const b = await readBody(req);
         delete b.id; delete b.created_at;
         if (b.folder_path) b.folder_path = normPath(b.folder_path);
+        if (b.favorite !== undefined) b.favorite = toBool(b.favorite);
         const updated = await app.store.update('projects', r => r.id === id, b);
         const rows2 = await app.store.read('projects');
         return ok(res, rows2.find(p => p.id === id));
@@ -2129,6 +2130,7 @@ function decorateProject(p, lastScanIdx) {
     health: toInt(p.health, 0),
     file_count: toInt(p.file_count, 0),
     code_lines: toInt(p.code_lines, 0),
+    favorite: toInt(p.favorite, 0),
     rel_scan: relTime(p.last_scan_at),
     rel_commit: relTime(p.last_commit_at),
     last_scan: lastScan
