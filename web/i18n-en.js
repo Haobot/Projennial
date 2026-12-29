@@ -250,6 +250,27 @@
     '」吗？<br><br>删除操作会写入变更记录；已应用的会议纪要关联记录仍会保留。': '” from the Gantt chart?<br><br>The deletion will be written to the change log; applied meeting-minute records are kept.',
     '任务（': 'Tasks (',
   });
+  // 任务手动归档 / 灵感页查看归档
+  Object.assign(EN, {
+    '归档': 'Archive',
+    '归档任务': 'Archive task',
+    '查看归档': 'View archive',
+    '已归档任务': 'Archived tasks',
+    '还没有已归档的任务': 'No archived tasks yet',
+    '恢复到待办': 'Restore to to-do',
+    '恢复': 'Restore',
+    '已归档，可在「灵感」页查看归档': 'Archived. View it from the Inspiration page archive.',
+    '已恢复为待办': 'Restored to to-do',
+    '归档失败：': 'Archive failed: ',
+    '恢复失败：': 'Restore failed: ',
+    '归档时间': 'Archived at',
+    '共 ': 'Total ',
+    '条已归档任务': 'archived tasks',
+    '点击任务卡片生成提示词并派发': 'Click a task card to generate a prompt and dispatch',
+    '点击任务查看详情，或恢复到待办': 'Click a task to view details, or restore it to to-do',
+    '在任务卡片或任务详情中点击「归档」，归档后的任务会出现在这里': 'Click “Archive” on a task card or in task details; archived tasks will appear here',
+    '个（在「灵感」页查看归档）': '(view archive on the Inspiration page)'
+  });
   var api = { detectSystemLang: detectSystemLang, resolveLang: resolveLang, translate: translate, EN: EN };
   if (root) { root.PM_I18N_EN = EN; root.PM_I18N = api; }
   if (typeof module === 'object' && module.exports) module.exports = api;

@@ -65,6 +65,7 @@ function section(t) { console.log('\n── ' + t + ' ──'); }
   ok('左下角版本号与更新提示文案已翻译', I18N.translate('版本') === 'Version' && I18N.translate('当前版本') === 'Current version' && I18N.translate('发现新版本可更新') === 'Update available');
   ok('「中文」不再被片段误译为 Medium文', I18N.translate('中文') !== 'Medium文', JSON.stringify(I18N.translate('中文')));
   ok('灵感归档区多选 / 批量标记文案已翻译', I18N.translate('选择此任务') === 'Select this task' && I18N.translate('取消选择') === 'Clear selection' && I18N.translate('批量操作') === 'Batch actions' && I18N.translate('已选 2 / 5') === 'Selected 2 / 5' && I18N.translate('已标记完成 2 项') === 'Marked complete 2 items');
+  ok('任务手动归档 / 查看归档文案已翻译', I18N.translate('归档任务') === 'Archive task' && I18N.translate('查看归档') === 'View archive' && I18N.translate('已归档任务') === 'Archived tasks' && I18N.translate('恢复到待办') === 'Restore to to-do');
   // 允许少量译文仍含中文（文档路径 / 占位符 / 品牌名），但不能大面积漏翻。
   const cjkVals = keys.filter((k) => /[\u4e00-\u9fff]/.test(EN[k]));
   ok('译文里残留中文的条目很少（<20）', cjkVals.length < 20, 'count=' + cjkVals.length + ' :: ' + cjkVals.slice(0, 5).join(' | '));

@@ -552,7 +552,8 @@
       brain: '<path d="M9 4.5a3 3 0 0 0-3 3V9a3 3 0 0 0-1 5.4V16a3 3 0 0 0 3 3h1V4.5H9z"/><path d="M15 4.5a3 3 0 0 1 3 3V9a3 3 0 0 1 1 5.4V16a3 3 0 0 1-3 3h-1V4.5h0z"/><path d="M12 4.5v15"/>',
       bulb: '<path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.4 1 1.1 1 1.8V17h6v-.5c0-.7.4-1.4 1-1.8A7 7 0 0 0 12 2z"/>',
       feedback: '<path d="M21 12a8 8 0 0 1-8 8H8l-4 3V12a8 8 0 0 1 16 0z"/><path d="M8.5 10h8M8.5 14h5"/>',
-      star: '<path d="M12 3l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.8 6.2 20.9l1.1-6.5L2.6 9.8l6.5-.9z"/>'
+      star: '<path d="M12 3l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.8 6.2 20.9l1.1-6.5L2.6 9.8l6.5-.9z"/>',
+      archive: '<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9"/><path d="M10 13h4"/>'
     };
     return P + (M[name] || '') + '</svg>';
   }
@@ -1451,6 +1452,7 @@
     const host = $('#view-tasks');
     const today = todayStr();
     const allTasks = state.tasks || [];
+    const archivedCount = allTasks.filter(t => isTaskArchived(t)).length;
     const fs = state.filters.taskStatus;
     let list = allTasks.filter(t => !isTaskArchived(t));
     if (fs === 'archived') list = allTasks.filter(t => isTaskArchived(t));
@@ -1458,7 +1460,9 @@
 
     let html = '<div class="page-head"><div>' +
       '<div class="page-title">任务调度</div>' +
-      '<div class="page-sub">共 ' + list.length + ' 个任务 · 点击任务卡片生成提示词并派发</div>' +
+      '<div class="page-sub">共 ' + list.length + ' 个任务' +
+      (archivedCount ? ' · 已归档 ' + archivedCount + ' 个（在「灵感」页查看归档）' : '') +
+      ' · 点击任务卡片生成提示词并派发</div>' +
       '</div><div class="head-actions">' +
       '<button class="btn btn-sm" id="btnNightRun">' + icon('clock', 15) + ' 立即执行</button>' +
       '<button class="btn btn-primary btn-sm" id="btnNewTask">' + icon('plus', 15) + ' 新建任务</button>' +
@@ -1500,6 +1504,10 @@
           (num(t.run_count) > 0 ? '<span class="pill pill-accent">已执行 ' + num(t.run_count) + ' 次</span>' : '') +
           '</div>' +
           (t.due ? '<div class="task-due' + (overdue ? ' overdue' : '') + '">' + (overdue ? '已逾期 ' + Math.abs(daysDiff(t.due, today)) + ' 天 · ' : '截止 ') + esc(t.due) + '</div>' : '') +
+          '<div class="task-card-foot">' +
+          '<button type="button" class="btn btn-sm task-archive-btn" data-archive-task="' + esc(t.id) + '" title="归档任务" aria-label="归档任务">' +
+          icon('archive', 13) + ' 归档</button>' +
+          '</div>' +
           '</div>';
       });
       html += '</div>';
@@ -1602,6 +1610,11 @@
       (projects.length ? '<select class="select insp-project-select" id="insProject" aria-label="选择归档项目">' +
         projectSelectOptions(projects, pid) +
         '</select>' : '') +
+      '<button type="button" class="btn ins-archive-btn" id="btnInsArchive" aria-label="查看归档">' +
+      icon('archive', 16) +
+      (archivedTasks.length ? '<span class="ins-archive-count">' + archivedTasks.length + '</span>' : '') +
+      '<span class="ins-archive-label">查看归档</span>' +
+      '</button>' +
       '</div>' +
       '</div>';
 
@@ -1739,6 +1752,51 @@
     const insSelectAllBox = $('#insSelectAll');
     if (insSelectAllBox) { try { insSelectAllBox.indeterminate = insSomeSelected; } catch (e) { } }
     reportDshHold();
+  }
+
+  /** 已归档任务列表弹窗：跨项目展示所有已归档任务，可打开详情或恢复到待办 */
+  function openArchiveModal() {
+    const archived = (state.tasks || []).filter(t => isTaskArchived(t))
+      .slice()
+      .sort((a, b) => String(b.archived_at || b.updated_at || b.created_at || '').localeCompare(String(a.archived_at || a.updated_at || a.created_at || '')));
+    const projects = state.projects || [];
+    const projectName = (id) => {
+      const p = projects.find(x => x.id === id);
+      return p ? p.name : '未关联项目';
+    };
+    const listHtml = archived.length
+      ? '<div class="arch-list">' + archived.map(t => {
+          const pr = ['P0', 'P1', 'P2'].includes(t.priority) ? t.priority : 'P2';
+          const typeLabel = t.type === 'bug' ? 'Bug' : (INSP_TASK_TYPE[t.type] || t.type || '任务');
+          return '<div class="arch-item">' +
+            '<button type="button" class="arch-main" data-arch-open="' + esc(t.id) + '">' +
+            '<span class="arch-title">' + esc(t.title) + '</span>' +
+            '<span class="arch-meta">' +
+            '<span class="pill pill-' + pr.toLowerCase() + '">' + esc(pr) + '</span>' +
+            '<span class="pill">' + esc(projectName(t.project_id)) + '</span>' +
+            '<span class="pill">' + esc(typeLabel) + '</span>' +
+            ((t.archived_at || t.updated_at) ? '<span class="muted" title="归档时间">' + esc(relTime(t.archived_at || t.updated_at) || fmtDate(t.archived_at || t.updated_at)) + '</span>' : '') +
+            '</span></button>' +
+            '<button type="button" class="btn btn-sm arch-restore" data-arch-restore="' + esc(t.id) + '" aria-label="恢复到待办" title="恢复到待办">' +
+            icon('refresh', 14) + ' 恢复</button>' +
+            '</div>';
+        }).join('') + '</div>'
+      : emptyState('还没有已归档的任务');
+    const sub = archived.length
+      ? '共 ' + archived.length + ' 条已归档任务 · 点击任务查看详情，或恢复到待办'
+      : '在任务卡片或任务详情中点击「归档」，归档后的任务会出现在这里';
+    const html = '<div class="scrim" id="scrim"><div class="modal arch-modal">' +
+      '<div class="modal-head"><span class="modal-title">' + icon('archive', 18) + ' 已归档任务</span>' +
+      '<span class="spacer"></span><button type="button" class="btn btn-icon btn-sm" id="mClose" aria-label="关闭">' + icon('close', 16) + '</button></div>' +
+      '<div class="muted arch-sub">' + esc(sub) + '</div>' +
+      listHtml +
+      '<div class="modal-foot"><button type="button" class="btn" id="mCancel">关闭</button></div>' +
+      '</div></div>';
+    $('#modalHost').innerHTML = html;
+    const close = () => { $('#modalHost').innerHTML = ''; };
+    $('#mClose').onclick = close;
+    $('#mCancel').onclick = close;
+    $('#scrim').onclick = (e) => { if (e.target.id === 'scrim') close(); };
   }
 
   /** 批量把所选任务标记为进行中 / 已完成：只改 status，其他字段与未选中任务保持不动 */
@@ -4738,6 +4796,9 @@
       '<button class="btn btn-sm" id="btnEditTask">' + icon('edit', 15) + ' 编辑任务</button>' +
       '<button class="btn btn-sm" id="btnMarkDone">' + icon('check', 15) + ' 标记完成</button>' +
       '<button class="btn btn-sm" id="btnMarkDoing">' + icon('play', 15) + ' 标记进行中</button>' +
+      (t.status === 'archived'
+        ? '<button class="btn btn-sm" id="btnRestoreTask">' + icon('refresh', 15) + ' 恢复到待办</button>'
+        : '<button class="btn btn-sm" id="btnArchiveTask">' + icon('archive', 15) + ' 归档</button>') +
       '</div>' +
       '</div></div>';
     $('#drawerHost').innerHTML = html;
@@ -4947,6 +5008,16 @@
     $('#btnMarkDoing').onclick = async () => {
       try { await api('/api/tasks/' + t.id, { method: 'PUT', body: { status: 'doing' } }); toast('已标记进行中', 'ok'); close(); refreshAll(); }
       catch (e) { toast(e.message, 'err'); }
+    };
+    const btnArchiveTask = $('#btnArchiveTask');
+    if (btnArchiveTask) btnArchiveTask.onclick = async () => {
+      try { await api('/api/tasks/' + t.id, { method: 'PUT', body: { status: 'archived' } }); toast('已归档，可在「灵感」页查看归档', 'ok'); close(); refreshAll(); }
+      catch (e) { toast('归档失败：' + e.message, 'err'); }
+    };
+    const btnRestoreTask = $('#btnRestoreTask');
+    if (btnRestoreTask) btnRestoreTask.onclick = async () => {
+      try { await api('/api/tasks/' + t.id, { method: 'PUT', body: { status: 'todo' } }); toast('已恢复到待办', 'ok'); close(); refreshAll(); }
+      catch (e) { toast('恢复失败：' + e.message, 'err'); }
     };
   }
 
@@ -6201,6 +6272,44 @@
         return;
       }
       // 打开任务
+      const archTask = el('[data-archive-task]');
+      if (archTask) {
+        const tid = archTask.getAttribute('data-archive-task') || (archTask.dataset && archTask.dataset.archiveTask) || '';
+        if (!tid || archTask.disabled) return;
+        archTask.disabled = true;
+        try {
+          await api('/api/tasks/' + tid, { method: 'PUT', body: { status: 'archived' } });
+          toast('已归档，可在「灵感」页查看归档', 'ok');
+          await refreshAll();
+        } catch (err) {
+          toast('归档失败：' + err.message, 'err');
+          archTask.disabled = false;
+        }
+        return;
+      }
+      if (el('#btnInsArchive')) { openArchiveModal(); return; }
+      const archOpen = el('[data-arch-open]');
+      if (archOpen) {
+        const aid = archOpen.getAttribute('data-arch-open') || (archOpen.dataset && archOpen.dataset.archOpen) || '';
+        if (aid) { const mh = $('#modalHost'); if (mh) mh.innerHTML = ''; openTaskDrawer(aid); }
+        return;
+      }
+      const archRestore = el('[data-arch-restore]');
+      if (archRestore) {
+        const rid = archRestore.getAttribute('data-arch-restore') || (archRestore.dataset && archRestore.dataset.archRestore) || '';
+        if (!rid || archRestore.disabled) return;
+        archRestore.disabled = true;
+        try {
+          await api('/api/tasks/' + rid, { method: 'PUT', body: { status: 'todo' } });
+          toast('已恢复到待办', 'ok');
+          await refreshAll('inspiration');
+          openArchiveModal();
+        } catch (err) {
+          toast('恢复失败：' + err.message, 'err');
+          archRestore.disabled = false;
+        }
+        return;
+      }
       const ot = el('[data-open-task]');
       if (ot) { openTaskDrawer(ot.dataset.openTask); return; }
       // 用户反馈：提交

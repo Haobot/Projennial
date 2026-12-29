@@ -217,6 +217,31 @@ function section(t) { console.log(`\n── ${t} ──`); }
   check('提示词含项目路径', p.includes('Projennial'), '');
   check('提示词无未替换占位符', !/\{[a-z_]+\}/.test(p), (p.match(/\{[a-z_]+\}/g) || []).join(','));
 
+  // 8b 任务手动归档
+  section('8b. 任务手动归档');
+  const dashBeforeArch = (await req('GET', '/api/dashboard')).body.data.stats.overdueTasks;
+  r = await req('POST', '/api/tasks', { project_id: anyTask.project_id, title: '手动归档测试任务', due: '2000-01-01' });
+  const archRowNew = r.body.data;
+  check('创建用于归档测试的逾期任务', r.body.ok && archRowNew && !!archRowNew.id && archRowNew.status === 'todo', JSON.stringify(r.body).slice(0, 200));
+  r = await req('GET', '/api/dashboard');
+  check('未归档逾期任务计入总览今日待办与逾期统计',
+    (r.body.data.todayItems || []).some(t => t.id === archRowNew.id) && Number(r.body.data.stats.overdueTasks) === dashBeforeArch + 1,
+    JSON.stringify({ items: (r.body.data.todayItems || []).map(t => t.id), overdue: r.body.data.stats.overdueTasks, base: dashBeforeArch }));
+  r = await req('PUT', '/api/tasks/' + archRowNew.id, { status: 'archived' });
+  check('PUT status=archived 成功进入归档状态并记录 archived_at',
+    r.body.ok && r.body.data && r.body.data.status === 'archived' && !!r.body.data.archived_at,
+    JSON.stringify(r.body.data || r.body).slice(0, 240));
+  r = await req('GET', '/api/tasks');
+  let archRowCur = (r.body.data || []).find(t => t.id === archRowNew.id);
+  check('归档任务仍在任务表且 overdue=0', !!archRowCur && archRowCur.status === 'archived' && archRowCur.overdue === 0, JSON.stringify(archRowCur));
+  r = await req('GET', '/api/dashboard');
+  check('归档任务不再计入总览今日待办与逾期统计',
+    !(r.body.data.todayItems || []).some(t => t.id === archRowNew.id) && Number(r.body.data.stats.overdueTasks) === dashBeforeArch,
+    JSON.stringify({ items: (r.body.data.todayItems || []).map(t => t.id), overdue: r.body.data.stats.overdueTasks, base: dashBeforeArch }));
+  r = await req('PUT', '/api/tasks/' + archRowNew.id, { status: 'todo' });
+  check('归档任务可手动恢复到待办', r.body.ok && r.body.data && r.body.data.status === 'todo' && !r.body.data.archived_at, JSON.stringify(r.body.data || r.body).slice(0, 200));
+  await req('DELETE', '/api/tasks/' + archRowNew.id);
+
   // 9 派发
   section('9. 派发执行');
   r = await req('POST', '/api/tasks/' + anyTask.id + '/dispatch', { channel: 'manual', style: 'continue' });
